@@ -189,17 +189,16 @@ class AudioSegment:
 
 def unverified_gaps(segments: list, fps: float):
     """Ranges between two consecutive synced segments with the SAME offset. What lies between them takes the
-    same frames in both versions (same length, ±2 frames), so it is not an edit change: normally it is
+    same frames in both versions (same length), so it is not an edit change: normally it is
     picture that does not look alike enough (noisy analogue source, dark scene, different framing, a
-    different title). It is treated as common material, but UNVERIFIED: neither the picture nor the audio
+    different title). The same offset is the same frame mapping (less than half a frame apart): a different
+    one, even by one frame, is a change, and where the picture keeps matching the segments have already
+    been continued over it (see video.rescale.continue_offsets). It is treated as common material, but UNVERIFIED: neither the picture nor the audio
     validates it, it is inferred from its position. Returns [(start, end, offset, confirmed)] in target seconds;
     confirmed: how the picture confirms it (see state.run.confirmed_gaps), or None."""
-    # same offset, with up to 2 frames of difference: a dropped or repeated frame in the copy (or the slow
-    # drift of a source with repeated frames) is not an edit change
-    tol = 2.5
     unverified = []
     for left, right in zip(segments, segments[1:]):
-        if abs(left.offset_frames - right.offset_frames) <= tol:
+        if abs(left.offset_frames - right.offset_frames) < 0.5:
             n0, n1 = left.n(left.a1) + 1, right.n(right.a0)
             a, b = n0 / fps, n1 / fps
             if b - a > 1e-3:

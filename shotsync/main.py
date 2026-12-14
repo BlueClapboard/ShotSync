@@ -874,10 +874,9 @@ def run() -> None:
 def confirm_gaps(segments: list, source, target, ratio: float) -> None:
     """Gaps between two segments with the same offset that the picture confirms (black in both versions, or
     matching): they are not flagged as unverified (state.run.confirmed_gaps)."""
-    tol = 2.5
     state.run.confirmed_gaps = {}
     for left, right in zip(segments, segments[1:]):
-        if abs(left.offset_frames - right.offset_frames) > tol:
+        if abs(left.offset_frames - right.offset_frames) >= 0.5:  # not the same offset
             continue
         n0, n1 = left.n(left.a1, ratio) + 1, right.n(right.a0, ratio)
         if n1 <= n0:

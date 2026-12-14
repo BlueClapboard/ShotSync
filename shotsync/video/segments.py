@@ -396,8 +396,9 @@ def different_length_shots(
             continue
         if prev.n(prev.a1, ratio) > pn.end or nxt.n(nxt.a0, ratio) < pn.start:
             continue  # a segment crosses it completely
-        # between two segments with the same offset (±2 frames): unverified range
-        if abs(prev.offset_frames - nxt.offset_frames) <= 2.5:
+        # between two segments with the same offset (the same frame mapping: less than half a frame apart):
+        # unverified range
+        if abs(prev.offset_frames - nxt.offset_frames) < 0.5:
             continue
         g0 = min(prev.a1, pn.start - 1 - int(prev.offset_frames)) + 1
         g1 = max(nxt.a0, pn.end + 1 - int(nxt.offset_frames))

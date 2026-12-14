@@ -37,7 +37,9 @@ def _shot_signature(v: Video, p) -> np.ndarray:
 
 def _candidate_offset(source: Video, target: Video, pn, pa, ratio: float, cuts_src: _Cuts, extra: int):
     """Offset at which target shot pn would land on source shot pa: the source frame (inside pa) most
-    similar to the centre of pn, snapped to the nearest source cut if the target shot starts at a cut."""
+    similar to the centre of pn. If the target shot starts at a cut, its start goes on the source cut closest
+    to where that offset puts it (complete shots are compared: both start at a cut; whether the rest of the
+    shot matches with that offset is decided by verify_shot)."""
     medium = (pn.start + pn.end) // 2
     if not target.valid[medium]:
         return None
@@ -47,7 +49,7 @@ def _candidate_offset(source: Video, target: Video, pn, pa, ratio: float, cuts_s
     if pn.transition_in == "cut":
         target_value = (pn.start - d) / ratio
         k = np.searchsorted(cuts_src.c, target_value)
-        near = [c for c in cuts_src.c[max(0, k - 1) : k + 1] if abs(c - target_value) <= 4 + extra]
+        near = list(cuts_src.c[max(0, k - 1) : k + 1])
         if near:
             d = pn.start - ratio * min(near, key=lambda c: abs(c - target_value))
     return float(round(d) if abs(ratio - 1) < 1e-6 else d)
@@ -461,24 +463,16 @@ def merge_segments(segments: list, ratio: float):
     has already been decided earlier, with the unmerged segments, and the ranges are flagged as
     UNVERIFIED.
 
-    They are only merged with the SAME offset: a one-frame change is a segment change. The offset of the
-    merged segment is that of its longest part."""
-    tol = 0.5 if abs(ratio - 1) < 1e-6 else 1.0
-    # a segment of half a second or less between two with the same offset (a flash, a 2-frame shot) is not an
-    # edit change: it stays inside the unverified range
-    segments = [
-        t
-        for k, t in enumerate(segments)
-        if not (
-            0 < k < len(segments) - 1
-            and t.a1 - t.a0 + 1 <= 12
-            and abs(segments[k - 1].offset_frames - segments[k + 1].offset_frames) <= tol
-        )
-    ]
+    They are only merged with the SAME offset (the same frame mapping: less than half a frame apart): a
+    one-frame change is a segment change. The offset of the merged segment is that of its longest part. A
+    short segment between two with the same offset stays: where the offset of its neighbours kept matching,
+    they have already been continued over it (see video.rescale.continue_offsets), so what is left is a
+    picture that only matches at its own offset."""
+    tol = 0.5
     res = []
     for t in segments:
         u = res[-1] if res else None
-        if u is not None and abs(u.offset_frames - t.offset_frames) <= tol and t.a0 > u.a1:
+        if u is not None and abs(u.offset_frames - t.offset_frames) < tol and t.a0 > u.a1:
             longs = getattr(u, "_parts", [(u.a1 - u.a0 + 1, u.offset_frames)]) + [
                 (t.a1 - t.a0 + 1, t.offset_frames)
             ]
@@ -510,34 +504,20 @@ def source_used_once(segments: list, source: Video, target: Video, ratio: float)
     (e.g. a logo that is at the start and at the end of both versions: the target start matched with the
     source end, because the picture is the same), the one that is out of the order of the film loses them: the
     one whose source position does not fit between the segments next to it in the target. On a tie, the
-    shorter one. The loser is tried at the offset of the segments next to it (the order of the film): if its
-    picture matches there, it keeps its frames with that offset; otherwise it is removed (a gap)."""
+    shorter one. The loser is taken out; its frames are a gap that the segments next to it take later, frame
+    by frame from their side, wherever the picture keeps matching at their offset (see
+    video.rescale.extend_segments and continue_offsets)."""
     segs = sorted(segments, key=lambda t: t.n(t.a0, ratio))
-    frame_threshold = state.run.match_threshold - 0.10
 
     def in_order(k):
         t = segs[k]
         prev = segs[k - 1] if k > 0 else None
         nxt = segs[k + 1] if k + 1 < len(segs) else None
-        return (prev is None or prev.a1 <= t.a0 + 2) and (nxt is None or t.a1 <= nxt.a0 + 2)
+        # in the order of the film: its source range goes after that of the previous one and before that of
+        # the next one (a few shared frames at a join do not break the order)
+        return (prev is None or prev.a0 < t.a0) and (nxt is None or t.a1 < nxt.a1)
 
-    def matches_at(t, d):
-        """Source range of segment t at offset d, if its picture matches there (most of its comparable frames
-        at least as similar as frame by frame), or None."""
-        n0, n1 = t.n(t.a0, ratio), t.n(t.a1, ratio)
-        a0, a1 = max(0, int(np.ceil((n0 - d) / ratio))), min(len(source) - 1, int((n1 - d) / ratio))
-        if a1 < a0:
-            return None
-        sims = [
-            source.sim(a, target, int(round(ratio * a + d)))
-            for a in range(a0, a1 + 1)
-            if source.valid[a] and target.valid[int(round(ratio * a + d))]
-        ]
-        if len(sims) < 5 or np.mean(np.array(sims) >= frame_threshold) < 0.8:
-            return None
-        return a0, a1
-
-    changed, moved, removed = True, 0, 0
+    changed, removed = True, 0
     while changed:
         changed = False
         for i in range(len(segs)):
@@ -547,39 +527,23 @@ def source_used_once(segments: list, source: Video, target: Video, ratio: float)
                     continue  # they do not share source frames
                 if j == i + 1 and p.a0 < q.a0 <= p.a1 < q.a1:
                     continue  # a few frames at the join of two segments in a row: split frame by frame later
-                    # (extend_segments), not by moving a whole segment
+                    # (extend_segments), not by removing a whole segment
                 oi, oj = in_order(i), in_order(j)
                 if oi != oj:
                     k = j if oi else i
                 else:
                     k = i if (p.a1 - p.a0) < (q.a1 - q.a0) else j
-                loser = segs[k]
-                new = None
-                for nb in [segs[x] for x in (k - 1, k + 1) if 0 <= x < len(segs)]:
-                    if nb is loser or abs(nb.offset_frames - loser.offset_frames) < 0.5:
-                        continue
-                    r = matches_at(loser, nb.offset_frames)
-                    if r is not None and not any(
-                        t is not loser and not (r[1] < t.a0 or t.a1 < r[0]) for t in segs
-                    ):
-                        new = (nb.offset_frames, r)
-                        break
-                if new is not None:
-                    loser.offset_frames, (loser.a0, loser.a1) = new[0], new[1]
-                    moved += 1
-                else:
-                    segs.pop(k)
-                    removed += 1
+                segs.pop(k)
+                removed += 1
                 changed = True
                 break
             if changed:
                 break
-        segs = sorted(segs, key=lambda t: t.n(t.a0, ratio))
-    if moved or removed:
+    if removed:
         log.info(
             _t(
-                "  {0} segments used source frames already used by another one: {1} moved to the offset of the segments next to them, {2} removed"
-            ).format(moved + removed, moved, removed)
+                "  {0} segments used source frames already used by another one: taken out (the segments next to them take their frames where the picture matches)"
+            ).format(removed)
         )
     return sort_segments(segs, ratio)
 

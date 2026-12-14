@@ -31,8 +31,9 @@ from .shots import Shot
 # signature) and transitions into or out of black. Inside a block the offset does not change: a shot is not
 # split. Detected dissolves also split, but changing offset at them costs much more (they may be false: a
 # camera move).
-# - Each block takes one of the possible offsets in its region (those of the neighbouring segments and ±2
-# frames, for dropped or repeated frames) or no source (covered with the target audio). Inside the block only
+# - Each block takes one of the possible offsets in its region (those of the neighbouring segments; if its
+# picture matches none of them, the offsets where its frames are found in the source, a change of any size)
+# or no source (covered with the target audio). Inside the block only
 # one range at the start or at the end can be left out (what is extra in one version).
 # - Each frame adds how much it resembles the source above the match threshold (or subtracts if it resembles
 # it less); black in both versions matches; black in only one version is neutral (a fade with a different
@@ -42,7 +43,7 @@ from .shots import Shot
 ALIGN_CUT_COST = 2.0  # cost of a change at a cut or a transition into/out of black
 ALIGN_DISSOLVE_COST = 5.0  # cost of a change at a detected dissolve (may be false)
 ALIGN_CUT_BONUS = 2.0  # bonus for each block cut that falls on a source cut
-ALIGN_NEIGHBOURS = 2  # offsets ±1..±2 around those of the segments
+SEARCH_SAMPLES = 9  # frames of a block searched in the source when no nearby offset matches it (see candidates)
 FADE_STEP = 0.25  # minimum change in mean brightness (0-255) from one frame to the next during a fade
 ALIGN_NEUTRAL = 0.001  # value of a neutral frame (only to break ties in favour of including it)
 
@@ -361,14 +362,31 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
     NO_OFFSET = None
 
     def candidates(s, e):
-        # offsets of the segments touching the block and of the previous and next ones, ±2
+        """Offsets the block may take: those of the segments touching it and of the previous and next ones.
+        Where frames of the block match at none of them (with all the comparisons, see gains), the offsets
+        where those frames are found in the source are added (see searched): a change of any size is found
+        the same way."""
         k0 = int(np.searchsorted(end_t, s))
         k1 = int(np.searchsorted(start_t, e, side="right"))
-        ds = set()
-        for k in range(max(0, k0 - 1), min(len(T), k1 + 1)):
-            for v in range(-ALIGN_NEIGHBOURS, ALIGN_NEIGHBOURS + 1):
-                ds.add(dst_t[k] + v)
-        return sorted(ds)
+        return sorted({dst_t[k] for k in range(max(0, k0 - 1), min(len(T), k1 + 1))})
+
+    def searched(s, e, f):
+        """Offsets at which frames f of the block find their own picture in the source (at least the match
+        threshold), searched in the part of the source that lies between the segment before the block and the
+        one after it (the order of the film)."""
+        prev = [k for k in range(len(T)) if end_t[k] < s]
+        nxt = [k for k in range(len(T)) if start_t[k] > e]
+        lo = T[prev[-1]].a1 + 1 if prev else 0
+        hi = T[nxt[0]].a0 - 1 if nxt else NA - 1
+        f = f[target.valid[f]]
+        if hi < lo or not len(f):
+            return set()
+        f = f[np.unique(np.linspace(0, len(f) - 1, min(len(f), SEARCH_SAMPLES)).round().astype(int))]
+        S = source.signatures[lo : hi + 1] @ target.signatures[f].T  # (source frames, samples)
+        S[~source.valid[lo : hi + 1]] = -1
+        best = S.argmax(axis=0)
+        ok = S[best, np.arange(len(f))] >= state.run.match_threshold
+        return {int(fn - (lo + a)) for fn, a, k in zip(f, best, ok) if k}
 
     brightness_dst = target.frames.reshape(N, -1).mean(axis=1).astype(np.float32)
     brightness_src = source.frames.reshape(NA, -1).mean(axis=1).astype(np.float32)
@@ -611,6 +629,18 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
 
         ds = candidates(s, e)
         G = gains(s, e, ds)
+        # offsets that are not those of the nearby segments: found by searching the source here (if no
+        # nearby offset matches this block) or in an earlier block (to keep continuing with them)
+        found = {pd for pd, _ in prev if pd is not NO_OFFSET} - set(ds)
+        # frames of the block that match at none of the nearby offsets (with all the comparisons): there the
+        # picture stops matching, so the source is searched for them
+        stack = np.array([G[d][1] for d in ds])
+        failing = np.isfinite(stack).any(axis=0) & ~(np.nan_to_num(stack, nan=-1.0) >= state.run.match_threshold).any(axis=0)
+        if failing.any():
+            found |= searched(s, e, np.arange(s, e + 1)[failing]) - set(ds)
+        if found:
+            G.update(gains(s, e, sorted(found)))
+            ds = sorted(set(ds) | found)
         new, info = {}, {}
         # target audio
         # starting an unmatched range on a black is natural: normal cost
@@ -638,7 +668,20 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
                     elif Bv >= 0:  # neutral frames (fades) also continue
                         options.append((sc0 + Bv, (d, 1), (s, s + Bb)))
                 # starting again (after an unmatched range, another offset or an extra range): with evidence
-                if reaches_end and Cv > 0:
+                if d in found:
+                    # an offset found by searching the source (none of the nearby ones matched): it starts only
+                    # with a complete shot, as in the shot analysis: the whole block matches and both its cuts
+                    # fall on source cuts (a few similar frames, e.g. text on black, are not the same shot)
+                    whole = (
+                        reaches_end
+                        and np.isfinite(A)
+                        and A > 0
+                        and proof(sim, 0, e - s)
+                        and (cut_start or s == 0)
+                        and (cut_end or e + 1 >= N)
+                    )
+                    block_, val = ((s, e), A) if whole else (None, 0.0)
+                elif reaches_end and Cv > 0:
                     block_, val = (s + Cc, e), Cv
                 elif not reaches_end and Dv > 0:
                     block_, val = (s + Di, s + Dj), Dv
