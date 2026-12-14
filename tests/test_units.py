@@ -41,8 +41,10 @@ def test_external_subtitle_name() -> None:
 
 def test_consensus_ignores_outliers() -> None:
     measurements = [(c, 1.0 + np.random.default_rng(c).normal(0, 0.002), 6) for c in range(8)]
-    r = _consensus(measurements + [(9, 1.37, 6.5), (10, 0.81, 6.2)])
+    r = _consensus(measurements + [(9, 1.37, 6.5), (10, 0.81, 6.2)], 5.0)
     assert r is not None and abs(r[0] - 1.0) < 0.005
+    # below the noise of the film nothing counts, however many agree
+    assert _consensus(measurements, 6.0) is None
 
 
 def test_spanish_catalogue() -> None:

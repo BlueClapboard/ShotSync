@@ -76,10 +76,16 @@ def extract_audio(
     chunk_duration: float | None = None,
     progress_label: str | None = None,
     keep_pitch: bool = False,
+    time_origin: float | None = None,
 ):
     """Audio of one track with the speed corrected (speed > 1 => stretch it, also lowering the pitch:
     exactly undoing the PAL speed-up; keep_pitch=True: keeping the pitch, see _audio_filters). channels=None:
-    the original ones."""
+    the original ones.
+
+    time_origin: for a copy of the track taken out of its video (see video.reader), the start time of that
+    video. A file holding only the audio starts where its first packet is, so the time before it (e.g. 11 s
+    without audio at the start of the film) would be lost; with the original origin the audio keeps its
+    place."""
     return _extract_audio(
         path,
         track,
@@ -92,6 +98,7 @@ def extract_audio(
         chunk_duration,
         progress_label,
         keep_pitch,
+        time_origin,
     )
 
 
@@ -107,10 +114,14 @@ def _extract_audio(
     chunk_duration: float,
     progress_label: str,
     keep_pitch: bool = False,
+    time_origin: float | None = None,
 ):
     """Runs ffmpeg to extract an audio track with the speed corrected, to a file or (target=None) to memory."""
     filters = _audio_filters(path, track, sr, speed, fmt_name, keep_pitch)
     cmd = ["ffmpeg", "-v", "error", "-y"]
+    if time_origin is not None:  # the timestamps of the file as they are, measured from that origin
+        cmd += ["-copyts"]
+        filters = [f"asetpts=PTS-{time_origin:.6f}/TB"] + filters
     if begin is not None:
         cmd += ["-ss", f"{begin:.3f}", "-t", f"{chunk_duration:.3f}"]
     cmd += ["-i", str(path), "-map", f"0:a:{track}", "-vn", "-af", ",".join(filters)]

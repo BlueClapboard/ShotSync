@@ -260,7 +260,7 @@ AUDIO_WINDOW = 6.0  # s
 AUDIO_STEP = 2.0  # s
 IMAGE_RELIABILITY = 5.0  # minimum reliability if the offset is that of a synced segment
 INHERITED_RELIABILITY = 6.0  # ... if it is the last validated offset, outside the picture
-CLEAR_RELIABILITY = 12.0  # a window this reliable does not need the next one to confirm it
+NOISE_WINDOWS = 400  # windows measured at a wrong offset to know the noise of the film (see _noise_level)
 # s: windows with closer offsets are the same range (1/4 of a frame: below that it is measurement noise, not
 # an edit change)
 OFFSET_TOLERANCE = 0.010
@@ -284,7 +284,7 @@ def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray |
                 int(d["track"]) == track
                 and int(d["sr"]) == sr
                 and float(d["speed"]) == float(speed)
-                and int(d["timing"]) == 1
+                and int(d["timing"]) == 2
             ):
                 return d["x"]
     except (OSError, KeyError, ValueError):
@@ -295,9 +295,25 @@ def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray |
 def _save_audio(path: Path, track: int, sr: int, speed: float, x: np.ndarray) -> None:
     """Keeps the audio for measuring next to the video for the next analyses (see _cached_audio)."""
     try:
-        np.savez(cache_file(Path(path), ".measure_audio.npz"), x=x, track=track, sr=sr, speed=speed, timing=1)
+        np.savez(cache_file(Path(path), ".measure_audio.npz"), x=x, track=track, sr=sr, speed=speed, timing=2)
     except OSError:
         pass
+
+
+def _start_time(path) -> float:
+    """Start time of a video file (the origin ffmpeg measures its timestamps from)."""
+    import json
+    import subprocess
+
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of", "json", str(path)],
+        capture_output=True,
+        text=True,
+    ).stdout
+    try:
+        return float(json.loads(out or "{}").get("format", {}).get("start_time") or 0)
+    except ValueError:
+        return 0.0
 
 
 def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None = None) -> np.ndarray:
@@ -306,7 +322,9 @@ def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None 
     the same audio) or, if there is none, from the video itself. It is then kept for the next analyses."""
     source = state.run.audio_copies.get((str(path), track))
     if source is not None and Path(source).exists():
-        data = extract_audio(Path(source), 0, sr, 1, speed, "f32le", progress_label=label)
+        # measured from the start of the video, not of the copy (see extract_audio, time_origin)
+        origin = _start_time(path)
+        data = extract_audio(Path(source), 0, sr, 1, speed, "f32le", progress_label=label, time_origin=origin)
     else:
         data = extract_audio(path, track, sr, 1, speed, "f32le", progress_label=label)
     x = np.frombuffer(data, np.float32)
@@ -430,22 +448,21 @@ def audio_engine(
         k = bisect_left(starts, c + 1e-9) - 1
         return k if k >= 0 and c < vis[k][1] else None
 
-    # 1) Every window against the offset of the nearby synced segments (the one of the segment containing it
-    # and, outside the picture or near its edges, also the previous and next ones). They are independent of
-    # each other: measured in parallel.
+    # 1) Every window against the offset of the segment containing it AND of the previous and next ones: the
+    # audio of a segment may not follow an edit that only changed the picture (e.g. a second of picture that
+    # the source has and its audio does not), so it is also searched where the neighbouring segments put it.
+    # They are independent of each other: measured in parallel.
     jobs = []
     for p in positions:
-        a, b = p / sr, (p + long) / sr
+        b = (p + long) / sr
         k = bisect_left(starts, b) - 1
-        near = {
-            j
-            for j in (k - 1, k, k + 1)
-            if 0 <= j < len(vis) and vis[j][0] - AUDIO_WINDOW <= b and a <= vis[j][1] + AUDIO_WINDOW
-        }
-        if not near:
-            near = {j for j in (k, k + 1) if 0 <= j < len(vis)}
+        near = {j for j in (k - 1, k, k + 1) if 0 <= j < len(vis)}
         jobs.append((p, [(j, expected(j, (p + long / 2) / sr)) for j in sorted(near)]))
     measurements = measure_windows(x_src, x_dst, jobs, long, max_lag, sr) if vis else [None] * len(jobs)
+    # The noise of this film: the same windows measured where they certainly do NOT match (the source shifted
+    # far away). A measurement counts only if it is above what those reach (see _consensus).
+    noise = _noise_level(x_src, x_dst, jobs, long, max_lag, sr, total)
+    log.info(_t("  audio noise level of this film (reliability of a wrong offset): {0:.1f}").format(noise))
 
     # 2) Inside each synced segment: the audio offset by consensus of its windows, in blocks of AUDIO_BLOCK s
     # (this follows a slow drift). A single window of source audio against target audio is unreliable (they
@@ -458,19 +475,19 @@ def audio_engine(
         j, A, rel, gain_def = r
         c = (p + long / 2) / sr
         kv = segment_at(c)
-        if kv is not None and abs(A - expected(kv, c)) <= 0.5:
+        if kv is not None:
             per_segment[kv].append((c, A, rel))
             if rel >= IMAGE_RELIABILITY:
                 gains.append(gain_def)
 
     blocks = []
     for k, (v0, v1, vA) in enumerate(vis):
-        overall = _consensus(per_segment[k])
+        overall = _consensus(per_segment[k], noise)
         nb = max(1, int(round((v1 - v0) / AUDIO_BLOCK)))
         lims = np.linspace(v0, v1, nb + 1)
         own = []
         for b0, b1 in zip(lims, lims[1:]):
-            res = _consensus([m for m in per_segment[k] if b0 <= m[0] < b1])
+            res = _consensus([m for m in per_segment[k] if b0 <= m[0] < b1], noise)
             own.append(dict(start=float(b0), end=float(b1), segment=k, res=res))
         for i, b in enumerate(own):
             if b["res"] is not None:
@@ -711,13 +728,33 @@ def audio_drift(per_segment, A_segment, vis, total_duration: float):
     return k, ""
 
 
-def _consensus(measurements):
-    """Offset on which several windows agree: (A, median reliability, number of windows) or None. Each
-    measurement (c, A, rel) votes for those around it (±OFFSET_TOLERANCE) with its reliability; the
-    heaviest group wins if at least 2 windows support it and it adds up to enough reliability (or if it
-    is a single, very clear one)."""
-    m = [x for x in measurements if x[2] >= 3.5]
-    if not m:
+def _noise_level(x_src, x_dst, jobs, long: int, max_lag: int, sr: int, total: float) -> float:
+    """Reliability that measurements reach by chance in this film: windows spread over the film measured with
+    the source shifted far from any plausible offset (a third of the film), with the same candidates as the
+    real ones. The highest of them (the 99th percentile, with enough of them) is the noise level."""
+    if not jobs:
+        return 0.0
+    shift = total / 3
+    picks = jobs[:: max(1, len(jobs) // NOISE_WINDOWS)]
+    wrong = []
+    for p, cands in picks:
+        c = (p + long / 2) / sr
+        sign = 1 if c - (cands[0][1] + shift) > 0 else -1  # towards the side where the source exists
+        wrong.append((p, [(j, d + sign * shift) for j, d in cands]))
+    res = [r for r in measure_windows(x_src, x_dst, wrong, long, max_lag, sr, quiet=True) if r is not None]
+    if not res:
+        return 0.0
+    rel = np.array([r[2] for r in res])
+    return float(np.quantile(rel, 0.99) if len(rel) >= 100 else rel.max())
+
+
+def _consensus(measurements, noise: float):
+    """Offset on which several windows agree: (A, median reliability, number of windows) or None. Only the
+    measurements above the noise of the film count (see _noise_level: what a wrong offset reaches by chance);
+    the offset with the most reliability within ±OFFSET_TOLERANCE wins if at least two of them agree on it
+    (one alone could still be chance)."""
+    m = [x for x in measurements if x[2] > noise]
+    if len(m) < 2:
         return None
     A = np.array([x[1] for x in m])
     F = np.array([x[2] for x in m])
@@ -725,12 +762,7 @@ def _consensus(measurements):
     i = int(np.argmax(weights))
     group = np.abs(A - A[i]) <= OFFSET_TOLERANCE
     n = int(group.sum())
-    # With audio that has hardly anything in common (source audio against target audio in another language),
-    # the measurements are noise (reliability 4-7) and two of them often land together by chance. A real
-    # consensus gathers a significant share of the measurements, or clear measurements.
-    clear = F[group].max() >= CLEAR_RELIABILITY or (n >= 2 and np.median(F[group]) >= 9)
-    majority = n >= 3 and weights[i] >= 0.25 * F.sum()
-    if not (clear or majority):
+    if n < 2:
         return None
     order = np.argsort(A[group])
     accum = np.cumsum(F[group][order])

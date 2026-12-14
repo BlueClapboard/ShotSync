@@ -348,5 +348,6 @@
  "source audio (speed corrected, pitch kept)": "audio del origen (velocidad corregida, tono mantenido)",
  "pitch correction of the source audio when its speed is changed (e.g. PAL 25 fps -> 23.976): with correction the pitch is kept (keep, default) or without it the pitch changes with the speed (speed)": "corrección de pitch del audio del origen al cambiar su velocidad (p. ej. PAL 25 fps -> 23,976): con corrección se mantiene el tono (keep, por defecto) o sin ella el tono cambia con la velocidad (speed)",
  "  {0} segments joined to the previous one: their picture keeps matching at its offset": "  {0} segmentos unidos al anterior: su imagen sigue coincidiendo con el desfase de este",
- "  {0} segments used source frames already used by another one: taken out (the segments next to them take their frames where the picture matches)": "  {0} segmentos usaban fotogramas del origen ya usados por otro: se quitan (los segmentos de al lado se quedan sus fotogramas donde la imagen coincide)"
+ "  {0} segments used source frames already used by another one: taken out (the segments next to them take their frames where the picture matches)": "  {0} segmentos usaban fotogramas del origen ya usados por otro: se quitan (los segmentos de al lado se quedan sus fotogramas donde la imagen coincide)",
+ "  audio noise level of this film (reliability of a wrong offset): {0:.1f}": "  nivel de ruido del audio de esta película (fiabilidad de un desfase equivocado): {0:.1f}"
 }

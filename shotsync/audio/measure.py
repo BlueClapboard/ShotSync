@@ -110,12 +110,14 @@ def _mw_batch(batch):
     ]
 
 
-def measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_lag: int, sr: int):
+def measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_lag: int, sr: int, quiet=False):
     """Measures all the windows, spread over the processor cores (the audio is shared in memory, not
-    copied). If that is not possible, one at a time as before."""
+    copied). If that is not possible, one at a time as before. quiet: without a progress bar."""
     import time
 
     begin_t = time.time()
+    show = (lambda *a, **k: None) if quiet else progress_bar
+    end = (lambda: None) if quiet else (lambda: log.info(""))
     total = len(jobs)
     cores = (os.cpu_count() or 1) if PARALLEL else 1
     if cores > 1 and total > 200:
@@ -145,13 +147,13 @@ def measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_l
                     for f in as_completed(futures):
                         res[futures[f]] = f.result()
                         done_list += len(batches[futures[f]])
-                        progress_bar(
+                        show(
                             _t("measuring the audio offset ({0} cores)").format(cores),
                             done_list,
                             total,
                             begin_t,
                         )
-                log.info("")
+                end()
                 return [r for batch in res for r in batch]
             finally:
                 for m in shm:
@@ -162,9 +164,9 @@ def measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_l
     out = []
     for num, (p, cands) in enumerate(jobs, 1):
         if num % 20 == 0 or num == total:
-            progress_bar(_t("measuring the audio offset"), num, total, begin_t)
+            show(_t("measuring the audio offset"), num, total, begin_t)
         out.append(_measure_one(x_src, x_dst, p, cands, long, max_lag, sr))
-    log.info("")
+    end()
     return out
 
 

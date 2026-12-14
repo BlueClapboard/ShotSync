@@ -175,7 +175,7 @@ def run_checks(synthetic: Path) -> list:
     check(15, "a single audio range per visual segment (no gaps or overlaps)",
           len(groups) == len(d["segments"]), f"{len(groups)} audio ranges, {len(d['segments'])} segments")  # fmt: skip
     r = _consensus([(c, 1.0 + np.random.default_rng(c).normal(0, 0.002), 6) for c in range(8)]
-                   + [(9, 1.37, 6.5), (10, 0.81, 6.2)])  # fmt: skip
+                   + [(9, 1.37, 6.5), (10, 0.81, 6.2)], 5.0)  # fmt: skip
     check(12, "consensus: isolated different measurements (noise) do not change the offset",
           r is not None and abs(r[0] - 1.0) < 0.005)  # fmt: skip
 
