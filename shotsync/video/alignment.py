@@ -39,10 +39,12 @@ from .shots import Shot
 # it less); black in both versions matches; black in only one version is neutral (a fade with a different
 # length). Normal comparison and, if it does not match, with the corrected framing or the detail only.
 # - Changing offset (or starting or ending an unmatched range) between blocks has a cost: the assignment with
-# the most total matching and the fewest changes is chosen.
-ALIGN_CUT_COST = 2.0  # cost of a change at a cut or a transition into/out of black
-ALIGN_DISSOLVE_COST = 5.0  # cost of a change at a detected dissolve (may be false)
-ALIGN_CUT_BONUS = 2.0  # bonus for each block cut that falls on a source cut
+# the most total matching and the fewest changes is chosen. The cost is not a fixed number: it is what a wrong
+# offset wins by chance in a shot of this film (see _chance_level; at least one matching frame). A change is
+# accepted only when the new offset wins by more than that. A block cut that falls on a source cut (the same
+# cut in both versions) earns that same amount: changing offset there, where a person would, costs nothing.
+# At a black or a dissolve the offset only changes where the block's picture shows the new one matching better
+# than the previous one by more than chance (in a black both match the same: it goes on with the previous one).
 SEARCH_SAMPLES = 9  # frames of a block searched in the source when no nearby offset matches it (see candidates)
 FADE_STEP = 0.25  # minimum change in mean brightness (0-255) from one frame to the next during a fade
 ALIGN_NEUTRAL = 0.001  # value of a neutral frame (only to break ties in favour of including it)
@@ -185,7 +187,7 @@ def _hires_similarity(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def _transition_gains(target: Video, source: Video, frames: np.ndarray, d: int, U: float):
-    """Fades and dissolves in both versions: the frames that do not match with the normal comparison are
+    """Frames that do not match with the normal comparison (fades, dark or degraded pictures...) are
     compared with the detail and, if that is not conclusive, at higher resolution. Returns (gain of each
     frame, still undecided). A clearly different picture counts against; a frame with nothing to compare
     (nearly black or flat) stays undecided."""
@@ -343,6 +345,50 @@ def _emit_live(history: list, prev: dict, fps: float, at: int) -> None:
     events.emit("video_live", at=round(at / fps, 3), segments=segments)
 
 
+
+CHANCE_SHIFTS = (-2, -1, 1, 2)  # wrong offsets tried: a frame or two away (the real confusion: still picture)
+
+
+def _chance_level(T, blocks, source: Video, target: Video, ratio: float, U: float) -> float:
+    """What a wrong offset wins by chance in a shot of this film: in every block (shot) inside the segments of
+    the shot analysis, the total matching (similarity above U, frame by frame) of the offsets a frame or two
+    away minus that of the segment's offset. The highest of them (the 99th percentile, with enough of them, as
+    the audio noise level) is the chance level; never less than one fully matching frame (a change needs at
+    least that much evidence)."""
+    NA = len(source)
+
+    def total(n, d):
+        a = np.round((n - d) / ratio).astype(int)
+        ok = (a >= 0) & (a < NA)
+        g = np.full(len(n), -U, np.float32)
+        nn, aa = n[ok], a[ok]
+        vt, vs = target.valid[nn], source.valid[aa]
+        sim = np.where(
+            vt & vs,
+            np.einsum("ij,ij->i", target.signatures[nn], source.signatures[aa]),
+            np.where(~vt & ~vs, 1.0, 0.0),
+        )
+        g[ok] = sim - U
+        return float(g.sum())
+
+    starts = np.array([b[0] for b in blocks])
+    wins = []
+    for t in T:
+        d, n0, n1 = t.offset_frames, t.n(t.a0, ratio), t.n(t.a1, ratio)
+        for k in range(int(np.searchsorted(starts, n0)), len(blocks)):
+            s, e = blocks[k]
+            if e > n1:
+                break
+            n = np.arange(s, e + 1)
+            base = total(n, d)
+            wins.extend(total(n, d + j) - base for j in CHANCE_SHIFTS)
+    one = 1.0 - U
+    if not wins:
+        return one
+    w = np.array(wins)
+    return max(one, float(np.quantile(w, 0.99) if len(w) >= 100 else w.max()))
+
+
 def global_alignment(segments: list, source: Video, target: Video, ratio: float):
     """Final frame-by-frame alignment of the whole film (see the explanation above). Returns the new segments."""
     if abs(ratio - 1) > 1e-6 or not segments:
@@ -360,6 +406,12 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
     end_t = np.array([t.n(t.a1, ratio) for t in T])
     dst_t = [int(round(t.offset_frames)) for t in T]
     NO_OFFSET = None
+    chance = _chance_level(T, segs, source, target, ratio, U)
+    log.info(
+        _t("  chance level of this film (what a wrong offset wins by chance in a shot): {0:.1f} matching frames").format(
+            chance / (1 - U)
+        )
+    )
 
     def candidates(s, e):
         """Offsets the block may take: those of the segments touching it and of the previous and next ones.
@@ -469,11 +521,17 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
             dba = np.full(len(f), np.nan, np.float32)
             dba[okf] = brightness_src[fa[okf]] - brightness_src[fa[okf] - 1]
             fading = ((dbn > FADE_STEP) & (dba > FADE_STEP)) | ((dbn < -FADE_STEP) & (dba < -FADE_STEP))
-            # instead of leaving them undecided, those frames are compared more closely (detail and, if still
-            # unclear, higher resolution): only frames with nothing to compare stay undecided
-            check = fading & (g < 0) & inside & np.isfinite(sim)
+            # every frame that does not match with the normal comparison (in a fade, a dark or a degraded
+            # picture it is not reliable) is compared more closely: with the detail and, if still unclear, at
+            # higher resolution. Only a clearly different picture counts against; a frame with nothing to compare
+            # (nearly black or flat) or still doubtful stays undecided: it counts neither for nor against, so the
+            # offset goes on as it was (changing costs, going on does not)
+            check = (g < 0) & inside & np.isfinite(sim)
             if check.any():
-                g[check], fading[check] = _prefetched(_transition_gains, target, source, f[check], d, U)
+                closer, fading[check] = _prefetched(_transition_gains, target, source, f[check], d, U)
+                # a closer look can only show that a frame does match (or that it cannot be told): it never
+                # makes a frame count more against than the normal comparison did
+                g[check] = np.maximum(g[check], closer)
             g = np.where(fading & (g < 0), 0.0, g).astype(np.float32)
             # on a tie the block keeps the neutral frames (black in only one version or fading in both): they
             # are worth slightly more than nothing, so they are included up to the source cut
@@ -495,13 +553,13 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
             # (only if the frame next to the cut is the same picture when the detail is compared: the same
             # cut followed by a different shot in each version is not evidence)
             if s > 0 and (s - d) in src_limits and _prefetched(_edge_matches, target, source, s, d, U):
-                g[0] += ALIGN_CUT_BONUS
+                g[0] += chance
             if (
                 e + 1 < N
                 and (e + 1 - d) in src_limits
                 and _prefetched(_edge_matches, target, source, e, d, U)
             ):
-                g[-1] += ALIGN_CUT_BONUS
+                g[-1] += chance
             # source cuts inside the block: there the source changes shot and the target does not, so a range
             # with this offset cannot cross them
             k0 = int(np.searchsorted(cuts_src_sorted, s - d, side="right"))
@@ -616,19 +674,22 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
     history = []
     next_live = 0
     for s, e in segs:
+        cost = chance  # the same at a cut, a dissolve or a black: where both versions cut, the bonus pays it
         kind = lim.get(s)
-        cost = ALIGN_DISSOLVE_COST if kind == "dissolve" else ALIGN_CUT_COST
-
-        def cost_in(d):
-            """Cost of switching to d here. Going into or out of black may be a darkening within a shot: it
-            is expensive, like a dissolve, unless with d the source also changes there (a cut or a black
-            of its own in the same place): then it is a shot change in both versions."""
-            if kind == "black" and (d is NO_OFFSET or (s - d) not in src_limits):
-                return ALIGN_DISSOLVE_COST
-            return cost
-
         ds = candidates(s, e)
         G = gains(s, e, ds)
+
+        def proven_over(d, pd):
+            """At a black or a dissolve (it may be a darkening or a camera move within the same shot) the offset
+            does not change just because it can: it goes on with the previous one, and changes only where the
+            picture of this block shows the new offset matching better than the previous one by more than
+            chance. In a black both match the same, so the offset never changes inside it."""
+            if kind not in ("black", "dissolve") or pd is NO_OFFSET:
+                return True
+            if pd not in G:
+                G.update(gains(s, e, [pd]))
+            return float(G[d][0].sum()) - float(G[pd][0].sum()) > chance
+
         # offsets that are not those of the nearby segments: found by searching the source here (if no
         # nearby offset matches this block) or in an earlier block (to keep continuing with them)
         found = {pd for pd, _ in prev if pd is not NO_OFFSET} - set(ds)
@@ -652,12 +713,13 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
         for d in ds:
             g, sim, cut_start, cut_end, internal = G[d]
             A, (Bv, Bb), (Cv, Cc), (Dv, Di, Dj) = blocks(g, internal)
-            # continuing with the same offset without a gap: no evidence needed; a non-matching shot between
-            # two matching ones costs at most the same as leaving and coming back (non-matching inserted shot)
-            # (only if the shot could not be seen to be different: a shot that is clearly a different picture,
-            # also when the detail is compared or at higher resolution, closes the segment)
+            # continuing with the same offset without a gap: no evidence needed; a doubtful shot (it does not
+            # match, but it cannot be seen to be different either, also when the detail is compared or at higher
+            # resolution: very dark, degraded...) counts neither for nor against, so between two matching ones
+            # it stays with the segment (at the edge of a segment it is taken out later, see _trim_edges); a
+            # shot that is clearly a different picture closes the segment
             if np.isfinite(A) and not _prefetched(_clearly_different, target, source, s, e, d, U, sim):
-                A = max(A, -2 * cost + 0.01)
+                A = max(A, 0.0)
             for reaches_end in (1, 0):
                 options = []
                 if (d, 1) in prev:
@@ -704,8 +766,8 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
                             if not ok:
                                 continue
                             options.append((sc0 + val, (pd, pf), block_))
-                        elif ok:
-                            options.append((sc0 - cost_in(d) + val, (pd, pf), block_))
+                        elif ok and proven_over(d, pd):
+                            options.append((sc0 - cost + val, (pd, pf), block_))
                 if options:
                     sc, pk, block_ = max(options, key=lambda x: x[0])
                     new[(d, reaches_end)], info[(d, reaches_end)] = (sc, pk), block_

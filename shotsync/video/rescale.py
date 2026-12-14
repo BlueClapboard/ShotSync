@@ -9,7 +9,9 @@ stopping at the first comparison that matches:
      enlarged (e.g. the end credits of a DVD), comparing only the part of the picture both versions show. The
      size is measured once per segment edge, with a frame of the segment itself that matches, and it is only
      used when it is not the same size.
-The segment grows while its frames match and stops at the first one that does not. Between two segments, the
+The segment grows while its frames match and stops at the first one that does not (frames that cannot be seen
+to be different, black in one version or doubtful with all the comparisons, do not stop it if the picture
+matches again after them). Between two segments, the
 frames both could take go to the one that matches them better, and a source frame is never used twice."""
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import numpy as np
 from .. import state
 from ..i18n import _t
 from ..log import log
-from .alignment import FADE_STEP, _hires_similarity
+from .alignment import FADE_STEP, TRANSITION_CLEAR_MISMATCH, TRANSITION_MIN_CONTRAST, _hires_similarity
 from .reader import Video
 from .segments import _active, _detail_signature
 
@@ -170,6 +172,33 @@ class _Matcher:
                     self.fit = f  # another size fits that frame well
         return self.fit
 
+    def undecided(self, n: int) -> bool:
+        """Target frame n does not match, but it cannot be seen to be different either: black in one version
+        and a picture in the other (see score), a picture with nothing to compare (nearly flat), or one that
+        even with all the comparisons stays doubtful (not clearly below the threshold, as in the frame-by-frame
+        alignment: very dark, degraded...). It neither proves nor disproves the offset."""
+        T, S, a = self.T, self.S, self.a(n)
+        if not (0 <= a < len(S) and 0 <= n < len(T)):
+            return False
+        if T.valid[n] != S.valid[a]:
+            return self.score(n) < self.U
+        if not T.valid[n]:
+            return False  # black in both: it matches
+        if _active(T, n).std() < TRANSITION_MIN_CONTRAST or _active(S, a).std() < TRANSITION_MIN_CONTRAST:
+            return self.score(n) < self.U
+        s = self.score(n, True)
+        return self.U - TRANSITION_CLEAR_MISMATCH <= s < self.U
+
+    def matches_beyond(self, n: int, step: int) -> bool:
+        """Going from frame n in direction step, past the frames with nothing to compare: does the first frame
+        that can be compared match at this offset? (The picture goes on at this offset after a black in one
+        version, so those frames belong to the segment: a person would keep the same offset through them.)"""
+        k = n + step
+        while self.undecided(k):
+            k += step
+        a = self.a(k)
+        return 0 <= a < len(self.S) and 0 <= k < len(self.T) and self.score(k) >= self.U
+
     def score(self, n: int, full: bool = False) -> float:
         """Similarity of target frame n with its source frame (-2 if there is none): the first comparison that
         matches, or with full=True the best of all of them (to compare two offsets on equal terms)."""
@@ -263,14 +292,22 @@ def _trim_edges(L, R, source: Video, target: Video, ratio: float, mid: dict, tf,
     matches better and none is used twice; what is left without source is a gap. Returns the frames taken
     out."""
     removed = 0
+    # frames with nothing to compare (black in one version) stay when, past them, the picture matches again at
+    # the same offset: the segment goes on through them
     if L:
         m = _Matcher(target, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
         while L.a1 > mid[id(L)] and m.score(L.n(L.a1, ratio)) < m.U:
+            n = L.n(L.a1, ratio)
+            if m.undecided(n) and m.matches_beyond(n, 1):
+                break
             L.a1 -= 1
             removed += 1
     if R:
         m = _Matcher(target, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
         while R.a0 <= mid[id(R)] and m.score(R.n(R.a0, ratio)) < m.U:
+            n = R.n(R.a0, ratio)
+            if m.undecided(n) and m.matches_beyond(n, -1):
+                break
             R.a0 += 1
             removed += 1
     if L and R and L.a0 < R.a0 <= L.a1 < R.a1:  # the same source frames at the end of L and the start of R
@@ -323,27 +360,45 @@ def _extend_gap(k: int, segs: list, source: Video, target: Video, ratio: float, 
                 )
 
     # each side: its run of matching frames from its edge (with a free source frame)
+    # (frames with nothing to compare do not stop it: they are taken only if the picture matches again after
+    # them)
     sL, sR = {}, {}
     if mL:
-        n = g0
+        n, pending = g0, []
         while n <= g1 and a_lo <= mL.a(n) <= a_hi:
             if n - g0 == 2:
                 load()
             s = mL.score(n)
             if s < mL.U:
-                break
-            sL[n] = s
+                if not mL.undecided(n):
+                    break
+                pending.append(n)
+            else:
+                sL.update({p: 0.0 for p in pending})
+                pending = []
+                sL[n] = s
             n += 1
+        # stopped by the gap's end (the source frames after it are the other segment's): the frames with
+        # nothing to compare are still taken if the picture matches at this offset right after them
+        if pending and mL.matches_beyond(pending[-1], 1):
+            sL.update({p: 0.0 for p in pending})
     if mR:
-        n = g1
+        n, pending = g1, []
         while n >= g0 and a_lo <= mR.a(n) <= a_hi:
             if g1 - n == 2:
                 load()
             s = mR.score(n)
             if s < mR.U:
-                break
-            sR[n] = s
+                if not mR.undecided(n):
+                    break
+                pending.append(n)
+            else:
+                sR.update({p: 0.0 for p in pending})
+                pending = []
+                sR[n] = s
             n -= 1
+        if pending and mR.matches_beyond(pending[-1], -1):
+            sR.update({p: 0.0 for p in pending})
     # where both could take the same frames: the split that gives each frame to the better one
     endL = max(sL) if sL else g0 - 1
     startR = min(sR) if sR else g1 + 1

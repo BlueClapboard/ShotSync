@@ -350,5 +350,6 @@
  "  {0} segments joined to the previous one: their picture keeps matching at its offset": "  {0} segmentos unidos al anterior: su imagen sigue coincidiendo con el desfase de este",
  "  {0} segments used source frames already used by another one: taken out (the segments next to them take their frames where the picture matches)": "  {0} segmentos usaban fotogramas del origen ya usados por otro: se quitan (los segmentos de al lado se quedan sus fotogramas donde la imagen coincide)",
  "  audio noise level of this film (reliability of a wrong offset): {0:.1f}": "  nivel de ruido del audio de esta película (fiabilidad de un desfase equivocado): {0:.1f}",
- "  {0} offset changes placed by looking closer where both offsets matched (nearly still picture)": "  {0} cambios de desfase colocados mirando más de cerca donde coincidían los dos desfases (imagen casi quieta)"
+ "  {0} offset changes placed by looking closer where both offsets matched (nearly still picture)": "  {0} cambios de desfase colocados mirando más de cerca donde coincidían los dos desfases (imagen casi quieta)",
+ "  chance level of this film (what a wrong offset wins by chance in a shot): {0:.1f} matching frames": "  nivel de casualidad de esta película (lo que gana por casualidad un desfase equivocado en un plano): {0:.1f} fotogramas coincidentes"
 }
