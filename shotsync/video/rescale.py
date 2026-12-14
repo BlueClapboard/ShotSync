@@ -373,3 +373,65 @@ def _extend_gap(k: int, segs: list, source: Video, target: Video, ratio: float, 
         R.a0 = mR.a(startR)
         added += g1 - startR + 1
     return added, removed
+
+
+def continue_offsets(segments: list, source: Video, target: Video, ratio: float) -> list:
+    """A segment keeps its offset while its picture keeps matching, as a person comparing the two versions
+    would do: the offset only changes where the picture stops matching at the current one.
+
+    Walking the film from the start, each segment is continued frame by frame (the comparisons 1-4 of this
+    module) past its end, over the gap and over the next segments, while its frames keep matching at ITS
+    offset. A next segment with another offset whose picture also matches at the current offset is not a
+    change (e.g. slowly scrolling credits, where a frame looks almost the same as the next one and another
+    offset can score a little higher by chance): the current segment takes its frames. The next segment only
+    starts where the current offset stops matching. A source frame is never used twice."""
+    segs = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
+    out, joined = [], 0
+    while segs:
+        L = segs.pop(0)
+        if not segs or all(abs(t.offset_frames - L.offset_frames) < 1e-6 for t in segs[:1]):
+            out.append(L)
+            continue
+        tf, sf = _Frames(target), _Frames(source)
+        m = _Matcher(target, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
+        # source frames that the continuation must not take: those of the segments already decided and of the
+        # ones it has not reached
+        used = [(t.a0, t.a1) for t in out]
+
+        def free(a, n):
+            if any(a0 <= a <= a1 for a0, a1 in used):
+                return False
+            return not any(a0 <= a <= a1 for t in segs if t.n(t.a0, ratio) > n for a0, a1 in [(t.a0, t.a1)])
+
+        n = L.n(L.a1, ratio) + 1
+        last = None
+        while n < len(target):
+            a = m.a(n)
+            if not (L.a1 < a < len(source)) or not free(a, n) or m.score(n) < m.U:
+                break
+            last = n
+            n += 1
+        if last is None or last < segs[0].n(segs[0].a0, ratio):
+            out.append(L)  # it stops before the next segment: that one is a real change
+            continue
+        L.a1 = m.a(last)
+        while segs and segs[0].n(segs[0].a1, ratio) <= last:  # completely inside the continuation
+            joined += 1
+            L.shots += segs.pop(0).shots
+        if segs and segs[0].n(segs[0].a0, ratio) <= last:  # partly: it starts where L stops matching
+            R = segs[0]
+            while R.a0 <= R.a1 and (R.n(R.a0, ratio) <= last or L.a0 <= R.a0 <= L.a1):
+                R.a0 += 1
+            if R.a0 > R.a1:
+                segs.pop(0)
+                joined += 1
+        segs.insert(0, L)  # L may still continue over the following ones
+        tf.forget()
+        sf.forget()
+    if joined:
+        log.info(
+            _t(
+                "  {0} segments joined to the previous one: their picture keeps matching at its offset"
+            ).format(joined)
+        )
+    return out
