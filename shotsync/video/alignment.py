@@ -186,6 +186,91 @@ def _hires_similarity(a: np.ndarray, b: np.ndarray) -> float:
     return max(out)
 
 
+
+
+def _mostly_black(v: Video) -> np.ndarray:
+    """Per frame: is most of its picture (more than half of the pixels) at the black level of this video?
+    (Letters or a few elements on black, as in credits.) The black level is measured in the video itself: the
+    brightest pixels (noise included) of its darkest flat frames. Without flat frames nothing counts as mostly black."""
+    res = getattr(v, "_mostly_black", None)
+    if res is None:
+        flat = np.where(~v.valid)[0]
+        if not len(flat):
+            res = np.zeros(len(v), bool)
+        else:
+            pick = flat[:: max(1, len(flat) // 500)]
+            means = v.frames[pick].mean(axis=(1, 2))
+            black = pick[means <= np.median(means)]  # the darker half: flat frames can also be grey or white
+            level = float(np.percentile(v.frames[black], 99))  # black plus its own noise
+            res = np.zeros(len(v), bool)
+            for k in range(0, len(v), 4096):  # in pieces: the whole video at once would need a copy of it
+                res[k : k + 4096] = (v.frames[k : k + 4096] <= level).mean(axis=(1, 2)) > 0.5
+        v._mostly_black = res
+    return res
+
+_DETAIL = OrderedDict()  # (video, frame) -> detail signature, the most recent ones (see _detail_of)
+DETAIL_KEEP = 20000
+
+
+def _detail_of(v: Video, f: int) -> np.ndarray:
+    """Detail signature of frame f of v, kept for a while: the same frames are compared with several offsets."""
+    key = (id(v), f)
+    sig = _DETAIL.get(key)
+    if sig is None:
+        sig = _detail_signature(_active(v, f)).astype(np.float32)
+        _DETAIL[key] = sig
+        if len(_DETAIL) > DETAIL_KEEP:
+            _DETAIL.popitem(last=False)
+    return sig
+
+
+def _hires_denies(target: Video, source: Video, frames, fa, det, U: float):
+    """For the given frame pairs: the similarity at higher resolution when it does not match either (the
+    higher of detail and higher resolution), or nan where it matches or cannot be told."""
+    out = np.full(len(frames), np.nan, np.float32)
+    for k, (fn, a) in enumerate(zip(frames, fa)):
+        hn, ha = _hires_frame(target, int(fn)), _hires_frame(source, int(a))
+        if hn is None or ha is None or hn.std() < TRANSITION_MIN_CONTRAST or ha.std() < TRANSITION_MIN_CONTRAST:
+            continue  # it cannot be confirmed either way: the normal comparison stands
+        h = _hires_similarity(hn, ha)
+        if h < U:
+            out[k] = max(det[k], h)
+    return out
+
+
+def _vetoed(target: Video, source: Video, frames: np.ndarray, fa: np.ndarray, sim: np.ndarray, U: float):
+    """The normal comparison is made on a small picture: letters on black (credits with a different text in
+    each version) look the same there. Frames it calls a match are checked with the detail; where the detail
+    says clearly not (below U by TRANSITION_CLEAR_MISMATCH), the higher resolution decides: if it does not
+    match either, the frame does not match (its similarity becomes the higher of detail and higher
+    resolution). Only frames with little content are checked (mostly black, see _mostly_black: letters on
+    black); elsewhere the normal comparison is reliable, and in grainy films the detail of the small picture
+    is little more than noise. Returns the corrected similarities."""
+    out = sim.copy()
+    dark_t, dark_s = _mostly_black(target), _mostly_black(source)
+    cand = [
+        k
+        for k in np.where(np.isfinite(sim) & (sim >= U))[0]
+        if target.valid[int(frames[k])]
+        and source.valid[int(fa[k])]
+        and (dark_t[int(frames[k])] or dark_s[int(fa[k])])
+    ]
+    if not cand:
+        return out
+    det = np.array([float(_detail_of(target, int(frames[k])) @ _detail_of(source, int(fa[k]))) for k in cand])
+    doubt = det < U - TRANSITION_CLEAR_MISMATCH
+    if doubt.any():
+        ks, dd = np.array(cand)[doubt], det[doubt]
+        # in pieces that fit in memory, so that each piece's frames are read all at once (see _prefetched)
+        step = max(1, HIRES_KEEP // 5)
+        for i in range(0, len(ks), step):
+            kk = ks[i : i + step]
+            res = _prefetched(_hires_denies, target, source, frames[kk], fa[kk], dd[i : i + step], U)
+            ok = np.isfinite(res)
+            out[kk[ok]] = res[ok]
+    return out
+
+
 def _transition_gains(target: Video, source: Video, frames: np.ndarray, d: int, U: float):
     """Frames that do not match with the normal comparison (fades, dark or degraded pictures...) are
     compared with the detail and, if that is not conclusive, at higher resolution. Returns (gain of each
@@ -477,6 +562,15 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
         evidence)."""
         f = np.arange(s, e + 1)
         S = {d: sims(f, d) for d in ds}
+        # matches of the normal comparison that the detail and the higher resolution clearly deny do not count
+        denied = {}  # per offset: the frames already looked at closely and denied (not compared again below)
+        for d in ds:
+            sim_d, neg_d, inside_d = S[d]
+            denied[d] = np.zeros(len(f), bool)
+            if np.isfinite(sim_d).any():
+                new_d = _vetoed(target, source, f, f - d, sim_d, U)
+                denied[d] = np.isfinite(sim_d) & (new_d < sim_d)
+                S[d] = (new_d, neg_d, inside_d)
         media = {d: (np.nanmean(S[d][0]) if np.isfinite(S[d][0]).any() else -1) for d in ds}
         best = max(ds, key=lambda d: media[d])
         # Frames that do not match with the normal comparison are compared again with the corrected framing or
@@ -526,7 +620,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
             # higher resolution. Only a clearly different picture counts against; a frame with nothing to compare
             # (nearly black or flat) or still doubtful stays undecided: it counts neither for nor against, so the
             # offset goes on as it was (changing costs, going on does not)
-            check = (g < 0) & inside & np.isfinite(sim)
+            check = (g < 0) & inside & np.isfinite(sim) & ~denied.get(d, np.zeros(len(f), bool))
             if check.any():
                 closer, fading[check] = _prefetched(_transition_gains, target, source, f[check], d, U)
                 # a closer look can only show that a frame does match (or that it cannot be told): it never

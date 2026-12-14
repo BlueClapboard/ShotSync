@@ -23,7 +23,7 @@ import numpy as np
 from .. import state
 from ..i18n import _t
 from ..log import log
-from .alignment import FADE_STEP, TRANSITION_CLEAR_MISMATCH, TRANSITION_MIN_CONTRAST, _hires_similarity
+from .alignment import FADE_STEP, TRANSITION_CLEAR_MISMATCH, TRANSITION_MIN_CONTRAST, _hires_similarity, _mostly_black
 from .reader import Video
 from .segments import _active, _detail_signature
 
@@ -222,9 +222,28 @@ class _Matcher:
                 bright <= v.frames[y].mean() + FADE_STEP for y in own
             )
             return self.U if black_too else s
-        if (s >= self.U and not full) or not T.valid[n]:
+        if not T.valid[n]:
             return s
-        s = max(s, float(_detail_signature(_active(T, n)) @ _detail_signature(_active(S, a))))  # 2. detail
+        det = float(_detail_signature(_active(T, n)) @ _detail_signature(_active(S, a)))
+        if (
+            s >= self.U
+            and det < self.U - TRANSITION_CLEAR_MISMATCH
+            and (_mostly_black(T)[n] or _mostly_black(S)[a])
+        ):
+            # the normal comparison (small picture: letters on black look alike) says it matches but the detail
+            # clearly denies it, in a frame with little content (mostly black): the higher resolution decides
+            ti, si = self.tf.get(n), self.sf.get(a)
+            if (
+                ti is not None
+                and si is not None
+                and ti.std() >= TRANSITION_MIN_CONTRAST
+                and si.std() >= TRANSITION_MIN_CONTRAST
+                and _hires_similarity(ti, si) < self.U
+            ):
+                s = max(det, _hires_similarity(ti, si))
+        if s >= self.U and not full:
+            return s
+        s = max(s, det)  # 2. detail
         if s >= self.U and not full:
             return s
         ti, si = self.tf.get(n), self.sf.get(a)

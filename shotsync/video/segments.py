@@ -357,6 +357,16 @@ def verify_shot(
             s_b = _framing_similarity(source, fa, target, edge, enc) if enc else source.sim(fa, target, edge)
             if s_b < threshold:
                 return None
+    if enc is None:
+        # the normal comparison is made on a small picture (letters on black look alike there): the frames it
+        # calls a match are confirmed with the detail and, if that clearly denies it, at higher resolution
+        from .alignment import _vetoed
+
+        idx = np.array(samples_)
+        fa = np.array([int(round(a_de(i))) for i in samples_])
+        sims = _vetoed(target, source, idx, fa, sims, state.run.match_threshold - 0.10)
+        if sims.mean() < media or np.mean(sims >= threshold) < 0.75:
+            return None
     if enc is not None:
         state.run.reframed.add((pn.start, pn.end))
     return float(sims.mean())
