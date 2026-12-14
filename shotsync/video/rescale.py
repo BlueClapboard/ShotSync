@@ -386,7 +386,7 @@ def continue_offsets(segments: list, source: Video, target: Video, ratio: float)
     offset can score a little higher by chance): the current segment takes its frames. The next segment only
     starts where the current offset stops matching. A source frame is never used twice."""
     segs = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
-    out, joined = [], 0
+    out, joined, moved = [], 0, 0
     while segs:
         L = segs.pop(0)
         if not segs or all(abs(t.offset_frames - L.offset_frames) < 1e-6 for t in segs[:1]):
@@ -403,7 +403,8 @@ def continue_offsets(segments: list, source: Video, target: Video, ratio: float)
                 return False
             return not any(a0 <= a <= a1 for t in segs if t.n(t.a0, ratio) > n for a0, a1 in [(t.a0, t.a1)])
 
-        n = L.n(L.a1, ratio) + 1
+        end_before = L.n(L.a1, ratio)
+        n = end_before + 1
         last = None
         while n < len(target):
             a = m.a(n)
@@ -418,13 +419,26 @@ def continue_offsets(segments: list, source: Video, target: Video, ratio: float)
         while segs and segs[0].n(segs[0].a1, ratio) <= last:  # completely inside the continuation
             joined += 1
             L.shots += segs.pop(0).shots
-        if segs and segs[0].n(segs[0].a0, ratio) <= last:  # partly: it starts where L stops matching
+        if segs and segs[0].n(segs[0].a0, ratio) <= last:
+            # partly: from the start of R up to where L stops matching, both offsets match (e.g. a nearly still
+            # shot); where the change really is, is decided by looking closer (see _change_point)
             R = segs[0]
-            while R.a0 <= R.a1 and (R.n(R.a0, ratio) <= last or L.a0 <= R.a0 <= L.a1):
+            z0 = max(R.n(R.a0, ratio), end_before + 1)
+            mR = _Matcher(target, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
+            cut = _change_point(m, mR, z0, last)
+            L.a1 = m.a(max(cut - 1, end_before))  # it never ends before where it already ended
+            if cut <= last:
+                moved += 1
+            while R.a0 <= R.a1 and (R.n(R.a0, ratio) < cut or L.a0 <= R.a0 <= L.a1):
                 R.a0 += 1
             if R.a0 > R.a1:
                 segs.pop(0)
                 joined += 1
+            else:
+                out.append(L)  # the change is decided: L ends here and R goes on
+                tf.forget()
+                sf.forget()
+                continue
         segs.insert(0, L)  # L may still continue over the following ones
         tf.forget()
         sf.forget()
@@ -434,4 +448,48 @@ def continue_offsets(segments: list, source: Video, target: Video, ratio: float)
                 "  {0} segments joined to the previous one: their picture keeps matching at its offset"
             ).format(joined)
         )
+    if moved:
+        log.info(
+            _t(
+                "  {0} offset changes placed by looking closer where both offsets matched (nearly still picture)"
+            ).format(moved)
+        )
     return out
+
+
+SIGNIFICANCE = 0.01  # chance below which a difference between two offsets is not taken as luck (see _change_point)
+
+
+def _change_point(mL: _Matcher, mR: _Matcher, z0: int, z1: int) -> int:
+    """Where the offset changes inside target frames z0..z1, where the picture matches at both the offset of
+    the segment before (mL) and that of the segment after (mR). Returns the first frame of the segment after.
+
+    Every frame is compared closer with both (all the comparisons, also at higher resolution: in a nearly
+    still shot small movements, blinks or lips, tell them apart). If one of them is better in clearly more
+    frames than chance would give (a sign test: with no real difference, each frame is better at one or the
+    other like a coin toss), it wins: if it is the later offset, the change goes where it starts to win (or at
+    the start, if before that point the earlier one is not clearly better either); if it is the earlier one,
+    the earlier segment keeps the whole range. If there is no clear difference, the change
+    goes at the start of the range: there both versions stop going with the earlier offset and start going with
+    the later one (usually a cut or a reel change), and the audio is in its place from the first moment."""
+    from scipy.stats import binomtest
+
+    frames = np.arange(z0, z1 + 1)
+    sL = np.array([mL.score(int(n), True) for n in frames])
+    sR = np.array([mR.score(int(n), True) for n in frames])
+    d = np.where((sL > -2) & (sR > -2), sR - sL, 0.0)
+    nonzero = d[d != 0]
+    k, N = int((nonzero > 0).sum()), len(nonzero)
+    if N:
+        if binomtest(k, N, 0.5, alternative="greater").pvalue < SIGNIFICANCE:
+            after = np.cumsum(d[::-1])[::-1]  # how much better the later offset is from each frame on
+            c = int(np.argmax(after))
+            # before that point the earlier offset keeps the frames only if it is clearly better there too;
+            # without a clear difference they go with the later one (see rule 2 below)
+            before = d[:c][d[:c] != 0]
+            if len(before) and binomtest(int((before < 0).sum()), len(before), 0.5, alternative="greater").pvalue < SIGNIFICANCE:
+                return int(frames[c])
+            return z0
+        if binomtest(k, N, 0.5, alternative="less").pvalue < SIGNIFICANCE:
+            return z1 + 1
+    return z0
