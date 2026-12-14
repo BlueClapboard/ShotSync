@@ -224,12 +224,61 @@ def _detail_of(v: Video, f: int) -> np.ndarray:
     return sig
 
 
+_SMALL = OrderedDict()  # (video, frame) -> frame at higher resolution already reduced to what is compared
+SMALL_SIZE = (96, 54)  # the size _hires_similarity compares at
+SMALL_KEEP = 16000  # frames kept (the least recently used are dropped)
+SMALL_RUN = 240  # consecutive frames read in one go (credits are long runs of consecutive frames)
+
+
+def _small_frames(v: Video, frames) -> dict:
+    """Frames of v read at higher resolution and reduced to SMALL_SIZE (the size _hires_similarity compares at,
+    so the result is the same), kept for a while: the same frames are compared with several offsets. Missing
+    frames are read in long runs, several at the same time. {frame: image or None}."""
+    import cv2
+    from concurrent.futures import ThreadPoolExecutor
+
+    frames = sorted({int(f) for f in frames})
+    if getattr(v, "ivtc", False) or getattr(v, "trim", None) is None:
+        return {f: None for f in frames}
+    key = str(v.path)
+    need = [f for f in frames if (key, f) not in _SMALL and 0 <= f < len(v)]
+    runs = []
+    for f in need:
+        if runs and f < runs[-1][0] + SMALL_RUN:
+            runs[-1][1] = f
+        else:
+            runs.append([f, f])
+
+    def read(run):
+        f0, f1 = run
+        imgs = _hires_decode(v, f0, f1 - f0 + 1)
+        return f0, [
+            cv2.resize(img.astype(np.float32), SMALL_SIZE, interpolation=cv2.INTER_AREA).astype(np.float16)
+            for img in imgs
+        ], f1 - f0 + 1
+
+    with ThreadPoolExecutor(HIRES_WORKERS) as pool:
+        for f0, imgs, count in pool.map(read, runs):
+            for k in range(count):
+                _SMALL[(key, f0 + k)] = imgs[k] if k < len(imgs) else None
+            while len(_SMALL) > SMALL_KEEP:
+                _SMALL.popitem(last=False)
+    out = {}
+    for f in frames:
+        img = _SMALL.get((key, f))
+        if (key, f) in _SMALL:
+            _SMALL.move_to_end((key, f))
+        out[f] = None if img is None else img.astype(np.float32)
+    return out
+
+
 def _hires_denies(target: Video, source: Video, frames, fa, det, U: float):
     """For the given frame pairs: the similarity at higher resolution when it does not match either (the
     higher of detail and higher resolution), or nan where it matches or cannot be told."""
     out = np.full(len(frames), np.nan, np.float32)
+    tn, sa = _small_frames(target, frames), _small_frames(source, fa)
     for k, (fn, a) in enumerate(zip(frames, fa)):
-        hn, ha = _hires_frame(target, int(fn)), _hires_frame(source, int(a))
+        hn, ha = tn.get(int(fn)), sa.get(int(a))
         if hn is None or ha is None or hn.std() < TRANSITION_MIN_CONTRAST or ha.std() < TRANSITION_MIN_CONTRAST:
             continue  # it cannot be confirmed either way: the normal comparison stands
         h = _hires_similarity(hn, ha)
@@ -260,14 +309,10 @@ def _vetoed(target: Video, source: Video, frames: np.ndarray, fa: np.ndarray, si
     det = np.array([float(_detail_of(target, int(frames[k])) @ _detail_of(source, int(fa[k]))) for k in cand])
     doubt = det < U - TRANSITION_CLEAR_MISMATCH
     if doubt.any():
-        ks, dd = np.array(cand)[doubt], det[doubt]
-        # in pieces that fit in memory, so that each piece's frames are read all at once (see _prefetched)
-        step = max(1, HIRES_KEEP // 5)
-        for i in range(0, len(ks), step):
-            kk = ks[i : i + step]
-            res = _prefetched(_hires_denies, target, source, frames[kk], fa[kk], dd[i : i + step], U)
-            ok = np.isfinite(res)
-            out[kk[ok]] = res[ok]
+        ks = np.array(cand)[doubt]
+        res = _hires_denies(target, source, frames[ks], fa[ks], det[doubt], U)
+        ok = np.isfinite(res)
+        out[ks[ok]] = res[ok]
     return out
 
 
@@ -523,6 +568,15 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
         S[~source.valid[lo : hi + 1]] = -1
         best = S.argmax(axis=0)
         ok = S[best, np.arange(len(f))] >= state.run.match_threshold
+        # a frame with little content (letters on black) found only with the normal comparison: the detail
+        # must not clearly deny it, or it is not its picture (checking that at higher resolution for every
+        # offset found would be slow, and a real match also matches in the detail)
+        dark_t, dark_s = _mostly_black(target), _mostly_black(source)
+        for k, (fn, a) in enumerate(zip(f, best)):
+            fa = int(lo + a)
+            if ok[k] and (dark_t[int(fn)] or dark_s[fa]):
+                det = float(_detail_of(target, int(fn)) @ _detail_of(source, fa))
+                ok[k] = det >= state.run.match_threshold - 0.10 - TRANSITION_CLEAR_MISMATCH
         return {int(fn - (lo + a)) for fn, a, k in zip(f, best, ok) if k}
 
     brightness_dst = target.frames.reshape(N, -1).mean(axis=1).astype(np.float32)
