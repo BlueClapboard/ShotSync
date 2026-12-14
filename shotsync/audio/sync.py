@@ -273,13 +273,19 @@ MEASURE_SR = 8000  # sample rate of the audio used for measuring (see audio_engi
 
 def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray | None:
     """The audio for measuring kept from an earlier analysis (next to the video, like the signatures), if it
-    is newer than the video and has the same track, sample rate and speed."""
+    is newer than the video and has the same track, sample rate and speed, and was extracted keeping the
+    audio on its timestamps (an older one may be shifted, see audio.extraction._audio_filters)."""
     cache = cache_file(Path(path), ".measure_audio.npz")
     try:
         if cache.stat().st_mtime <= Path(path).stat().st_mtime:
             return None
         with np.load(cache) as d:
-            if int(d["track"]) == track and int(d["sr"]) == sr and float(d["speed"]) == float(speed):
+            if (
+                int(d["track"]) == track
+                and int(d["sr"]) == sr
+                and float(d["speed"]) == float(speed)
+                and int(d["timing"]) == 1
+            ):
                 return d["x"]
     except (OSError, KeyError, ValueError):
         pass
@@ -289,7 +295,7 @@ def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray |
 def _save_audio(path: Path, track: int, sr: int, speed: float, x: np.ndarray) -> None:
     """Keeps the audio for measuring next to the video for the next analyses (see _cached_audio)."""
     try:
-        np.savez(cache_file(Path(path), ".measure_audio.npz"), x=x, track=track, sr=sr, speed=speed)
+        np.savez(cache_file(Path(path), ".measure_audio.npz"), x=x, track=track, sr=sr, speed=speed, timing=1)
     except OSError:
         pass
 

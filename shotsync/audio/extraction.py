@@ -29,8 +29,13 @@ def _audio_filters(path: Path, track: int, sr: int, speed: float, fmt_name: str,
     """ffmpeg filters that convert the audio to sr Hz with the speed corrected. Normally the pitch changes
     with the speed, like a tape played slower or faster (undoing a PAL speed-up gives back the original
     pitch, without processing the sound); keep_pitch=True only changes the duration and keeps the pitch the
-    audio has (time stretching: rubberband if ffmpeg has it, otherwise atempo)."""
-    filters = []
+    audio has (time stretching: rubberband if ffmpeg has it, otherwise atempo).
+
+    The first filter keeps the audio on its timestamps (TIMING): where the track has no audio that can be
+    decoded (it starts later than the video, a gap, damaged packets) ffmpeg would simply leave it out and
+    everything after it would move earlier; with it, those parts are silence and every sound stays at its
+    time (e.g. a DTS track whose first 11 s cannot be decoded: without it, the whole audio came 11 s early)."""
+    filters = [TIMING]
     if keep_pitch and abs(speed - 1) > 1e-6:
         tempo = 1 / speed
         filters.append(
@@ -124,6 +129,9 @@ def _extract_audio(
 
 
 DITHER_16 = "aresample=osf=s16:dither_method=triangular"  # dither when reducing to 16 bits
+# the audio follows its timestamps from time 0: what cannot be decoded is silence, never left out (see
+# _audio_filters)
+TIMING = "aresample=async=1:first_pts=0"
 
 
 def output_codec_args(path: Path, bits: int = None):

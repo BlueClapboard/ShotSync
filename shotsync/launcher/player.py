@@ -26,6 +26,9 @@ import threading
 from pathlib import Path
 
 SR = 48000
+# each piece of audio stays on its timestamps: where the file has no audio (e.g. a track that starts later),
+# silence, never the following audio moved earlier
+TIMING = "aresample=async=1:first_pts=0"
 MAX_PIECES = 40  # audio pieces opened at once; past them ffplay is reopened where the first window ends
 WINDOW_TITLE = "ShotSync - preview"
 
@@ -155,7 +158,8 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
             else:
                 idx_t = info_t["audio"][max(track_t, 0)][0]
                 piece(a, b, f"amovie={tgt}:s={idx_t}:sp={max(a - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
-                            f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + 0.5:.6f},asetpts=PTS-STARTPTS,"
+                            f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + 0.5:.6f},"
+                            f"asetpts=PTS-{info_t['start'] + a:.6f}/TB,{TIMING},"
                             f"{fmt},volume={gain:.6f},")  # fmt: skip
             continue
         s0 = (a - A) / speed  # source time at target time a
@@ -167,7 +171,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
                 continue
         piece(a, b, f"amovie={src}:s={idx_s}:sp={max(s0 - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
                     f"atrim=start={info_s['start'] + s0:.6f}:duration={(b - a) / speed + 0.5:.6f},"
-                    f"asetpts=PTS-STARTPTS,{tempo}{fmt},")  # fmt: skip
+                    f"asetpts=PTS-{info_s['start'] + s0:.6f}/TB,{TIMING},{tempo}{fmt},")  # fmt: skip
     lines.append(f"{''.join(labels)}concat=n={len(labels)}:v=0:a=1[out1]")
     video = (f"movie={tgt}:s={info_t['video'][0]}:sp={max(t - 3, 0):.3f}:format_opts=analyzeduration=5000000,"
              f"trim=start={info_t['start'] + t:.6f}" + (f":end={info_t['start'] + end:.6f}" if end else "")
