@@ -1,0 +1,375 @@
+"""Extension of the segments frame by frame into the gaps next to them.
+
+Every frame next to the edge of a segment is compared with the source frame its offset gives, in this order,
+stopping at the first comparison that matches:
+  1. the normal comparison;
+  2. the detail (edges and texture: dark or low-contrast picture);
+  3. higher resolution;
+  4. higher resolution correcting the size and position of the picture, in case one version is cropped or
+     enlarged (e.g. the end credits of a DVD), comparing only the part of the picture both versions show. The
+     size is measured once per segment edge, with a frame of the segment itself that matches, and it is only
+     used when it is not the same size.
+The segment grows while its frames match and stops at the first one that does not. Between two segments, the
+frames both could take go to the one that matches them better, and a source frame is never used twice."""
+
+from __future__ import annotations
+
+import subprocess
+
+import numpy as np
+
+from .. import state
+from ..i18n import _t
+from ..log import log
+from .alignment import FADE_STEP, _hires_similarity
+from .reader import Video
+from .segments import _active, _detail_signature
+
+WIDTH = 320  # width of the frames re-read for the comparisons 3 and 4 (active area)
+MIN_SCALE, MAX_SCALE = 0.5, 2.0  # sizes tried in the comparison 4: from half to double
+SCALE_STEP = 1.02  # 2 % between one size and the next (then refined)
+RUN = 24  # frames read in one go when one is needed (see _Frames.get)
+
+
+class _Frames:
+    """Frames of a video re-read at WIDTH (greyscale, active area), read in ranges and kept while needed."""
+
+    def __init__(self, v: Video):
+        self.v, self.cache, self.missing = v, {}, set()
+
+    def read(self, f0: int, count: int) -> None:
+        v = self.v
+        f0, count = max(f0, 0), min(count, len(v) - max(f0, 0))
+        if count <= 0 or getattr(v, "ivtc", False) or not hasattr(v, "trim"):
+            return
+        # half a frame before f0: ffmpeg gives the frames that start at that time or later (see _hires_read)
+        cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
+               "0:v:0", "-an", "-sn", "-frames:v", str(count), "-vf",
+               f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={WIDTH}:-2:flags=area",
+               "-f", "rawvideo", "-"]  # fmt: skip
+        r = subprocess.run(cmd, capture_output=True, check=False)
+        if r.returncode != 0 or not r.stdout:
+            return
+        aspect = (
+            v.frames.shape[1] / v.frames.shape[2]
+        )  # height of the decoded frames, from the program's frames
+        h = len(r.stdout) // WIDTH
+        for k in range(count, 0, -1):
+            if len(r.stdout) % (k * WIDTH) == 0 and abs(len(r.stdout) // (k * WIDTH) / WIDTH - aspect) < 0.2:
+                h = len(r.stdout) // (k * WIDTH)
+                break
+        frames = np.frombuffer(r.stdout[: len(r.stdout) // (h * WIDTH) * h * WIDTH], np.uint8).reshape(
+            -1, h, WIDTH
+        )
+        y0, y1, x0, x1 = v.trim
+        sy, sx = h / v.frames.shape[1], WIDTH / v.frames.shape[2]
+        for k in range(min(count, len(frames))):
+            self.cache[f0 + k] = frames[k, int(y0 * sy) : int(y1 * sy), int(x0 * sx) : int(x1 * sx)].astype(
+                np.float32
+            )
+
+    def get(self, f: int) -> np.ndarray | None:
+        if f not in self.cache and f not in self.missing:
+            # the frames next to it are usually needed too (the edges are walked frame by frame): a whole
+            # block of RUN frames in one go, instead of opening and seeking the file for every frame (on a
+            # hard disk, each seek in a large file costs a lot); the frames are the same either way
+            f0 = f - f % RUN
+            self.read(f0, RUN)
+            self.missing.update(k for k in range(f0, f0 + RUN) if k not in self.cache)
+        return self.cache.get(f)
+
+    def forget(self) -> None:
+        self.cache, self.missing = {}, set()
+
+
+def _prep(img: np.ndarray, size: tuple) -> np.ndarray:
+    import cv2
+
+    return cv2.GaussianBlur(cv2.resize(img, size, interpolation=cv2.INTER_AREA), (0, 0), 2.0)
+
+
+def _ncc(a: np.ndarray, b: np.ndarray, mask: np.ndarray | None = None) -> float:
+    """Normalised correlation of a and b (only where mask is true, if given)."""
+    if mask is not None:
+        if mask.mean() < 0.25:  # too little in common to compare
+            return -2.0
+        a, b = a[mask], b[mask]
+    a, b = a - a.mean(), b - b.mean()
+    return float((a * b).sum() / max(np.sqrt((a * a).sum() * (b * b).sum()), 1e-6))
+
+
+def _shown(shape: tuple, scale: float, dx: float, dy: float) -> np.ndarray:
+    """Part of the target picture that the corrected source picture covers (what both versions show)."""
+    return _warp(np.ones(shape, np.float32), scale, dx, dy) > 0.99
+
+
+def _warp(img: np.ndarray, scale: float, dx: float, dy: float) -> np.ndarray:
+    import cv2
+
+    h, w = img.shape
+    m = np.float32([[scale, 0, (1 - scale) * w / 2 + dx], [0, scale, (1 - scale) * h / 2 + dy]])
+    return cv2.warpAffine(img, m, (w, h))
+
+
+def _fit(src: np.ndarray, tgt: np.ndarray) -> tuple:
+    """Size and position of the source picture that fit the target best: (similarity, scale, dx, dy)."""
+    import cv2
+
+    window = cv2.createHanningWindow(tgt.shape[::-1], cv2.CV_32F)
+
+    def score(s):
+        (dx, dy), _ = cv2.phaseCorrelate(_warp(src, s, 0, 0), tgt, window)
+        return _ncc(_warp(src, s, dx, dy), tgt, _shown(tgt.shape, s, dx, dy)), s, dx, dy
+
+    best, s = (-2.0, 1.0, 0.0, 0.0), MIN_SCALE
+    while s <= MAX_SCALE:
+        best = max(best, score(s))
+        s *= SCALE_STEP
+    for s in np.linspace(best[1] / SCALE_STEP, best[1] * SCALE_STEP, 9):  # refined around the best one
+        best = max(best, score(float(s)))
+    return best
+
+
+class _Matcher:
+    """The comparisons 1-4 (see the module description) for one segment edge, at one offset."""
+
+    def __init__(self, target, source, tf: _Frames, sf: _Frames, ratio, d, edge, inward):
+        self.T, self.S, self.tf, self.sf, self.ratio, self.d = target, source, tf, sf, ratio, d
+        self.U = state.run.match_threshold - 0.10  # threshold of a frame (as in the frame-by-frame alignment)
+        self.fit = None
+        self.edge, self.inward = (
+            edge,
+            inward,
+        )  # the edge frame of the segment, and the direction of its inside
+
+    def a(self, n: int) -> int:
+        return int(round((n - self.d) / self.ratio))
+
+    def _reference(self) -> int | None:
+        """A frame of the segment near its edge, with picture in both versions, that matches (to measure the
+        size): the closest one within 2 seconds."""
+        T, S = self.T, self.S
+        for k in range(int(2 * T.fps)):
+            n = self.edge + self.inward * k
+            a = self.a(n)
+            if 0 <= n < len(T) and 0 <= a < len(S) and T.valid[n] and S.valid[a] and S.sim(a, T, n) >= self.U:
+                return n
+        return None
+
+    def _scale(self):
+        if self.fit is None:
+            self.fit = False
+            n = self._reference()
+            if n is None:
+                return self.fit
+            ti, si = self.tf.get(n), self.sf.get(self.a(n))
+            if ti is not None and si is not None:
+                size = (ti.shape[1], ti.shape[0])
+                f = _fit(_prep(si, size), _prep(ti, size))
+                if f[0] >= state.run.match_threshold and abs(np.log(f[1])) >= np.log(SCALE_STEP):
+                    self.fit = f  # another size fits that frame well
+        return self.fit
+
+    def score(self, n: int, full: bool = False) -> float:
+        """Similarity of target frame n with its source frame (-2 if there is none): the first comparison that
+        matches, or with full=True the best of all of them (to compare two offsets on equal terms)."""
+        T, S, a = self.T, self.S, self.a(n)
+        if not (0 <= a < len(S) and 0 <= n < len(T)):
+            return -2.0
+        s = S.sim(a, T, n)  # 1. normal (black in both: 1; black in only one: 0)
+        if T.valid[n] != S.valid[a]:
+            # black in only one version: it matches only if the other is black too (only grain: no brighter than
+            # this black, or than the black right next to it in its own video); a picture against black, even
+            # one fading out, is no proof that it is the same frame
+            v, x = (T, n) if T.valid[n] else (S, a)  # the version with picture, and its frame
+            flat = (
+                T.frames[n].mean() if v is S else S.frames[a].mean()
+            )  # brightness of the black of the other
+            own = [
+                y for y in (x - 1, x + 1) if 0 <= y < len(v) and not v.valid[y]
+            ]  # its own black next to it
+            bright = v.frames[x].mean()
+            black_too = bright <= flat + FADE_STEP or any(
+                bright <= v.frames[y].mean() + FADE_STEP for y in own
+            )
+            return self.U if black_too else s
+        if (s >= self.U and not full) or not T.valid[n]:
+            return s
+        s = max(s, float(_detail_signature(_active(T, n)) @ _detail_signature(_active(S, a))))  # 2. detail
+        if s >= self.U and not full:
+            return s
+        ti, si = self.tf.get(n), self.sf.get(a)
+        if ti is None or si is None:
+            return s
+        s = max(s, _hires_similarity(ti, si))  # 3. higher resolution
+        if s >= self.U and not full:
+            return s
+        fit = self._scale()
+        if fit:  # 4. correcting the size and position
+            size = (ti.shape[1], ti.shape[0])
+            shown = _shown((size[1], size[0]), fit[1], fit[2], fit[3])  # only what both versions show
+            s = max(s, _ncc(_warp(_prep(si, size), fit[1], fit[2], fit[3]), _prep(ti, size), shown))
+        return s
+
+
+GAP_PARALLEL_MAX = 500  # gaps up to this many frames are extended several at a time (bigger ones, one by one)
+
+
+def extend_segments(segments: list, source: Video, target: Video, ratio: float) -> list:
+    """See the module description. Returns the segments, extended where their frames match.
+
+    Each gap only moves the end of the segment on its left and the start of the one on its right, which no
+    other gap touches, so the gaps are independent: several are extended at the same time (each reading
+    its frames with its own ffmpeg), with the same result as one after another."""
+    if not segments:
+        return segments
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .alignment import HIRES_WORKERS
+
+    segs = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
+    gaps = range(len(segs) + 1)
+    size = {}
+    for k in gaps:
+        L = segs[k - 1] if k > 0 else None
+        R = segs[k] if k < len(segs) else None
+        size[k] = (R.n(R.a0, ratio) if R else len(target)) - (L.n(L.a1, ratio) + 1 if L else 0)
+    # how far each segment may be trimmed from each side (half of it): the two gaps next to a segment are
+    # processed at the same time, each one trimming one side
+    mid = {id(t): (t.a0 + t.a1) // 2 for t in segs}
+    small = [k for k in gaps if size[k] <= GAP_PARALLEL_MAX]
+    big = [k for k in gaps if size[k] > GAP_PARALLEL_MAX]  # one at a time: their frames take more memory
+    work = lambda k: _extend_gap(k, segs, source, target, ratio, mid)  # noqa: E731
+    with ThreadPoolExecutor(HIRES_WORKERS) as pool:
+        results = list(pool.map(work, small))
+    results += [work(k) for k in big]
+    added, trimmed = sum(r[0] for r in results), sum(r[1] for r in results)
+    if trimmed:
+        log.info(
+            _t(
+                "  {0} frames removed from the edges of the segments: they do not match frame by frame"
+            ).format(trimmed)
+        )
+    if added:
+        log.info(_t("  {0} frames added to the edges of the segments comparing frame by frame").format(added))
+    return [t for t in segs if t.a1 >= t.a0]
+
+
+def _trim_edges(L, R, source: Video, target: Video, ratio: float, mid: dict, tf, sf) -> int:
+    """A segment starts and ends on a frame that really matches (the same comparisons 1-4 as the
+    extension): frames at its edges that do not (e.g. black in one version against a picture fading in in
+    the other: neutral inside a segment, but no evidence at its edge) are taken out, up to half the segment.
+    Then, if the end of L and the start of R use the same source frames, each one goes to the segment where it
+    matches better and none is used twice; what is left without source is a gap. Returns the frames taken
+    out."""
+    removed = 0
+    if L:
+        m = _Matcher(target, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
+        while L.a1 > mid[id(L)] and m.score(L.n(L.a1, ratio)) < m.U:
+            L.a1 -= 1
+            removed += 1
+    if R:
+        m = _Matcher(target, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
+        while R.a0 <= mid[id(R)] and m.score(R.n(R.a0, ratio)) < m.U:
+            R.a0 += 1
+            removed += 1
+    if L and R and L.a0 < R.a0 <= L.a1 < R.a1:  # the same source frames at the end of L and the start of R
+        mL = _Matcher(target, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
+        mR = _Matcher(target, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
+        shared = range(R.a0, L.a1 + 1)
+        sL = {a: mL.score(L.n(a, ratio), True) for a in shared}
+        sR = {a: mR.score(R.n(a, ratio), True) for a in shared}
+        best = None
+        for cut in range(R.a0 - 1, L.a1 + 1):  # L keeps up to cut, R from cut + 1
+            total = sum(sL[a] for a in shared if a <= cut) + sum(sR[a] for a in shared if a > cut)
+            if best is None or total > best[0]:
+                best = (total, cut)
+        cut = best[1]
+        before = L.a1 - R.a0
+        L.a1, R.a0 = max(cut, mid[id(L)]), min(cut + 1, mid[id(R)] + 1)
+        removed += before - (L.a1 - R.a0)
+    return removed
+
+
+def _extend_gap(k: int, segs: list, source: Video, target: Video, ratio: float, mid: dict) -> int:
+    """Extends into gap k (between segs[k-1] and segs[k]) the segments on both sides, after taking out of
+    their edges the frames that do not match (_trim_edges). Returns (frames added, frames taken out)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    L = segs[k - 1] if k > 0 else None
+    R = segs[k] if k < len(segs) else None
+    removed = _trim_edges(L, R, source, target, ratio, mid, _Frames(target), _Frames(source))
+    g0 = L.n(L.a1, ratio) + 1 if L else 0  # target frames of the gap: g0 .. g1
+    g1 = R.n(R.a0, ratio) - 1 if R else len(target) - 1
+    if g1 < g0:
+        return 0, removed
+    a_lo = L.a1 + 1 if L else 0  # source frames free for the gap: a_lo .. a_hi
+    a_hi = R.a0 - 1 if R else len(source) - 1
+    if a_hi < a_lo:
+        return 0, removed
+    tf, sf = _Frames(target), _Frames(source)
+    mL = _Matcher(target, source, tf, sf, ratio, L.offset_frames, g0 - 1, -1) if L else None
+    mR = _Matcher(target, source, tf, sf, ratio, R.offset_frames, g1 + 1, 1) if R else None
+    loaded = [False]
+
+    def load():  # the gap continues past its first frames: all its frames are read in one go (both at once)
+        if not loaded[0]:
+            loaded[0] = True
+            with ThreadPoolExecutor(2) as pool:
+                list(
+                    pool.map(
+                        lambda x: x[0].read(*x[1:]), ((tf, g0, g1 - g0 + 1), (sf, a_lo, a_hi - a_lo + 1))
+                    )
+                )
+
+    # each side: its run of matching frames from its edge (with a free source frame)
+    sL, sR = {}, {}
+    if mL:
+        n = g0
+        while n <= g1 and a_lo <= mL.a(n) <= a_hi:
+            if n - g0 == 2:
+                load()
+            s = mL.score(n)
+            if s < mL.U:
+                break
+            sL[n] = s
+            n += 1
+    if mR:
+        n = g1
+        while n >= g0 and a_lo <= mR.a(n) <= a_hi:
+            if g1 - n == 2:
+                load()
+            s = mR.score(n)
+            if s < mR.U:
+                break
+            sR[n] = s
+            n -= 1
+    # where both could take the same frames: the split that gives each frame to the better one
+    endL = max(sL) if sL else g0 - 1
+    startR = min(sR) if sR else g1 + 1
+    if endL >= startR:
+        load()
+        for n in range(startR, endL + 1):  # the frames both could take: all the comparisons, for both
+            sL[n], sR[n] = mL.score(n, True), mR.score(n, True)
+        best = None
+        for m in range(startR - 1, endL + 1):  # left up to m, right from m + 1
+            total = sum(sL.get(n, 0) for n in range(startR, m + 1)) + sum(
+                sR.get(n, 0) for n in range(m + 1, endL + 1)
+            )
+            if best is None or total > best[0]:
+                best = (total, m)
+        endL, startR = best[1], best[1] + 1
+    # never the same source frame twice
+    while L and R and endL >= g0 and startR <= g1 and mL.a(endL) >= mR.a(startR):
+        if sL.get(endL, 0) <= sR.get(startR, 0):
+            endL -= 1
+        else:
+            startR += 1
+    added = 0
+    if L and endL >= g0:
+        L.a1 = mL.a(endL)
+        added += endL - g0 + 1
+    if R and startR <= g1:
+        R.a0 = mR.a(startR)
+        added += g1 - startR + 1
+    return added, removed

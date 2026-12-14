@@ -1,0 +1,798 @@
+"""Audio analysis: one source audio clip per synced segment, validated by waveform against the target audio."""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+from bisect import bisect_left
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from .. import events, state
+from ..i18n import _t
+from ..log import log, progress
+from ..utils import duration
+from ..video.reader import Video, cache_file
+from .extraction import extract_audio
+from .measure import _measure_one, envelope, measure_delay, measure_windows
+
+
+def one_offset_per_segment(segs: list, segments: list, fps: float):
+    """Each synced segment carries a single source audio clip: one offset for the whole segment. It is the
+    median, weighted by duration and reliability, of the waveform-validated offsets inside the segment
+    (if there are none, of all those that fall inside). The audio that continues outside the segment
+    (audio only) keeps its own. The labels of each part (validated, unverified range...) are kept for the
+    report; the project gets a single clip per segment."""
+    if not segs:
+        return segs
+    for t in segments:
+        v0, v1 = t.n(t.a0) / fps, (t.n(t.a1) + 1) / fps
+        new_items = []
+        for g in segs:  # split at the segment edges
+            cuts = sorted({g.start, g.end} | {x for x in (v0, v1) if g.start < x < g.end})
+            for a, b in zip(cuts, cuts[1:]):
+                new_items.append(
+                    AudioSegment(
+                        a,
+                        b,
+                        g.A,
+                        measured=g.measured,
+                        method=g.method,
+                        confidence=g.confidence,
+                        visual=g.visual,
+                    )
+                )
+        segs = new_items
+        inside = [g for g in segs if g.start >= v0 - 1e-6 and g.end <= v1 + 1e-6]
+        if not inside:
+            continue
+        base = [g for g in inside if g.measured == "waveform"] or inside
+        weights = np.array([(g.end - g.start) * max(g.confidence, 1.0) for g in base])
+        As = np.array([g.A for g in base])
+        order = np.argsort(As)
+        accum = np.cumsum(weights[order])
+        A = float(As[order][np.searchsorted(accum, accum[-1] / 2)])
+        for g in inside:
+            g.A = A
+        t._A_audio = A
+    # Between two segments, the audio that is almost at the offset of a neighbouring segment (±0.1 s: a
+    # dropped or repeated frame, an unverified range) takes that segment's offset: this way it forms a single
+    # audio clip with it. Whatever is at a clearly different offset (other music, another scene found only by
+    # the audio) keeps its own.
+    segs = sorted(segs, key=lambda g: g.start)
+    lims = [((t.n(t.a0) / fps, (t.n(t.a1) + 1) / fps), getattr(t, "_A_audio", None)) for t in segments]
+    for g in segs:
+        c = (g.start + g.end) / 2
+        if any(v0 - 1e-6 <= c <= v1 + 1e-6 for (v0, v1), _ in lims):
+            continue
+        left = [x for x in lims if x[0][1] <= g.start + 1e-6 and x[1] is not None]
+        right = [x for x in lims if x[0][0] >= g.end - 1e-6 and x[1] is not None]
+        candidates = ([max(left, key=lambda x: x[0][1])[1]] if left else []) + (
+            [min(right, key=lambda x: x[0][0])[1]] if right else []
+        )
+        near = [A for A in candidates if abs(A - g.A) <= 0.1]
+        if near:
+            g.A = min(near, key=lambda A: abs(A - g.A))
+    return segs
+
+
+REFINE_WINDOW = 4.0  # s: windows used to refine the offset of each audio clip
+REFINE_STEP = 2.0
+
+
+def refine_offsets(segs: list):
+    """The offset of each audio clip (one value per range) is refined so that it gives the smallest total
+    offset error across the whole range: the waveform is measured (sample-accurate) in windows spread
+    over the range and the reliability-weighted median of each window's deviation is taken (the value
+    that minimises the sum of the deviations: no part ends up badly off in exchange for leaving another
+    perfect)."""
+    x_src, x_dst, sr = (
+        state.run.measure_audio.get("x_src"),
+        state.run.measure_audio.get("x_dst"),
+        state.run.measure_audio.get("sr", 8000),
+    )
+    if x_src is None or not segs:
+        return segs
+    segs = sorted(segs, key=lambda g: g.start)
+    chunks, act = [], [segs[0]]
+    for g in segs[1:]:
+        if abs(g.A - act[-1].A) < 1e-9 and g.start <= act[-1].end + 1e-6:
+            act.append(g)
+        else:
+            chunks.append(act)
+            act = [g]
+    chunks.append(act)
+    L, changed, before, after = int(REFINE_WINDOW * sr), 0, [], []
+    for tr in chunks:
+        A, start, end = tr[0].A, tr[0].start, tr[-1].end
+        measurements = []
+        t = start
+        while t + REFINE_WINDOW <= end:
+            p = int(t * sr)
+            q = p - int(round(A * sr))
+            if q >= 0 and q + L <= len(x_src) and p + L <= len(x_dst):
+                ref, sig = x_dst[p : p + L], x_src[q : q + L]
+                if np.std(ref) > 1e-4 and np.std(sig) > 1e-4:
+                    lag, rel = measure_delay(ref, sig, int(0.25 * sr), sr)
+                    if rel >= INHERITED_RELIABILITY:
+                        measurements.append((lag / sr, rel))
+            t += REFINE_STEP
+        if len(measurements) < 3:
+            continue
+        e = np.array([m[0] for m in measurements])
+        w = np.array([m[1] for m in measurements])
+        o = np.argsort(e)
+        c = np.cumsum(w[o])
+        corr = float(e[o][np.searchsorted(c, c[-1] / 2)])
+        before.append(float(np.average(np.abs(e), weights=w)))
+        after.append(float(np.average(np.abs(e - corr), weights=w)))
+        if abs(corr) >= 0.5 / sr:
+            for g in tr:
+                g.A = A + corr
+            changed += 1
+    if before:
+        log.info(
+            _t("  audio offset refined in {0} of {1} clips: mean offset {2:.1f} ms -> {3:.1f} ms").format(
+                changed, len(chunks), np.mean(before) * 1000, np.mean(after) * 1000
+            )
+        )
+    return segs
+
+
+def gcc_phat(ref: np.ndarray, sig: np.ndarray, max_lag: int):
+    """Delay (in samples) of sig relative to ref and peak reliability. GCC-PHAT gives a very sharp peak even
+    if the dialogue differs in each language, because it keeps what is common: music and effects."""
+    n = 1 << int(np.ceil(np.log2(len(ref) + len(sig))))
+    R = np.fft.rfft(ref, n) * np.conj(np.fft.rfft(sig, n))
+    cc = np.fft.irfft(R / (np.abs(R) + 1e-9), n)
+    cc = np.concatenate([cc[-max_lag:], cc[: max_lag + 1]])
+    k = int(np.argmax(cc))
+    return k - max_lag, float(cc[k] / (np.median(np.abs(cc)) + 1e-9))
+
+
+def clip_to_source_audio(segs: list, args: argparse.Namespace, audio_speed: float):
+    """Each source audio clip only where that audio exists: if its offset needs audio from before the start
+    of the source file (or after its end), that part is removed and becomes an unmatched range, covered
+    with the target audio like the others (so no moment is left silent, with neither source nor target
+    audio)."""
+    if not segs or args.no_audio:
+        return segs
+    source_end = duration(args.source) * audio_speed  # in conformed source time
+    out = []
+    for g in segs:
+        start, end = max(g.start, g.A), min(g.end, g.A + source_end)
+        if end - start <= 1e-6:
+            continue
+        if start != g.start or end != g.end:
+            g = dataclasses.replace(g, start=start, end=end)
+        out.append(g)
+    return out
+
+
+@dataclass
+class AudioSegment:
+    """Range of the target timeline (seconds) where the source audio plays, placed with an offset A:
+    t_target = t_source_conformed + A (t_source_conformed = source time with its speed already
+    corrected)."""
+
+    start: float
+    end: float
+    A: float
+    measured: str = None  # "waveform": validated by waveform; "image": only by the synced segment;
+    # "continuity": short range between two validations with the same offset
+    method: str = ""  # how it was found: synced segment, inherited offset, audio search
+    confidence: float = 0.0  # median reliability of the windows that validate it
+    visual: bool = False  # overlaps (at least partly) a synced segment
+
+
+def unverified_gaps(segments: list, fps: float):
+    """Ranges between two consecutive synced segments with the SAME offset. What lies between them takes the
+    same frames in both versions (same length, ±2 frames), so it is not an edit change: normally it is
+    picture that does not look alike enough (noisy analogue source, dark scene, different framing, a
+    different title). It is treated as common material, but UNVERIFIED: neither the picture nor the audio
+    validates it, it is inferred from its position. Returns [(start, end, offset, confirmed)] in target seconds;
+    confirmed: how the picture confirms it (see state.run.confirmed_gaps), or None."""
+    # same offset, with up to 2 frames of difference: a dropped or repeated frame in the copy (or the slow
+    # drift of a source with repeated frames) is not an edit change
+    tol = 2.5
+    unverified = []
+    for left, right in zip(segments, segments[1:]):
+        if abs(left.offset_frames - right.offset_frames) <= tol:
+            n0, n1 = left.n(left.a1) + 1, right.n(right.a0)
+            a, b = n0 / fps, n1 / fps
+            if b - a > 1e-3:
+                unverified.append(
+                    (
+                        a,
+                        b,
+                        (left.offset_frames + right.offset_frames) / 2 / fps,
+                        state.run.confirmed_gaps.get((n0, n1)),
+                    )
+                )
+    return unverified
+
+
+# label of a gap between two segments with the same offset: (measured, method)
+GAP_LABELS = {
+    None: ("unverified", "unverified range"),
+    "black": ("image", "black in both versions"),
+    "picture": ("image", "confirmed by the picture"),
+}
+
+
+def segments_from_video(segments: list, target: Video, with_unverified: bool = True):
+    """Ranges from the synced segments only (when the audio is not analysed)."""
+    segs = [
+        AudioSegment(
+            t.n(t.a0) / target.fps,
+            (t.n(t.a1) + 1) / target.fps,
+            t.offset_frames / target.fps,
+            measured="image",
+            method="synced segment",
+            visual=True,
+        )
+        for t in segments
+    ]
+    segs += [
+        AudioSegment(a, b, A, measured=GAP_LABELS[c][0], method=GAP_LABELS[c][1])
+        for a, b, A, c in unverified_gaps(segments, target.fps)
+        if with_unverified or c is not None
+    ]
+    return sorted(segs, key=lambda g: g.start)
+
+
+# AUDIO ANALYSIS: waveform validation against the target audio
+#
+# The target audio is the reference. There is a single source audio clip for each visual segment, with one
+# offset:
+# 1. inside the segment, the offset is measured in 6 s windows every 2 s (sample-accurate GCC-PHAT + onset
+# envelope, see measure_delay) and decided by consensus, in 60 s blocks; the segment offset is the weighted
+# median of its blocks. If the audio has nothing reliable in common, the picture offset plus the audio-picture
+# difference of the previous range validated by the waveform;
+# 2. the segment audio is extended before and after its picture only while the waveform keeps matching at THAT
+# offset;
+# 3. between two segments with the same offset (unverified range), the source audio continues (flagged as
+# UNVERIFIED).
+# Source audio is not searched on its own, without a picture reference: whatever no segment (or its extension)
+# covers plays with the target audio.
+AUDIO_WINDOW = 6.0  # s
+AUDIO_STEP = 2.0  # s
+IMAGE_RELIABILITY = 5.0  # minimum reliability if the offset is that of a synced segment
+INHERITED_RELIABILITY = 6.0  # ... if it is the last validated offset, outside the picture
+CLEAR_RELIABILITY = 12.0  # a window this reliable does not need the next one to confirm it
+# s: windows with closer offsets are the same range (1/4 of a frame: below that it is measurement noise, not
+# an edit change)
+OFFSET_TOLERANCE = 0.010
+AUDIO_BLOCK = 60.0  # s: inside a synced segment, one audio offset (by consensus) every this many seconds
+
+
+_PREFETCH = {}  # (path, track, sr, speed) -> {"thread", "data", "error"}: audio being extracted in advance
+MEASURE_SR = 8000  # sample rate of the audio used for measuring (see audio_engine)
+
+
+def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray | None:
+    """The audio for measuring kept from an earlier analysis (next to the video, like the signatures), if it
+    is newer than the video and has the same track, sample rate and speed."""
+    cache = cache_file(Path(path), ".measure_audio.npz")
+    try:
+        if cache.stat().st_mtime <= Path(path).stat().st_mtime:
+            return None
+        with np.load(cache) as d:
+            if int(d["track"]) == track and int(d["sr"]) == sr and float(d["speed"]) == float(speed):
+                return d["x"]
+    except (OSError, KeyError, ValueError):
+        pass
+    return None
+
+
+def _save_audio(path: Path, track: int, sr: int, speed: float, x: np.ndarray) -> None:
+    """Keeps the audio for measuring next to the video for the next analyses (see _cached_audio)."""
+    try:
+        np.savez(cache_file(Path(path), ".measure_audio.npz"), x=x, track=track, sr=sr, speed=speed)
+    except OSError:
+        pass
+
+
+def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None = None) -> np.ndarray:
+    """Mono audio at sr Hz with the speed corrected, extracted with ffmpeg: from the copy of the track made
+    while reading the video (state.run.audio_copies: a small file instead of the whole video, with exactly
+    the same audio) or, if there is none, from the video itself. It is then kept for the next analyses."""
+    source = state.run.audio_copies.get((str(path), track))
+    if source is not None and Path(source).exists():
+        data = extract_audio(Path(source), 0, sr, 1, speed, "f32le", progress_label=label)
+    else:
+        data = extract_audio(path, track, sr, 1, speed, "f32le", progress_label=label)
+    x = np.frombuffer(data, np.float32)
+    _save_audio(path, track, sr, speed, x)
+    return x
+
+
+def prefetch_audio(args: argparse.Namespace, speed_factor: float, sr: int = MEASURE_SR) -> None:
+    """Starts extracting, in the background, the source and target audio that the audio analysis will
+    need, while the picture is still being analysed (extracting audio uses little processor). It is the
+    same extraction that _measure_audio would do, so the audio is identical; _measure_audio takes it from
+    here if the parameters are the same and otherwise extracts it as always. Audio kept from an earlier
+    analysis is not extracted again."""
+    import threading
+
+    for path, track, speed in (
+        (args.source, args.source_track, speed_factor),
+        (args.target, args.target_track, 1.0),
+    ):
+        key = (str(path), track, sr, speed)
+        if key in _PREFETCH or _cached_audio(path, track, sr, speed) is not None:
+            continue
+        job = {"data": None, "error": None}
+
+        def run(job=job, path=path, track=track, speed=speed):
+            try:
+                job["data"] = _extracted_audio(path, track, sr, speed)
+            except BaseException as e:  # noqa: BLE001 - given back where the audio is used
+                job["error"] = e
+
+        job["thread"] = threading.Thread(target=run, daemon=True)
+        _PREFETCH[key] = job
+        job["thread"].start()
+
+
+def _audio_for_measuring(path, track, sr: int, speed: float, label: str) -> np.ndarray:
+    """Mono audio at sr Hz with the speed corrected: kept from an earlier analysis, extracted in advance
+    (prefetch_audio) or, otherwise, extracted now."""
+    job = _PREFETCH.pop((str(path), track, sr, speed), None)
+    if job is not None:
+        if job["thread"].is_alive():
+            progress(_t("  {0}: waiting for its audio...").format(Path(path).name))
+            job["thread"].join()
+            log.info(_t(" done"))
+        if job["error"] is None:
+            log.info(
+                _t("  {0}: audio already extracted while the picture was analysed").format(Path(path).name)
+            )
+            return job["data"]
+        # it failed in the background: extracted again now, so that any error shows as always
+    cached = _cached_audio(path, track, sr, speed)
+    if cached is not None:
+        log.info(_t("  {0}: audio read from the cache").format(Path(path).name))
+        return cached
+    return _extracted_audio(path, track, sr, speed, label)
+
+
+def _measure_audio(args: argparse.Namespace, speed_factor: float, sr: int, x_dst: np.ndarray | None = None):
+    """Source audio (speed corrected) and target audio at sr Hz, mono. The mono downmix is done by ffmpeg
+    with its standard matrix (5.1 included) only for measuring: the original audio is not touched."""
+    x_src = _audio_for_measuring(
+        args.source,
+        args.source_track,
+        sr,
+        speed_factor,
+        _t("extracting the source audio (speed corrected)"),
+    )
+    if x_dst is None:
+        x_dst = _audio_for_measuring(
+            args.target, args.target_track, sr, 1.0, _t("extracting the target audio")
+        )
+    method = _t("source against target")
+    return x_src, x_dst, x_src, method
+
+
+def _validate(x_src: np.ndarray, x_dst: np.ndarray, p, A, long: int, sr: int, margin):
+    """Validates offset A in the window starting at target sample p. The reliability is always computed over
+    the same delay range (±0.5 s, as in the other measurements, so it is comparable) and the peak must
+    fall less than `margin` samples from A; if it falls far away, the window does not validate A
+    (reliability 0). Returns (refined A, reliability), or None if there is no signal."""
+    r = _measure_one(x_src, x_dst, p, [(0, A)], long, int(0.5 * sr), sr)
+    if r is None:
+        return None
+    if abs(r[1] - A) * sr > margin:
+        return (A, 0.0)
+    return (r[1], r[2])
+
+
+def audio_engine(
+    segments: list,
+    target: Video,
+    args: argparse.Namespace,
+    speed_factor: float,
+    sr: int = MEASURE_SR,
+    image_speed=None,
+):
+    """Source audio ranges synced with the target. Returns (segments, approximate gain, source audio at 8
+    kHz, final source audio speed: the video one, or corrected if --correct-drift is requested and the
+    audio drifts).
+
+    image_speed: speed of the source video if the audio runs at another one (drift corrected); the
+    picture offsets are converted to the audio speed to search around them."""
+    x_src, x_dst, x_source, cmp_method = _measure_audio(args, speed_factor, sr)
+    state.run.measure_audio.update(x_src=x_src, x_dst=x_dst, sr=sr)
+    fps = target.fps
+    total = len(target) / fps
+    long, step = int(AUDIO_WINDOW * sr), int(AUDIO_STEP * sr)
+    max_lag = int(0.5 * sr)
+    vis = [(t.n(t.a0) / fps, (t.n(t.a1) + 1) / fps, t.offset_frames / fps) for t in segments]
+    f_speed = speed_factor / image_speed if image_speed else 1.0
+
+    def expected(k, c):
+        """Audio offset corresponding to the picture of segment k at target time c (with the audio at a
+        different speed from the video, source time c - A becomes c - f·(c - A))."""
+        return c - f_speed * (c - vis[k][2])
+
+    starts = [v[0] for v in vis]
+    positions = list(range(0, max(1, len(x_dst) - long + 1), step))
+
+    def segment_at(c):
+        k = bisect_left(starts, c + 1e-9) - 1
+        return k if k >= 0 and c < vis[k][1] else None
+
+    # 1) Every window against the offset of the nearby synced segments (the one of the segment containing it
+    # and, outside the picture or near its edges, also the previous and next ones). They are independent of
+    # each other: measured in parallel.
+    jobs = []
+    for p in positions:
+        a, b = p / sr, (p + long) / sr
+        k = bisect_left(starts, b) - 1
+        near = {
+            j
+            for j in (k - 1, k, k + 1)
+            if 0 <= j < len(vis) and vis[j][0] - AUDIO_WINDOW <= b and a <= vis[j][1] + AUDIO_WINDOW
+        }
+        if not near:
+            near = {j for j in (k, k + 1) if 0 <= j < len(vis)}
+        jobs.append((p, [(j, expected(j, (p + long / 2) / sr)) for j in sorted(near)]))
+    measurements = measure_windows(x_src, x_dst, jobs, long, max_lag, sr) if vis else [None] * len(jobs)
+
+    # 2) Inside each synced segment: the audio offset by consensus of its windows, in blocks of AUDIO_BLOCK s
+    # (this follows a slow drift). A single window of source audio against target audio is unreliable (they
+    # only share music and effects); many giving the same offset are not.
+    per_segment = [[] for _ in vis]
+    gains = []
+    for (p, _), r in zip(jobs, measurements):
+        if r is None:
+            continue
+        j, A, rel, gain_def = r
+        c = (p + long / 2) / sr
+        kv = segment_at(c)
+        if kv is not None and abs(A - expected(kv, c)) <= 0.5:
+            per_segment[kv].append((c, A, rel))
+            if rel >= IMAGE_RELIABILITY:
+                gains.append(gain_def)
+
+    blocks = []
+    for k, (v0, v1, vA) in enumerate(vis):
+        overall = _consensus(per_segment[k])
+        nb = max(1, int(round((v1 - v0) / AUDIO_BLOCK)))
+        lims = np.linspace(v0, v1, nb + 1)
+        own = []
+        for b0, b1 in zip(lims, lims[1:]):
+            res = _consensus([m for m in per_segment[k] if b0 <= m[0] < b1])
+            own.append(dict(start=float(b0), end=float(b1), segment=k, res=res))
+        for i, b in enumerate(own):
+            if b["res"] is not None:
+                A, rel, n = b["res"]
+                b.update(
+                    A=A, rel=rel, measured="waveform", method="window consensus within the synced segment"
+                )
+                continue
+            # block without its own consensus (silence, dialogue only): that of the nearest validated block of
+            # the same segment, or that of the whole segment; if there is none, the picture only
+            neighbours = sorted(
+                ((abs(i - j), x) for j, x in enumerate(own) if x["res"] is not None), key=lambda v: v[0]
+            )
+            if neighbours:
+                A = neighbours[0][1]["res"][0]
+            elif overall is not None:
+                A = overall[0]
+            else:
+                A = None
+            b.update(A=A, rel=0.0, measured="image", method="synced segment with no measurable common audio")
+        blocks.extend(own)
+    # Segment with nothing in common to measure: the picture offset plus the audio-picture difference of the
+    # previous range validated by the waveform (the source audio keeps the delay it has in that part of the
+    # film); if there is none before it, that of the next one.
+    validated = sorted(
+        ((b["start"] + b["end"]) / 2, b["A"] - expected(b["segment"], (b["start"] + b["end"]) / 2))
+        for b in blocks
+        if b["measured"] == "waveform"
+    )
+    for b in blocks:
+        if b["A"] is None:
+            c = (b["start"] + b["end"]) / 2
+            before = [dv for cv, dv in validated if cv < c]
+            after = [dv for cv, dv in validated if cv >= c]
+            delay = before[-1] if before else (after[0] if after else 0.0)
+            b["A"] = expected(b["segment"], c) + delay
+    events.emit(
+        "audio",
+        final=False,
+        ranges=[[round(b["start"], 3), round(b["end"], 3), b["measured"], round(b["A"], 4)] for b in blocks],
+    )
+
+    # 3) A single offset per synced segment: the median, weighted by duration and reliability, of its
+    # waveform-validated blocks (if it has none, of all of them).
+    A_segment = []
+    for k in range(len(vis)):
+        bs = [b for b in blocks if b["segment"] == k]
+        base = [b for b in bs if b["measured"] == "waveform"] or bs
+        weights = np.array([(b["end"] - b["start"]) * max(b["rel"], 1.0) for b in base])
+        As = np.array([b["A"] for b in base])
+        o = np.argsort(As)
+        A_segment.append(
+            float(As[o][min(len(o) - 1, int(np.searchsorted(np.cumsum(weights[o]), weights.sum() / 2)))])
+        )
+
+    # 3b) Drift (--correct-drift): once synced, how far each measurement still deviates from its segment
+    # offset. If the source audio runs slightly slower or faster than the target by a constant factor, that
+    # error grows with the same slope inside every segment: its speed is corrected with that single factor and
+    # the audio sync is repeated.
+    if getattr(args, "correct_drift", False) and image_speed is None:
+        k_right, reason = audio_drift(per_segment, A_segment, vis, total)
+        if k_right:
+            audio_speed = speed_factor / (1 - k_right)
+            log.info(
+                _t(
+                    "  the source audio drifts {0:+.2f} ms per minute, the same in every segment ({1:+.0f} ms over the whole film): its speed is corrected to x{2:.7f} and the audio sync is repeated"
+                ).format(k_right * 60000, k_right * total * 1000, 1 / audio_speed)
+            )
+            return audio_engine(segments, target, args, audio_speed, sr, image_speed=speed_factor)
+        log.info(_t("  audio drift: nothing corrected, {0}").format(reason))
+
+    # 4) Outside the picture, audio is not searched on its own: the audio of each segment is only extended
+    # before and after it while the waveform keeps matching at ITS offset (6 s windows falling completely
+    # outside the picture, one after another; a silent window does not decide and the search continues; the
+    # first one that does not match stops it). The final edge is refined with 2 s chunks.
+    def extend(k, towards_end):
+        A = A_segment[k]
+        v0, v1 = vis[k][0], vis[k][1]
+        limit = (
+            (vis[k + 1][0] if k + 1 < len(vis) else total)
+            if towards_end
+            else (vis[k - 1][1] if k > 0 else 0.0)
+        )
+        last_ok, t = None, (v1 if towards_end else v0)
+        while True:
+            p = int(t * sr) if towards_end else int((t - AUDIO_WINDOW) * sr)
+            if (
+                p < 0
+                or p + long > len(x_dst)
+                or (towards_end and (p + long) / sr > limit + AUDIO_WINDOW / 2)
+                or (not towards_end and p / sr < limit - AUDIO_WINDOW / 2)
+            ):
+                break
+            v = _validate(x_src, x_dst, p, A, long, sr, int(0.02 * sr))
+            if v is not None:
+                if v[1] >= INHERITED_RELIABILITY and abs(v[0] - A) <= OFFSET_TOLERANCE:
+                    last_ok = t + (AUDIO_WINDOW if towards_end else -AUDIO_WINDOW)
+                else:
+                    break
+            t += AUDIO_STEP if towards_end else -AUDIO_STEP
+        if last_ok is None:
+            return v1 if towards_end else v0
+        if towards_end:
+            end = _precise_edge(x_src, x_dst, sr, A, max(v1, last_ok - AUDIO_WINDOW / 2), last_ok, True, cuts)
+            return float(min(end, limit))
+        start = _precise_edge(x_src, x_dst, sr, A, min(v0, last_ok + AUDIO_WINDOW / 2), last_ok, False, cuts)
+        return float(max(start, limit))
+
+    cuts = [p.start / fps for p in getattr(target, "shots", []) if p.start > 0]
+    ext = [(extend(k, False), extend(k, True)) for k in range(len(vis))]
+    segs = []
+    for k, (v0, v1, _) in enumerate(vis):
+        for b in (b for b in blocks if b["segment"] == k):
+            segs.append(
+                AudioSegment(
+                    b["start"],
+                    b["end"],
+                    A_segment[k],
+                    measured=b["measured"],
+                    method=b["method"],
+                    confidence=b["rel"],
+                    visual=True,
+                )
+            )
+        e0, e1 = ext[k]
+        if e0 < v0 - 1e-3:
+            segs.append(
+                AudioSegment(
+                    e0,
+                    v0,
+                    A_segment[k],
+                    measured="waveform",
+                    method="segment audio extended before its picture (the waveform still matches)",
+                    confidence=INHERITED_RELIABILITY,
+                    visual=False,
+                )
+            )
+        if e1 > v1 + 1e-3:
+            segs.append(
+                AudioSegment(
+                    v1,
+                    e1,
+                    A_segment[k],
+                    measured="waveform",
+                    method="segment audio extended after its picture (the waveform still matches)",
+                    confidence=INHERITED_RELIABILITY,
+                    visual=False,
+                )
+            )
+    # between two segments, if both extensions overlap, the change goes where the content says (and to a shot
+    # cut if there is one in the region)
+    segs.sort(key=lambda g: g.start)
+    for k in range(len(vis) - 1):
+        left = [g for g in segs if not g.visual and abs(g.start - vis[k][1]) < 1e-6]
+        right = [g for g in segs if not g.visual and abs(g.end - vis[k + 1][0]) < 1e-6]
+        if left and right and right[0].start < left[0].end:
+            a, b = right[0].start, left[0].end
+            P = _cut_between(x_src, x_dst, sr, a, b, left[0].A, right[0].A)
+            near = [c for c in cuts if a <= c <= b]
+            if near:
+                P = min(near, key=lambda c: abs(c - P))
+            left[0].end = right[0].start = P
+    # unverified ranges (same offset on both sides): what the audio has not covered
+    n_z = 0
+    for a, b, _, confirmed in unverified_gaps(segments, fps):
+        if args.no_unverified and confirmed is None:
+            continue
+        k = max(i for i, v in enumerate(vis) if v[1] <= a + 1e-6)
+        parts = [(a, b)]
+        for g in segs:
+            parts = [
+                x
+                for p0, p1 in parts
+                for x in ((p0, min(p1, g.start)), (max(p0, g.end), p1))
+                if x[1] - x[0] > 1e-3
+            ]
+        for p0, p1 in parts:
+            segs.append(
+                AudioSegment(
+                    p0,
+                    p1,
+                    A_segment[k],
+                    measured=GAP_LABELS[confirmed][0],
+                    method=GAP_LABELS[confirmed][1],
+                    visual=False,
+                )
+            )
+            n_z += confirmed is None
+    segs = sorted((g for g in segs if g.end - g.start > 1e-3), key=lambda g: g.start)
+    extended = sum(g.end - g.start for g in segs if g.measured == "waveform" and not g.visual)
+    log.info(_t("  segment audio extended outside its picture by waveform match: {0:.1f} s").format(extended))
+    if n_z:
+        log.info(
+            _t(
+                "  {0} unverified ranges (same offset on both sides) with UNVERIFIED source audio ({1:.1f} s): see the report"
+            ).format(n_z, sum(g.end - g.start for g in segs if g.measured == "unverified"))
+        )
+    gain = float(np.median(gains)) if gains else 1.0
+    return segs, gain, x_source, speed_factor
+
+
+def audio_drift(per_segment, A_segment, vis, total_duration: float):
+    """Drift of the source audio after syncing: in each long segment (10 min and at least 30 reliable
+    measurements), the slope of the remaining error (measurement - segment offset). Only a single factor
+    for the whole film is accepted: the long segments must cover at least half of it, all must be
+    compatible with the same slope (within their confidence interval) and in the same direction, the
+    slope must be clear (some interval without 0) and add up to at least 25 ms over the whole film.
+
+    Returns (drift in s per s, or 0 if not applied; reason)."""
+    from scipy.stats import theilslopes
+
+    pending = []
+    for k, m in enumerate(per_segment):
+        ws = sorted((c, A - A_segment[k]) for c, A, fi in m if fi >= INHERITED_RELIABILITY)
+        if len(ws) < 30 or ws[-1][0] - ws[0][0] < 600:
+            continue
+        x, y = np.array(ws).T
+        kk, _, lo, hi = theilslopes(y, x)
+        pending.append((kk, lo, hi, len(ws), vis[k][1] - vis[k][0]))
+    covered = sum(p[4] for p in pending)
+    if not pending or covered < 0.5 * total_duration:
+        return 0.0, (
+            _t("the long segments where it can be measured only cover {0:.0f} of {1:.0f} minutes").format(
+                covered / 60, total_duration / 60
+            )
+        )
+    k = float(np.average([p[0] for p in pending], weights=[p[3] for p in pending]))
+    if not any(p[1] > 0 or p[2] < 0 for p in pending):
+        return 0.0, _t("there is no clear slope ({0:+.2f} ms per minute)").format(k * 60000)
+    if len({np.sign(p[0]) for p in pending}) != 1 or any(not (p[1] <= k <= p[2]) for p in pending):
+        return 0.0, (
+            _t("it is not the same over the whole film (per segment: ")
+            + ", ".join(f"{p[0] * 60000:+.2f}" for p in pending)
+            + _t(" ms per minute)")
+        )
+    if abs(k) * total_duration < 0.025:
+        return 0.0, _t("it is too small ({0:+.0f} ms over the whole film)").format(k * total_duration * 1000)
+    return k, ""
+
+
+def _consensus(measurements):
+    """Offset on which several windows agree: (A, median reliability, number of windows) or None. Each
+    measurement (c, A, rel) votes for those around it (±OFFSET_TOLERANCE) with its reliability; the
+    heaviest group wins if at least 2 windows support it and it adds up to enough reliability (or if it
+    is a single, very clear one)."""
+    m = [x for x in measurements if x[2] >= 3.5]
+    if not m:
+        return None
+    A = np.array([x[1] for x in m])
+    F = np.array([x[2] for x in m])
+    weights = np.array([F[np.abs(A - a) <= OFFSET_TOLERANCE].sum() for a in A])
+    i = int(np.argmax(weights))
+    group = np.abs(A - A[i]) <= OFFSET_TOLERANCE
+    n = int(group.sum())
+    # With audio that has hardly anything in common (source audio against target audio in another language),
+    # the measurements are noise (reliability 4-7) and two of them often land together by chance. A real
+    # consensus gathers a significant share of the measurements, or clear measurements.
+    clear = F[group].max() >= CLEAR_RELIABILITY or (n >= 2 and np.median(F[group]) >= 9)
+    majority = n >= 3 and weights[i] >= 0.25 * F.sum()
+    if not (clear or majority):
+        return None
+    order = np.argsort(A[group])
+    accum = np.cumsum(F[group][order])
+    Am = float(A[group][order][np.searchsorted(accum, accum[-1] / 2)])  # weighted median
+    return Am, float(np.median(F[group])), n
+
+
+def _cut_between(x_src: np.ndarray, x_dst: np.ndarray, sr: int, a, b, A1, A2):
+    """Change point between two validated offsets in the target range [a, b]: where the target envelope
+    stops resembling the source at A1 and starts resembling it at A2."""
+    if b - a < 0.2:
+        return (a + b) / 2
+    i0, i1 = int(a * sr), int(b * sr)
+    in_ = envelope(x_dst[i0:i1], sr)
+
+    def src_env(A):
+        j0 = int((a - A) * sr)
+        if j0 < 0 or j0 + (i1 - i0) > len(x_src):
+            return None
+        return envelope(x_src[j0 : j0 + (i1 - i0)], sr)
+
+    e1, e2 = src_env(A1), src_env(A2)
+    if e1 is None or e2 is None:
+        return (a + b) / 2
+    m = min(len(in_), len(e1), len(e2))
+    s1 = np.convolve(in_[:m] * e1[:m], np.ones(25) / 25, "same")
+    s2 = np.convolve(in_[:m] * e2[:m], np.ones(25) / 25, "same")
+    accum = np.concatenate([[0], np.cumsum(s1)]) + (np.sum(s2) - np.concatenate([[0], np.cumsum(s2)]))
+    k = int(np.argmax(accum))
+    return a + k / 100.0
+
+
+def _precise_edge(
+    x_src: np.ndarray, x_dst: np.ndarray, sr: int, A, start_from, until, towards_end: bool, cuts=()
+):
+    """Edge of a range that faces an unmatched range. It is validated in 2 s chunks every 0.25 s from the
+    safe part towards the edge; the last chunk that still matches leaves the true end within its 2 s. If
+    there is a target shot change there, the edge goes to that cut (edit changes are made at cuts);
+    otherwise, to the middle of the chunk."""
+    long = int(2 * sr)
+    steps = (
+        np.arange(start_from, until + 1e-9, 0.25)
+        if towards_end
+        else np.arange(start_from, until - 1e-9, -0.25)
+    )
+    last_ok = None
+    failures = 0
+    for t in steps:
+        p = int((t - 2.0) * sr) if towards_end else int(t * sr)
+        if p < 0 or p + long > len(x_dst):
+            break
+        v = _validate(x_src, x_dst, p, A, long, sr, int(0.02 * sr))
+        if v is None:  # silence: does not decide, continue
+            continue
+        if v[1] >= 4.0 and abs(v[0] - A) <= 0.005:
+            last_ok, failures = t, 0
+        else:
+            failures += 1
+            if failures >= 3:
+                break
+    if last_ok is None:
+        return start_from
+    z0, z1 = (last_ok - 2.0, last_ok) if towards_end else (last_ok, last_ok + 2.0)
+    inside = [c for c in cuts if z0 <= c <= z1]
+    if inside:
+        medium = (z0 + z1) / 2
+        return min(inside, key=lambda c: abs(c - medium))
+    if last_ok == steps[-1]:
+        return until  # matches up to the previous edge
+    return (z0 + z1) / 2

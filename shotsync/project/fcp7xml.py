@@ -1,0 +1,757 @@
+"""Final Cut Pro 7 XML (XMEML) project export and the shared project model used by the other formats."""
+
+from __future__ import annotations
+
+import argparse
+import math
+from pathlib import Path
+
+import numpy as np
+
+from .. import state
+from ..audio.extraction import audio_info
+from ..audio.sync import AudioSegment
+from ..i18n import _t
+from ..log import log
+from ..utils import diff_label, duration
+from ..video.reader import Video
+from .aaf import write_aaf
+from .fcpxml import write_fcpxml
+from .media import (
+    PROJECT_FORMATS,
+    _editor_par,
+    _fcp_aspect,
+    _rate,
+    _url,
+    _video_info,
+    _xml_escape,
+)
+from .otio import write_otio
+
+
+def export_project(
+    base: Path,
+    segs: list,
+    diffs: list,
+    segments: list,
+    source: Video,
+    target: Video,
+    args: argparse.Namespace,
+    media: dict,
+    final: Path,
+    target_gain: float,
+    target_gaps_report=(),
+    speed_factor: float = 1.0,
+):
+    """Creates <base>.xml (Final Cut Pro 7 XML format, XMEML, for video editing applications).
+
+    Project tracks:
+      V2: source video, one clip per segment, placed at its offset, as picture-in-picture (small, in a corner) over the target, to check the cuts.
+      V1: target video.
+      A1..: the source audio (speed already corrected) cut into the plan ranges, each placed at its delay. This is what gets edited.
+      next: the target audio only in the gaps.
+      last (disabled): the final built audio, as an exact reference.
+    Markers: each difference, each offset change and the ranges not validated by both methods.
+
+    Note: the editor places clips on whole frames; the exact delay (to the ms) is in the final WAV. The
+    maximum difference is half a frame (~21 ms at 23.976 fps)."""
+    fps = target.fps
+    tb, ntsc = _rate(fps)
+    rate = f"<rate><timebase>{tb}</timebase><ntsc>{'TRUE' if ntsc else 'FALSE'}</ntsc></rate>"
+    F = lambda seg: int(round(seg * fps))
+    total = len(target)
+    source_audio_file, target_video_file, target_audio_file = (
+        media["source_audio"],
+        media["target_video"],
+        media["target_audio"],
+    )
+    source_video_file, src_media_fps = media["source_video"], media["source_fps"]
+    # If a media file is missing (no media generated), it is described with its original
+    exists = lambda f: Path(f).exists()
+    c_src = (
+        audio_info(source_audio_file, 0)[1]
+        if exists(source_audio_file)
+        else audio_info(source.path, args.source_track)[1]
+    )
+    # the project target audio ALWAYS has the same channels and the same layout as the source audio (it is
+    # exported that way); so does the sequence. Target audio from another export with other channels cannot be
+    # used.
+    c_dst = c_src
+    if exists(target_audio_file) and audio_info(target_audio_file, 0)[1] != c_src:
+        raise RuntimeError(
+            _t(
+                "the target audio in the folder ({0}) has {1} channels and the source audio {2}: export the media again (without --project-no-media)"
+            ).format(Path(target_audio_file).name, audio_info(target_audio_file, 0)[1], c_src)
+        )
+    dst_info = _video_info(target_video_file if exists(target_video_file) else target.path)
+    src_info = _video_info(source_video_file if exists(source_video_file) else source.path)
+    source_audio_frames = F(
+        duration(source_audio_file) if exists(source_audio_file) else duration(source.path) * speed_factor
+    )
+    src_video_dur = (
+        duration(source_video_file) if exists(source_video_file) else duration(source.path) * speed_factor
+    )
+
+    def rate_of(f):
+        t, n = _rate(f)
+        return f"<rate><timebase>{t}</timebase><ntsc>{'TRUE' if n else 'FALSE'}</ntsc></rate>"
+
+    TC = "<string>00:00:00:00</string><frame>0</frame><displayformat>NDF</displayformat>"
+    ids, defined = [0], set()
+    bits_xml = args.project_bits if args.project_audio_format != "aac" else 16
+
+    def new_id():
+        ids[0] += 1
+        return f"clipitem-{ids[0]}"
+
+    def file_entry(fid, path: Path, dur, rate_f, media):
+        """The first time, the complete file; afterwards, only the reference (as the format requires)."""
+        if fid in defined:
+            return f'<file id="{fid}"/>'
+        defined.add(fid)
+        return (
+            f'<file id="{fid}"><name>{_xml_escape(Path(path).name)}</name><pathurl>{_url(path)}</pathurl>'
+            f"{rate_f}<duration>{dur}</duration><timecode>{rate_f}{TC}</timecode><media>{media}</media></file>"
+        )
+
+    def audio_media(channels: int):
+        sc = (
+            f"<samplecharacteristics><depth>{bits_xml}</depth><samplerate>{args.project_hz}"
+            f"</samplerate></samplecharacteristics>"
+        )
+        if channels == 2:  # as the format describes it: one block per channel, left and right
+            return "".join(
+                f"<audio>{sc}<channelcount>1</channelcount><layout>stereo</layout><audiochannel>"
+                f"<sourcechannel>{i}</sourcechannel><channellabel>{side}</channellabel>"
+                f"</audiochannel></audio>"
+                for i, side in ((1, "left"), (2, "right"))
+            )
+        # 5.1 (and the rest): a single block with all its channels
+        return f"<audio>{sc}<channelcount>{channels}</channelcount></audio>"
+
+    def video_media(inf, rate_f):
+        w, h, par, anamorphic = _fcp_aspect(inf)
+        return (
+            f"<video><samplecharacteristics>{rate_f}<width>{w}</width><height>{h}</height>"
+            f"<anamorphic>{'TRUE' if anamorphic else 'FALSE'}</anamorphic><pixelaspectratio>{par}</pixelaspectratio>"
+            f"<fielddominance>{inf['field_order']}</fielddominance></samplecharacteristics></video>"
+        )
+
+    def level(g_db):
+        if g_db is None or abs(g_db) <= 0.05:
+            return ""
+        return (
+            "<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid>"
+            "<effectcategory>audiolevels</effectcategory><effecttype>audiolevels</effecttype>"
+            '<mediatype>audio</mediatype><parameter authoringApp="PremierePro"><parameterid>level</parameterid>'
+            "<name>Level</name><valuemin>0</valuemin><valuemax>3.98109</valuemax>"
+            f"<value>{10 ** (g_db / 20):.6f}</value></parameter></effect></filter>"
+        )
+
+    audio_tracks = []
+    OUTPUTS_51 = [False]
+    # the sequence always has the channels of the source audio: mono 1, stereo 2, 5.1 6...; the target audio
+    # has those same channels and the same layout
+    N_OUTPUTS = max(1, int(c_src))
+    # time units per second of the fine positions (pproTicks; editors that do not use them ignore them)
+    TICKS = 254016000000
+
+    def ticks(t_in, frames):
+        """Exact in and out points (finer than a frame), in the pproTicks format."""
+        if t_in is None:
+            return ""
+        a = int(round(t_in * TICKS))
+        return f"<pproTicksIn>{a}</pproTicksIn><pproTicksOut>{a + int(round(frames / fps * TICKS))}</pproTicksOut>"
+
+    TARGET, SOURCE = "Caribbean", "Iris"  # timeline colours (label names of the format)
+
+    def label(color):
+        return f"<labels><label2>{color}</label2></labels>"
+
+    def link_entry(ref, kind: str, track: int, index):
+        return (
+            f"<link><linkclipref>{ref}</linkclipref><mediatype>{kind}</mediatype><trackindex>{track}</trackindex>"
+            f"<clipindex>{index}</clipindex>"
+            + ("<groupindex>1</groupindex>" if kind == "audio" else "")
+            + "</link>"
+        )
+
+    def comment_entry(nm, path: Path):
+        """The clip is named after its file (so the editor names the media after the file and not after the
+        first clip); what the clip describes (segment, offset...) goes in its comment."""
+        return (
+            ""
+            if nm == Path(path).name
+            else f"<comments><clipcommenta>{_xml_escape(nm)}</clipcommenta></comments>"
+        )
+
+    def add_audio(
+        fid,
+        path: Path,
+        dur_frames,
+        channels: int,
+        chunks,
+        color,
+        enabled=True,
+        max_channels=None,
+        ids=None,
+        extra=None,
+    ):
+        """Tracks of an audio file. A stereo file goes on two tracks joined as 'Stereo' (left and right
+        channels linked); with more channels, one mono track per channel, also linked. ranges: (start,
+        end, in point, name, gain dB). ids/extra: identifiers already reserved and extra links (with its
+        video) for each range. Returns, per range, the list of (id, track, clip number in the track)."""
+        if not chunks:
+            return []
+        used = channels if max_channels is None else min(channels, max_channels)
+        stereo = channels == 2 and used == 2
+        is_51 = channels == 6 and used == 6  # 5.1: six expanded "5.1" tracks, one per channel
+        if is_51:
+            OUTPUTS_51[0] = True
+        first_track = len(audio_tracks) + 1
+        bodies = [[] for _ in range(used)]
+        result = []
+        for j, (start, end, src, nm, g, *exact) in enumerate(chunks, 1):
+            idc = ids[j - 1] if ids else [new_id() for _ in range(used)]
+            members = [(idc[k], first_track + k, j) for k in range(used)]
+            result.append(members)
+            links = "".join(link_entry(r, "audio", pi, ci) for r, pi, ci in members) if used > 1 else ""
+            links = (extra[j - 1] if extra and extra[j - 1] else "") + links
+            for k in range(used):
+                bodies[k].append(
+                    f'<clipitem id="{idc[k]}" premiereChannelType="{"5.1" if is_51 else "stereo" if stereo else "mono"}">'
+                    f"<masterclipid>masterclip-{fid}</masterclipid>"
+                    f"<name>{_xml_escape(Path(path).name)}</name><enabled>TRUE</enabled><duration>{dur_frames}</duration>{rate}"
+                    f"<start>{start}</start><end>{end}</end><in>{src}</in><out>{src + end - start}</out>"
+                    f"{ticks(exact[0] if exact else None, end - start)}"
+                    f"{file_entry(fid, path, dur_frames, rate, audio_media(channels))}"
+                    f"<sourcetrack><mediatype>audio</mediatype><trackindex>{k + 1}</trackindex></sourcetrack>"
+                    f"{level(g)}{links}{label(color)}{comment_entry(nm, path)}</clipitem>"
+                )
+        for k in range(used):
+            if is_51:
+                attrs = (
+                    f' hardpan="TRUE" currentExplodedTrackIndex="{k}" totalExplodedTrackCount="6"'
+                    f' premiereTrackType="5.1"'
+                )
+                out = k + 1
+            elif stereo:
+                attrs = (
+                    f' currentExplodedTrackIndex="{k}" totalExplodedTrackCount="2" premiereTrackType="Stereo"'
+                )
+                out = k % 2 + 1
+            else:
+                # mono, or any other channel count (3, 4, 5, 8...): one mono track per channel. Some editors
+                # need both expanded-track labels in mono too: without them they import the track empty, with
+                # no clips
+                attrs = ' currentExplodedTrackIndex="0" totalExplodedTrackCount="1" premiereTrackType="Mono"'
+                out = 1
+            audio_tracks.append(
+                f"<track{attrs}>{''.join(bodies[k])}<enabled>{'TRUE' if enabled else 'FALSE'}"
+                f"</enabled><locked>FALSE</locked><outputchannelindex>{out}"
+                f"</outputchannelindex></track>"
+            )
+        return result
+
+    # contiguous source audio clips with the same offset (±2 ms): a single clip (e.g. credits covered by audio
+    # continuity, which play continuously)
+    merged = []
+    for sg in sorted(segs, key=lambda g: g.start):
+        if merged and abs(sg.start - merged[-1].end) < 1e-6 and abs(sg.A - merged[-1].A) <= 1e-6:
+            merged[-1] = AudioSegment(merged[-1].start, sg.end, merged[-1].A)
+        else:
+            merged.append(AudioSegment(sg.start, sg.end, sg.A))
+
+    # plan blocks in frames
+    blocks, pos = [], 0
+    for sg in merged:
+        # without going past where the source audio exists: the frame that would start before its beginning
+        # (or end after its end) is left for the target audio of the unmatched range
+        i0 = max(F(sg.start), pos, math.ceil(sg.A * fps - 1e-9))
+        i1 = min(F(sg.end), total, math.floor(sg.A * fps + source_audio_frames + 1e-9))
+        if i1 <= i0:
+            continue
+        if i0 > pos:
+            blocks.append((pos, i0, None))
+        blocks.append((i0, i1, sg.A))
+        pos = i1
+    if pos < total:
+        blocks.append((pos, total, None))
+
+    # source video clips (V2): one per segment; computed first to link them with their audio
+    W, H = dst_info["display_width"] or dst_info["width"], dst_info["height"]
+    wa, ha = src_info["display_width"] or src_info["width"], src_info["height"]
+    source_clips = []
+
+    def entry_point(x):
+        """x: position (in source frames, with decimals) that the editor must show on the first frame of the
+        clip. Returns the exact in point (s, in ticks) and one in sequence frames that falls within the
+        same frame (in case the ticks are ignored)."""
+        t_in = x / source.fps * speed_factor
+        target_value = math.floor(t_in * src_media_fps)
+        src = math.ceil(target_value * fps / src_media_fps - 1e-9)
+        if src / fps * src_media_fps >= target_value + 1 - 1e-9:
+            src = int(round(t_in * fps))
+        return t_in, src
+
+    for k, t in enumerate(segments, 1):
+        n0, n1 = t.n(t.a0), min(t.n(t.a1) + 1, total)
+        # Exact in point: the centre of the first frame of the segment (a0), so the editor shows exactly that
+        # frame on the first frame of the clip, however it rounds. With the source at another frame rate (25
+        # vs 23.976) a whole sequence frame may fall between two of its frames: that is why it is also given
+        # in ticks (finer than a frame).
+        x = t.a0 + 0.5
+        if n0 < 0:
+            x, n0 = x - n0 / state.run.ratio, 0
+        if n1 > n0:
+            t_in, src = entry_point(x)
+            source_clips.append(
+                dict(
+                    id=new_id(),
+                    n0=n0,
+                    n1=n1,
+                    src=src,
+                    t_in=t_in,
+                    audio=None,
+                    segment=k,
+                    name=_t("Source · segment {0} ({1:+.3f} s)").format(k, t.offset_frames / fps),
+                )
+            )
+    # several picture ranges within ONE source audio clip (credits matched in pieces over continuous music): a
+    # single source clip, continuous from the first one and with its offset
+    for i0, i1, A in blocks:
+        if A is None:
+            continue
+        group = [c for c in source_clips if min(c["n1"], i1) - max(c["n0"], i0) > 0.5 * (c["n1"] - c["n0"])]
+        if len(group) < 2:
+            continue
+        # merged in pairs: the next one is absorbed into the previous one if they have the same video offset
+        # (±1.5 frames): between them there is only different material of the same length
+        cur = group[0]
+        for c in group[1:]:
+            same = (
+                abs(segments[c["segment"] - 1].offset_frames - segments[cur["segment"] - 1].offset_frames)
+                <= 1.5
+            )
+            if same:
+                cur["n1"] = c["n1"]
+                source_clips.remove(c)
+            else:
+                cur = c
+    segment_span = {}
+    for c in source_clips:
+        a_, b_ = segment_span.get(c["segment"], (c["n0"], c["n1"]))
+        segment_span[c["segment"]] = (min(a_, c["n0"]), max(b_, c["n1"]))
+
+    # source audio, each range with its delay
+    chunks = []
+    for i0, i1, A in blocks:
+        if A is None:
+            continue
+        src = i0 - F(A)
+        if i0 / fps - A < 0:
+            # the source audio has not started yet: the clip starts on the first frame where it is already
+            # playing
+            i0 = math.ceil((A * fps) - 1e-9)
+            src = 0
+        if i1 > i0:
+            # exact in point in the source audio (to the ms, not rounded to frames): t_source = t_target - A
+            chunks.append((i0, i1, src, A, None, i0 / fps - A))
+    # each source audio range with the video segment it overlaps most (and each segment with only one)
+    pairing = {}
+    for j, (i0, i1, *_r) in enumerate(chunks):
+        overlap = [(min(i1, b_) - max(i0, a_), k) for k, (a_, b_) in segment_span.items()]
+        best, k = max(overlap, default=(0, None))
+        if k is None or best <= 0:
+            continue
+        prev_item = next((jj for jj, kk in pairing.items() if kk == k), None)
+        if prev_item is None:
+            pairing[j] = k
+        else:
+            p0, p1 = chunks[prev_item][0], chunks[prev_item][1]
+            a_, b_ = segment_span[k]
+            if best > min(p1, b_) - max(p0, a_):
+                del pairing[prev_item]
+                pairing[j] = k
+    chunks = [
+        (
+            i0,
+            i1,
+            src,
+            (
+                _t("Source · segment {0} ({1:+.3f} s)").format(pairing[j], A)
+                if j in pairing
+                else _t("Source ({0:+.3f} s)").format(A)
+            ),
+            g,
+            t_in,
+        )
+        for j, (i0, i1, src, A, g, t_in) in enumerate(chunks)
+    ]
+    clip_v2 = {c["id"]: index for index, c in enumerate(source_clips, 1)}  # clip number within V2
+    shots_of = {}
+    for c in source_clips:
+        shots_of.setdefault(c["segment"], []).append(c)
+    src_used = c_src if c_src else 1
+    src_ids = [[new_id() for _ in range(src_used)] for _ in chunks]
+    src_links = []
+    for j in range(len(chunks)):
+        k = pairing.get(j)
+        src_links.append(
+            "".join(link_entry(c["id"], "video", 2, clip_v2[c["id"]]) for c in shots_of.get(k, []))
+            if k is not None
+            else ""
+        )
+
+    # the target audio of the unmatched ranges (track 3) has a single level for all of them: the one that
+    # matches the overall loudness of the target audio to that of the source audio. The full target audio
+    # (track 1) keeps its original level
+    g_target = (
+        state.run.target_gain_db
+        if state.run.target_gain_db is not None
+        else 20 * np.log10(max(target_gain, 1e-6))
+    )
+    if g_target > 6.0:
+        # Some editors do not accept more than +6 dB as clip level when importing an XML (they clip it with a
+        # warning): it is left at +6 and the remainder is reported
+        log.warning(
+            _t(
+                "  WARNING: the target audio needs +{0:.1f} dB to match the loudness of the source audio, but some editors only accept +6 dB as clip level: it is set to +6 dB. For the remaining {1:.1f} dB, raise the gain of the target audio clips in the editor (+{2:.1f} dB)"
+            ).format(g_target, g_target - 6, g_target - 6)
+        )
+        g_target = 6.0
+
+    def audio_kind(n):
+        return {1: _t("mono (1 track)"), 2: _t("stereo (2 tracks)"), 6: _t("5.1 (6 tracks)")}.get(
+            n, _t("{0} channels (one mono track per channel)").format(n)
+        )
+
+    log.info(
+        _t("  audio in the project: target audio {0} · source audio {1}").format(
+            audio_kind(c_dst), audio_kind(c_src)
+        )
+    )
+    # A1: the full target audio (to compare the waveform)
+    add_audio(
+        "f_audio_destino",
+        target_audio_file,
+        total,
+        c_dst,
+        [(0, total, 0, _t("Full target audio"), None)],
+        TARGET,
+    )
+    # A2: the source audio by segments, linked to its video
+    src_members = add_audio(
+        "f_ant", source_audio_file, source_audio_frames, c_src, chunks, SOURCE, ids=src_ids, extra=src_links
+    )
+    for j, k in pairing.items():
+        for c in shots_of.get(k, []):
+            c["audio"] = src_members[j]
+    # A3: the target audio only in the gaps, with the same overall level
+    if not args.silent_gaps:
+        add_audio(
+            "f_audio_destino",
+            target_audio_file,
+            total,
+            c_dst,
+            [
+                (
+                    i0,
+                    i1,
+                    i0,
+                    _t("Target · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps),
+                    g_target,
+                )
+                for n, (i0, i1) in enumerate(((a, b) for a, b, A in blocks if A is None), 1)
+            ],
+            TARGET,
+        )
+
+    # video: V1 the whole target; V2 the source, one clip per segment.
+    # Picture-in-picture: the source, opaque and small, in a corner over the target. The editor applies the
+    # scale to the file pixels; some editors do not apply the pixel aspect ratio of MPEG-2 video, neither in
+    # MP4 nor in MPG (they treat it as square pixels): there a Distort with that ratio is added, as would be
+    # done by hand.
+    par = _editor_par(src_info)
+    distort = abs(par - 1) > 0.01 and src_info["codec"] in ("mpeg2video", "mpeg1video")
+    width_px, height_px = src_info["width"] or wa, src_info["height"] or ha  # file pixels
+    pip_width = W * args.project_pip_size / 100.0  # on-screen width (px)
+    scale = 100.0 * pip_width / (width_px * par) if width_px else 100.0
+    pip_height = height_px * scale / 100.0
+    margin = 0.03 * H
+    cx = W - margin - pip_width / 2 if "right" in args.project_pip_corner else margin + pip_width / 2
+    cy = H - margin - pip_height / 2 if "bottom" in args.project_pip_corner else margin + pip_height / 2
+    # the centre, in the XML: offset from the centre of the screen in fractions of the size of the file itself
+    # as the editor sees it (e.g. 0.308 in a 720 px SD video = 222 px to the right). If the editor applies the
+    # pixel aspect ratio (e.g. an anamorphic H.264), the width it sees is that of the corrected image (width ×
+    # ratio); for MPEG-2 it does not apply it (square pixels)
+    seen_width = width_px * (1.0 if distort else par)
+    horiz, vert = (cx - W / 2) / seen_width, (cy - H / 2) / height_px
+    src_effects = (
+        "<filter><effect><name>Basic Motion</name><effectid>basic</effectid>"
+        "<effectcategory>motion</effectcategory><effecttype>motion</effecttype><mediatype>video</mediatype>"
+        '<parameter authoringApp="PremierePro"><parameterid>scale</parameterid><name>Scale</name>'
+        f"<valuemin>0</valuemin><valuemax>1000</valuemax><value>{scale:.2f}</value></parameter>"
+        '<parameter authoringApp="PremierePro"><parameterid>center</parameterid><name>Center</name>'
+        f"<value><horiz>{horiz:.6f}</horiz><vert>{vert:.6f}</vert></value></parameter>"
+        "</effect></filter>"
+    )
+    if distort:
+        src_effects += (
+            "<filter><effect><name>Distort</name><effectid>deformation</effectid>"
+            "<effectcategory>motion</effectcategory><effecttype>motion</effecttype>"
+            '<mediatype>video</mediatype><parameter authoringApp="PremierePro">'
+            "<parameterid>aspect</parameterid><name>Aspect</name><valuemin>-10000</valuemin>"
+            f"<valuemax>10000</valuemax><value>{-(par - 1) * 100:.4f}</value></parameter>"
+            "</effect></filter>"
+        )
+
+    def video_clip(
+        idc,
+        fid,
+        path: Path,
+        inf,
+        rate_f,
+        file_dur,
+        seq_dur,
+        nm,
+        start,
+        end,
+        src,
+        color,
+        effects="",
+        links="",
+        t_in=None,
+    ):
+        _, _, par_, anamorphic = _fcp_aspect(inf)
+        return (
+            f'<clipitem id="{idc}"><masterclipid>masterclip-{fid}</masterclipid><name>{_xml_escape(Path(path).name)}</name>'
+            f"<enabled>TRUE</enabled>"
+            f"<duration>{seq_dur}</duration>{rate}<start>{start}</start><end>{end}</end>"
+            f"<in>{src}</in><out>{src + end - start}</out>{ticks(t_in, end - start)}<alphatype>none</alphatype>"
+            f"<pixelaspectratio>{par_}</pixelaspectratio><anamorphic>{'TRUE' if anamorphic else 'FALSE'}</anamorphic>"
+            f"{file_entry(fid, path, file_dur, rate_f, video_media(inf, rate_f))}{effects}{links}"
+            f"{label(color)}{comment_entry(nm, path)}</clipitem>"
+        )
+
+    rate_orig = rate_of(src_media_fps)
+    src_file_dur = int(round(src_video_dur * src_media_fps))  # in frames of the file itself
+    src_dur = int(round(src_video_dur * fps))  # in sequence frames
+    src_items = []
+    for c in source_clips:
+        links = ""
+        if c["audio"]:  # the segment shots and their source audio, linked (they move together)
+            links = "".join(
+                link_entry(x["id"], "video", 2, clip_v2[x["id"]]) for x in shots_of[c["segment"]]
+            ) + "".join(link_entry(r, "audio", pi, ci) for r, pi, ci in c["audio"])
+        src_items.append(
+            video_clip(
+                c["id"],
+                "f_origen",
+                source_video_file,
+                src_info,
+                rate_orig,
+                src_file_dur,
+                src_dur,
+                c["name"],
+                c["n0"],
+                c["n1"],
+                c["src"],
+                SOURCE,
+                src_effects,
+                links,
+                c["t_in"],
+            )
+        )
+    fmt_name = (
+        f"<format><samplecharacteristics>{rate}<width>{W}</width><height>{H}</height>"
+        f"<anamorphic>FALSE</anamorphic><pixelaspectratio>square</pixelaspectratio>"
+        f"<fielddominance>none</fielddominance><colordepth>24</colordepth></samplecharacteristics></format>"
+    )
+    video = (
+        "<video>"
+        + fmt_name
+        + "<track>"
+        + video_clip(
+            new_id(),
+            "f_video",
+            target_video_file,
+            dst_info,
+            rate,
+            total,
+            total,
+            Path(target_video_file).name,
+            0,
+            total,
+            0,
+            TARGET,
+        )
+        + "<enabled>TRUE</enabled><locked>TRUE</locked></track><track>"
+        + "".join(src_items)
+        + "<enabled>TRUE</enabled><locked>FALSE</locked></track></video>"
+    )
+    n_outputs = N_OUTPUTS
+    outputs = "".join(
+        f"<group><index>{i}</index><numchannels>1</numchannels><downmix>0</downmix>"
+        f"<channel><index>{i}</index></channel></group>"
+        for i in range(1, n_outputs + 1)
+    )
+    audio = (
+        f"<audio><numOutputChannels>{n_outputs}</numOutputChannels><format><samplecharacteristics><depth>{bits_xml}"
+        f"</depth><samplerate>{args.project_hz}</samplerate></samplecharacteristics></format>"
+        f"<outputs>{outputs}</outputs>{''.join(audio_tracks)}</audio>"
+    )
+
+    # markers
+    marks = []
+    for k, d in enumerate(diffs, 1):
+        marks.append(
+            (
+                d["n0"],
+                f"{k}. {diff_label(d['kind'])}",
+                _t("source {0} ({1} frames) / target {2} frames").format(
+                    source.tc(d["a0"]), max(d["frames_src"], 0), max(d["frames_dst"], 0)
+                ),
+            )
+        )
+    for a, b in zip(segs, segs[1:]):
+        if (
+            abs(b.start - a.end) < 1e-6
+            and abs(b.A - a.A) > 0.020
+            and not any(abs(e["t"] - b.start) < 1e-6 for e in state.run.splices)
+        ):
+            marks.append((F(b.start), _t("Offset change"), f"{a.A * 1000:+.0f} -> {b.A * 1000:+.0f} ms"))
+    for e_ in state.run.splices:
+        marks.append(
+            (
+                F(e_["t"]),
+                _t("Splice at silence") if e_["silence"] else _t("Splice NOT at silence: check"),
+                (
+                    _t("repeats {0:.0f} ms of source audio")
+                    if e_["D"] > 0
+                    else _t("skips {0:.0f} ms of source audio")
+                ).format(abs(e_["D"]) * 1000),
+            )
+        )
+    for g in segs:
+        if g.measured == "image":
+            marks.append(
+                (
+                    F(g.start),
+                    _t("Source audio validated by the picture only"),
+                    _t("{0:.1f} s with no measurable common audio: offset of the synced segment").format(
+                        g.end - g.start
+                    ),
+                )
+            )
+        elif g.measured == "unverified":
+            marks.append(
+                (
+                    F(g.start),
+                    _t("Unverified range"),
+                    _t(
+                        "{0:.1f} s: the picture does not look alike enough and the audio does not confirm it; the source audio is used because the offset is the same on both sides"
+                    ).format(g.end - g.start),
+                )
+            )
+        elif g.measured == "continuity":
+            marks.append(
+                (
+                    F(g.start),
+                    _t("Source audio by continuity"),
+                    _t("{0:.1f} s between two validations with the same offset").format(g.end - g.start),
+                )
+            )
+        elif not g.visual:
+            marks.append(
+                (
+                    F(g.start),
+                    _t("Audio only"),
+                    _t("{0:.1f} s with no picture match; validated by waveform (reliability {1:.1f})").format(
+                        g.end - g.start, g.confidence
+                    ),
+                )
+            )
+    marks.sort()
+    xml_markers = "".join(
+        f"<marker><name>{_xml_escape(n)}</name><comment>{_xml_escape(c)}</comment>"
+        f"<in>{max(0, f)}</in><out>-1</out></marker>"
+        for f, n, c in marks
+    )
+
+    name_ = f"{Path(target.path).stem} synced"
+    import uuid
+
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="4">'
+        f'<sequence id="sequence-1" explodedTracks="true"><uuid>{uuid.uuid4()}</uuid><duration>{total}</duration>{rate}'
+        f"<name>{_xml_escape(name_)}</name><media>{video}{audio}</media>"
+        f"<timecode>{rate}{TC}</timecode>{xml_markers}</sequence></xmeml>\n"
+    )
+    project_fmt = getattr(args, "project_format", "fcp7xml")
+    if project_fmt == "fcp7xml":
+        Path(str(base) + ".xml").write_text(xml, encoding="utf-8")
+        return Path(str(base) + ".xml")
+
+    # the other formats: the same, described without depending on the Final Cut Pro 7 XML
+    gaps = (
+        []
+        if args.silent_gaps
+        else [
+            (i0, i1, _t("Target · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps))
+            for n, (i0, i1) in enumerate(((a, b) for a, b, A in blocks if A is None), 1)
+        ]
+    )
+    model = dict(
+        name=name_,
+        fps=fps,
+        total=total,
+        W=W,
+        H=H,
+        hz=int(args.project_hz),
+        channels=int(c_src) or 1,
+        bits=bits_xml,
+        target_video=dict(
+            path=Path(target_video_file),
+            inf=dst_info,
+            fps=dst_info.get("fps") or fps,
+            dur=duration(target_video_file) if exists(target_video_file) else total / fps,
+            original=Path(target.path),
+        ),
+        source_video=dict(
+            path=Path(source_video_file),
+            inf=src_info,
+            fps=src_media_fps,
+            dur=src_video_dur,
+            original=Path(source.path),
+        ),
+        source_audio=dict(
+            path=Path(source_audio_file), dur=source_audio_frames / fps, original=Path(source.path)
+        ),
+        target_audio=dict(path=Path(target_audio_file), dur=total / fps, original=Path(target.path)),
+        # clips: (start, end) in sequence frames, in point in file seconds, description
+        source_video_clips=[
+            dict(n0=c["n0"], n1=c["n1"], src=c["src"], t_in=c["t_in"], name=c["name"], seg=c["segment"])
+            for c in source_clips
+        ],
+        source_audio_clips=[
+            dict(n0=i0, n1=i1, src=src, t_in=t_in, name=nm, seg=pairing.get(j))
+            for j, (i0, i1, src, nm, g, t_in) in enumerate(chunks)
+        ],
+        target_gap_clips=[dict(n0=i0, n1=i1, src=i0, t_in=i0 / fps, name=nm) for i0, i1, nm in gaps],
+        gap_gain=g_target,
+        pip=dict(
+            width=pip_width,
+            height=pip_height,
+            cx=cx,
+            cy=cy,
+            seen_width=wa,
+            seen_height=ha,
+            scale=scale,
+            par=par,
+            distort=distort,
+        ),
+        marks=[(max(0, f), n, c) for f, n, c in marks],
+    )
+    writer = {"fcpxml": write_fcpxml, "otio": write_otio, "aaf": write_aaf}[project_fmt]
+    return writer(Path(str(base) + PROJECT_FORMATS[project_fmt][1]), model)

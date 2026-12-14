@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en" id="html">
+<head>
+<meta charset="utf-8">
+<title>ShotSync</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" stroke="var(--source)"></rect><path d="M3 10h18M8 5v5M16 5v5" stroke="var(--target)"></path></svg>
+    <h1>ShotSync</h1>
+    <span id="subtitle"></span>
+  </div>
+  <div class="top-actions">
+    <div id="language" title="Language / Idioma"><button data-lang="en">EN</button><button data-lang="es">ES</button></div>
+    <button id="log-open" class="icon" data-tt="Log and command" aria-label="Log and command">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M7 9l3 3-3 3M12 15h5"></path></svg>
+      <span id="log-dot" hidden></span>
+    </button>
+    <button id="advanced-open" class="icon" data-tt="Advanced settings" aria-label="Advanced settings">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19 12a7 7 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h5l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6a7 7 0 0 0 .1-1z"></path></svg>
+      <span id="advanced-dot" hidden></span>
+    </button>
+  </div>
+</header>
+
+<div id="layout">
+  <main>
+    <div id="videos">
+      <section class="video-card source" id="card-source">
+        <img class="thumb" id="thumb-source" alt="">
+        <div class="video-body">
+          <span class="tag" data-t="SOURCE"></span>
+          <div id="c_source"></div>
+          <div class="video-info" id="i_source"></div>
+          <div class="track"><span data-t="Audio"></span><div id="c_source_track"></div></div>
+          <div class="track subs"><span data-t="Subtitles"></span><div id="c_sub"></div></div>
+        </div>
+      </section>
+      <section class="video-card target" id="card-target">
+        <img class="thumb" id="thumb-target" alt="">
+        <div class="video-body">
+          <span class="tag" data-t="TARGET"></span>
+          <div id="c_target"></div>
+          <div class="video-info" id="i_target"></div>
+          <div class="track"><span data-t="Audio"></span><div id="c_target_track"></div></div>
+          <div class="track subs"><span data-t="Subtitles"></span><div id="c_target_sub"></div></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel" id="sync">
+      <div class="panel-head">
+        <h2 data-t="Sync"></h2>
+        <span id="status"></span>
+        <span id="sync-summary"></span>
+        <span class="view-mode" id="view-mode"><button data-vm="sync" data-t="Sync"></button><button data-vm="segments" data-t="Segments"></button><button data-vm="overlay" data-t="Overlaid"></button></span>
+        <span class="zoom" data-tt="Zoom: mouse wheel over the bar or these buttons; drag the bar to move">
+          <button id="zoom-out" data-tt="Zoom out">−</button><button id="zoom-in" data-tt="Zoom in">+</button><button id="zoom-reset" data-t="Whole film"></button>
+        </span>
+      </div>
+      <div class="lanes">
+        <div class="lane-row"><span class="lane-label" data-t="Picture"></span><div class="lane" id="lane-picture"></div></div>
+        <div class="lane-row"><span class="lane-label" data-t="Audio"></span><div class="lane" id="lane-audio"></div></div>
+        <div class="axis" id="axis"></div>
+        <div id="seg-boxes"></div>
+        <div class="cursor" id="cursor" hidden></div>
+        <div class="playhead" id="playhead" hidden></div>
+        <div class="vline mark" id="mark" hidden><span></span></div>
+        <div class="vline hover" id="hoverline" hidden><span></span></div>
+        <div class="highlight" id="highlight" hidden></div>
+      </div>
+      <div class="bar-foot">
+      <div class="legend" id="legend">
+        <span class="lg-sync"><i class="sw ok"></i><span data-t="Synced / validated by the waveform"></span></span>
+        <span class="lg-sync"><i class="sw srcaudio"></i><span data-t="Source audio not validated by the waveform"></span></span>
+        <span class="lg-sync"><i class="sw targetaudio"></i><span data-t="Target audio"></span></span>
+        <span class="lg-sync"><i class="sw unverified"></i><span data-t="Picture not confirmed"></span></span>
+        <span class="lg-sync"><i class="sw diff"></i><span data-t="Edit difference"></span></span>
+        <span class="lg-overlay"><i class="sw segment"></i><span data-t="Segment"></span></span>
+        <span class="lg-segments"><i class="sw seg-a"></i><i class="sw seg-b"></i><span data-t="Segment (number)"></span></span>
+        <span class="lg-segments"><i class="sw gap"></i><span data-t="No segment"></span></span>
+      </div>
+      <span class="player" id="player"><button id="play" data-tt="Plays the synced film in ffplay from the original files (nothing is generated), from the marker. Click on the bar to place the marker."></button><button id="play-back" data-tt="Back 10 s" disabled>◀ 10 s</button><button id="play-fwd" data-tt="Forward 10 s" disabled>10 s ▶</button><button id="play-fwd60" data-tt="Forward 1 min" disabled>1 min ▶</button></span>
+      </div>
+    </section>
+
+    <section class="panel" id="review">
+      <div class="panel-head">
+        <h2 data-t="To review"></h2>
+        <span id="review-count"></span>
+      </div>
+      <div id="review-list"></div>
+    </section>
+
+  </main>
+
+  <aside id="export">
+    <h2 data-t="Export"></h2>
+    <div id="pitch-row"><span data-t="Pitch of the source audio"></span><div id="c_pitch"></div></div>
+    <div id="export-cards"></div>
+    <div class="run-buttons">
+      <button id="cancel" class="danger" disabled data-t="Cancel"></button>
+      <button id="analyze"></button>
+    </div>
+    <button id="export-run" class="primary"></button>
+  </aside>
+</div>
+
+<div id="drawer" hidden>
+  <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <div class="drawer-head"><h2 id="drawer-title" data-t="Advanced settings"></h2><button id="drawer-close" class="icon" aria-label="Close">✕</button></div>
+    <div id="tabs" role="tablist"></div>
+    <div id="tab-body"></div>
+  </div>
+</div>
+
+<div id="options-window" hidden>
+  <div class="options-panel" role="dialog" aria-modal="true" aria-labelledby="options-title">
+    <div class="modal-head"><h2 id="options-title"></h2><button id="options-close" class="icon" aria-label="Close">✕</button></div>
+    <div id="options-enable"></div>
+    <div id="options-body"></div>
+    <div class="options-foot"><button id="options-done" class="primary" data-t="Done"></button></div>
+  </div>
+</div>
+
+<div id="log-window" hidden>
+  <div class="options-panel log-panel" role="dialog" aria-modal="true" aria-labelledby="log-title">
+    <div class="modal-head"><h2 id="log-title" data-t="Log and command"></h2><button id="log-close" class="icon" aria-label="Close">✕</button></div>
+    <div class="log-body">
+      <div id="cmd"></div>
+      <div class="log-actions"><span id="errors"></span><button id="copy" data-t="Copy command"></button><button id="reset" data-t="Reset" data-tt="Back to the default values"></button></div>
+      <pre id="log"></pre>
+    </div>
+  </div>
+</div>
+
+<div id="modal" hidden>
+  <div class="modal-panel" role="dialog" aria-modal="true">
+    <div class="modal-head"><h2 id="modal-title"></h2><button id="modal-close" class="icon" aria-label="Close">✕</button></div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

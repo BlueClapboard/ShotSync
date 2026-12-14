@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shotsync"
+dynamic = ["version"]
+description = "Synchronises the audio and subtitles of one version of a video with another version (different edit, frame rate or source)."
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "GPL-3.0"}
+dependencies = ["numpy>=1.22", "scipy>=1.8", "opencv-python-headless>=4.5"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "black"]
+
+[project.scripts]
+shotsync = "shotsync.main:main"
+shotsync-launcher = "shotsync.launcher.server:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "shotsync.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["shotsync*"]
+
+[tool.setuptools.package-data]
+shotsync = ["locale/*.json", "launcher/static/*"]
+
+[tool.black]
+line-length = 110
+target-version = ["py39"]
+extend-exclude = "shotsync/vendor"
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["shotsync/vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = [
+    "E501",  # long user-facing message strings are kept on one line
+    "E731",  # small local lambdas are used as helpers
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

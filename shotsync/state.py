@@ -1,0 +1,36 @@
+"""Run state: the values that are set while the program runs and are shared between modules."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class RunState:
+    """Everything one run of the program decides as it goes (speeds, plan, joins...)."""
+
+    match_threshold: float = 0.80  # minimum similarity for two frames to count as the same frame
+    ratio: float = 1.0  # target frames per source frame, set from the frame rates
+    bits: int = 16  # bit depth of the WAV master: the highest one requested by the outputs
+    audio_plan: list = field(default_factory=list)  # source audio segments (or video segments without audio)
+    speed: float = 1.0  # speed factor from source to target
+    temp_dir: Path | None = None  # temporary folder of this run
+    splices: list = field(default_factory=list)  # source audio joins moved to a quiet point
+    measure_audio: dict = field(default_factory=dict)  # source and target audio at 8 kHz used to measure
+    target_gain_db: float | None = None  # overall target audio gain measured while building the audio
+    soft_pulldown: set = field(default_factory=set)  # 29.97 videos that are 23.976 with flag-based telecine
+    confirmed_gaps: dict = field(
+        default_factory=dict
+    )  # (n0, n1) -> how the picture confirms a same-offset gap
+    reframed: set = field(default_factory=set)  # target shots matched thanks to correcting the framing
+    audio_copies: dict = field(
+        default_factory=dict
+    )  # (video, track) -> that audio track copied while reading
+
+    def reset(self) -> None:
+        """Back to the initial values (for a new run in the same process)."""
+        self.__init__()
+
+
+run = RunState()

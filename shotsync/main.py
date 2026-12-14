@@ -1,0 +1,907 @@
+"""Program flow: analysis (speed, video, audio), report and outputs (audio, subtitles, MKV, project)."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import subprocess
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+from . import events, state
+from .analysis_store import analysis_path, load_analysis, save_analysis
+from .audio.mixing import build_audio, quick_global_gain, splice_joins
+from .audio.sync import (
+    audio_engine,
+    clip_to_source_audio,
+    one_offset_per_segment,
+    prefetch_audio,
+    refine_offsets,
+    segments_from_video,
+)
+from .cli import build_parser
+from .errors import ShotSyncError
+from .i18n import _t
+from .log import log, setup_logging
+from .output.audio_export import CODECS, check_encoders, encode_audio
+from .output.mkv import create_mkv
+from .output.snapshots import snapshots
+from .output.subtitles import project_subtitles, sync_subtitles
+from .project.fcp7xml import export_project
+from .project.media import (
+    PROJECT_FORMATS,
+    media_base,
+    prepare_project_media,
+)
+from .utils import (
+    check_tracks,
+    diff_label,
+    list_tracks,
+    table,
+    timecode,
+)
+from .utils import duration as media_duration
+from .video.alignment import _prefetched, confirm_gap, global_alignment
+from .video.engine import differences, merge_segments, sort_segments, source_used_once, video_engine
+from .video.reader import (
+    active_area,
+    compute_signatures,
+    fps_of,
+    read_video,
+)
+from .video.rescale import extend_segments
+from .video.segments import different_length_shots, trim_segment_starts
+from .video.shots import detect_shots
+from .video.timing import FILM_RATES, forced_speed, global_anchors, time_scale
+
+
+def temp_dir(args: argparse.Namespace) -> Path:
+    """Temporary folder next to the output (same drive), deleted automatically at the end."""
+    if state.run.temp_dir is None:
+        import atexit
+        import shutil
+
+        base = (args.mkv or args.target).resolve().parent
+        try:
+            state.run.temp_dir = Path(tempfile.mkdtemp(prefix=".shotsync_tmp_", dir=base))
+        except OSError:  # a folder that cannot be written (read only): the system temporary folder
+            state.run.temp_dir = Path(tempfile.mkdtemp(prefix=".shotsync_tmp_"))
+        atexit.register(shutil.rmtree, state.run.temp_dir, ignore_errors=True)
+    return state.run.temp_dir
+
+
+PHASE_NAMES = {
+    "read": "reading the videos",
+    "video": "matching the shots",
+    "refine": "frame-by-frame alignment",
+    "audio": "audio",
+    "output": "outputs",
+}
+_PHASE = {"name": None, "start": None, "begin": None}
+
+
+def phase(name: str | None) -> None:
+    """Start of a phase of the run (None: the end): tells the interface and writes in the log how long the
+    previous one took."""
+    import time
+
+    now = time.monotonic()
+    if _PHASE["begin"] is None:
+        _PHASE["begin"] = now
+    if _PHASE["name"] is not None:
+        log.info(
+            _t("  time of {0}: {1}").format(_t(PHASE_NAMES[_PHASE["name"]]), _duration(now - _PHASE["start"]))
+        )
+    if name is None:
+        if _PHASE["begin"] is not None and _PHASE["name"] is not None:
+            log.info(_t("  total time: {0}").format(_duration(now - _PHASE["begin"])))
+        _PHASE.update(name=None, start=None, begin=None)
+        return
+    _PHASE.update(name=name, start=now)
+    events.emit("phase", name=name)
+
+
+def _duration(seconds: float) -> str:
+    m, s = divmod(int(round(seconds)), 60)
+    return f"{m} min {s:02d} s" if m else f"{s} s"
+
+
+def run() -> None:
+    """One complete run: analysis (or a saved analysis) and the requested outputs."""
+    args = build_parser().parse_args()
+    # no waveform: the audio is not measured; the source audio follows the picture offset
+    args.no_audio = not args.waveform_sync
+    # the master is built with the highest bit depth any output requests; each output is written with its own
+    state.run.bits = max(
+        [args.bits] + ([args.bits_mkv] if args.mkv and args.codec_mkv in ("wav", "flac") else [])
+    )
+    check_encoders(args.codec, args.codec_mkv)
+    if args.analog:
+        state.run.match_threshold = 0.65
+    # Only the requested outputs are saved. With no output option: only the MKV. Whatever is needed to build
+    # the MKV (audio, subtitles) is created in a temporary folder that is deleted at the end.
+    if not args.analysis_only and not any([args.mkv, args.audio, args.subs, args.subs_output, args.project]):
+        args.mkv = Path("__DEFAULT__")
+    args.wants_audio = args.audio is not None
+    if args.subs_output is not None:
+        args.subs = True
+    args.wants_subs = args.subs
+    check_tracks(args)
+    language = args.audio_language or list_tracks(args.source, "a")[args.source_track]["language"]
+    if args.mkv:
+        if args.mkv == Path("__DEFAULT__"):
+            args.mkv = args.target.with_name(args.target.stem + ".synced.mkv")
+        if args.mkv.suffix.lower() != ".mkv":
+            args.mkv = args.mkv.with_name(args.mkv.name + ".mkv")
+    if args.project is not None:
+        text = args.project
+        if text == "__DEFAULT__":
+            # default: a folder named after the format next to the target video (created if it does not exist)
+            args.project = (
+                args.target.parent / PROJECT_FORMATS[args.project_format][0] / (args.target.stem + ".synced")
+            )
+        elif Path(text).is_dir() or text.endswith(("/", "\\")):
+            # a folder: everything (project, video and audio) inside, named after the target
+            args.project = Path(text) / (args.target.stem + ".synced")
+        else:
+            args.project = Path(text)
+        if args.project.suffix.lower() in (".xml", PROJECT_FORMATS[args.project_format][1]):
+            args.project = args.project.with_suffix("")
+        args.project.resolve().parent.mkdir(parents=True, exist_ok=True)
+    if args.audio == Path("__DEFAULT__"):
+        args.audio = args.target.with_name(
+            f"{args.target.stem}.synced.audio.{language}" + CODECS[args.codec]["ext"]
+        )
+    # The requested audio is saved in the --codec format; the WAV master is temporary unless the requested
+    # format is WAV or the project needs it.
+    args.final_audio = None
+    if args.audio is not None:
+        if args.codec == "wav" and args.audio.suffix.lower() not in (".wav", ".flac"):
+            args.audio = args.audio.with_name(args.audio.name + ".wav")
+        if args.codec == "wav" and args.bits != state.run.bits:
+            # the master has more bits (the MKV requests them): the separate audio is written afterwards, with
+            # its own
+            args.final_audio, args.audio = args.audio, None
+        elif args.codec != "wav":
+            ext = CODECS[args.codec]["ext"]
+            args.final_audio = (
+                args.audio
+                if args.audio.suffix.lower() == ext
+                else args.audio.with_name(
+                    args.audio.stem + ext
+                    if args.audio.suffix.lower()
+                    in (".wav", ".flac", ".ac3", ".eac3", ".m4a", ".opus", ".mp3")
+                    else args.audio.name + ext
+                )
+            )
+            args.audio = None  # the WAV master is decided below
+    # The project does not need the built audio (it carries the source and target audio separately): it is
+    # only built if another output requests it (MKV or encoded audio).
+    master_needed = args.mkv or args.final_audio is not None
+    if args.audio is None and master_needed and not args.analysis_only:
+        if args.project is not None:  # the project links it as a reference: it is saved next to it
+            args.audio = args.project.with_name(f"{args.target.stem}.synced.audio.{language}.wav")
+        else:
+            args.audio = temp_dir(args) / f"audio.{language}.wav"
+
+    log.info(_t("Reading videos..."))
+    fa, fn = fps_of(args.source), fps_of(args.target)
+
+    def needs_ivtc(f, other):
+        is_ntsc = abs(f - 30000 / 1001) < 0.02
+        film_rate = any(abs(other - c) < 0.02 for c in FILM_RATES)
+        return args.ivtc == "yes" and is_ntsc or (args.ivtc == "auto" and is_ntsc and film_rate)
+
+    ivtc_src, ivtc_dst = needs_ivtc(fa, fn), needs_ivtc(fn, fa)
+    for r in (args.source, args.target):
+        if r in state.run.soft_pulldown:
+            log.info(
+                _t(
+                    "  {0}: the metadata says 29.97, but it is 23.976 with flag-based telecine (soft pulldown): using 23.976 without IVTC"
+                ).format(r.name)
+            )
+    for r, iv in ((args.source, ivtc_src), (args.target, ivtc_dst)):
+        if iv:
+            log.info(
+                _t("  {0}: 29.97 NTSC with telecine -> recovering the film frames (IVTC)").format(r.name)
+            )
+    if args.analysis is not None:
+        if args.analysis == Path("__DEFAULT__"):
+            args.analysis = analysis_path(args)
+        (
+            source,
+            target,
+            speed_factor,
+            ratio,
+            segments,
+            diffs,
+            segs,
+            audio_speed,
+            target_gain,
+            analyse_audio,
+        ) = load_analysis(args.analysis, args)
+        events.emit(
+            "start",
+            duration=round(len(target) / target.fps, 3),
+            saved=True,
+            fps=target.fps,
+            source_fps=source.fps,
+        )
+        events.emit(
+            "video",
+            final=True,
+            segments=events.segments_payload(segments, ratio, target.fps),
+            differences=events.differences_payload(diffs, target.fps),
+        )
+        events.emit("audio", final=True, ranges=events.audio_payload(segs))
+    else:
+        phase("read")
+        if events.enabled():  # the interface needs the length to show how far the reading has got
+            events.emit("start", duration=round(media_duration(args.target), 3), saved=False)
+        # one video after the other (both at the same time from the same hard disk is much slower); in the same
+        # reading, the audio track the audio analysis will use is copied, so the video files are read only once
+        copies = {}
+        if not args.no_audio:
+            copies = {
+                "source": (args.source_track, temp_dir(args) / "source_audio.mka"),
+                "target": (args.target_track, temp_dir(args) / "target_audio.mka"),
+            }
+        source = read_video(args.source, ivtc_src, *copies.get("source", (None, None)))
+        target = read_video(args.target, ivtc_dst, *copies.get("target", (None, None)))
+        events.emit(
+            "start",
+            duration=round(len(target) / target.fps, 3),
+            saved=False,
+            fps=target.fps,
+            source_fps=source.fps,
+        )
+        source.ivtc, target.ivtc = ivtc_src, ivtc_dst
+        ra, rn = active_area(source.frames), active_area(target.frames)
+        asp_a = (ra[3] - ra[2]) / (ra[1] - ra[0])
+        asp_n = (rn[3] - rn[2]) / (rn[1] - rn[0])
+        mode = (
+            args.framing
+            if args.framing != "auto"
+            else ("full" if abs(asp_a / asp_n - 1) < 0.08 else "center")
+        )
+        log.info(
+            _t("  source: {0:.3f} fps, {1} frames, active aspect ratio {2:.2f}").format(
+                source.fps, len(source), asp_a
+            )
+        )
+        log.info(
+            _t("  target: {0:.3f} fps, {1} frames, active aspect ratio {2:.2f}").format(
+                target.fps, len(target), asp_n
+            )
+        )
+        log.info(_t("  comparing in '{0}' mode").format(mode))
+        compute_signatures(source, ra, mode)
+        compute_signatures(target, rn, mode)
+
+        # STEP 1: speed. The metadata gives the possibilities and the video decides.
+        log.info(_t("\nSTEP 1 - SPEED"))
+        coarse = global_anchors(source, target)
+        if len(coarse) < 5:
+            raise ShotSyncError(_t("Not enough matches found. Is it the same film?"))
+        if args.speed == "auto":
+            speed_factor, how = time_scale(coarse, source.fps, target.fps)
+        else:
+            speed_factor, how = forced_speed(args.speed, source.fps, target.fps)
+        state.run.ratio = speed_factor * target.fps / source.fps  # target frames per source frame
+        ratio = state.run.ratio
+        log.info(_t("  source {0:.3f} fps, target {1:.3f} fps: {2}").format(source.fps, target.fps, how))
+        if abs(ratio - 1) < 1e-6:
+            log.info(_t("  same frames in both: the video is aligned frame by frame"))
+        else:
+            log.info(
+                _t(
+                    "  {0:.5f} target frames per source frame (duplicated or dropped frames): a 1-frame difference is tolerated"
+                ).format(ratio)
+            )
+        if abs(speed_factor - 1) > 1e-6:
+            log.info(
+                (
+                    _t("  source audio: slowed down to x{0:.6f}, also correcting the pitch")
+                    if speed_factor > 1
+                    else _t("  source audio: sped up to x{0:.6f}, also correcting the pitch")
+                ).format(1 / speed_factor)
+                if args.pitch != "keep"
+                else (
+                    _t("  source audio: slowed down to x{0:.6f}, keeping its pitch")
+                    if speed_factor > 1
+                    else _t("  source audio: sped up to x{0:.6f}, keeping its pitch")
+                ).format(1 / speed_factor)
+            )
+        else:
+            log.info(_t("  the source audio does not need a speed change"))
+        if not args.no_audio:  # the audio for the audio analysis is extracted while the picture is analysed
+            prefetch_audio(args, speed_factor)
+
+        # STEP 2: video engine.
+        log.info(_t("\nSTEP 2 - VIDEO: segments of matching complete shots"))
+        phase("video")
+        segments = sort_segments(video_engine(source, target, ratio, args), ratio)
+        segments = source_used_once(segments, source, target, ratio)
+        phase("refine")
+        segments = different_length_shots(
+            segments,
+            source,
+            target,
+            ratio,
+            detect_shots(source)[0],
+            target.shots,
+            getattr(video_engine, "extend_rules", None),
+        )
+        segments = trim_segment_starts(segments, source, target, ratio, target.shots)
+        segments = global_alignment(segments, source, target, ratio)
+        segments = extend_segments(segments, source, target, ratio)
+        log.info(
+            _t("  {0} synced segments, {1} shots matched").format(
+                len(segments), sum(t.shots for t in segments)
+            )
+        )
+        refr = [
+            r
+            for r in state.run.reframed
+            if any(t.n(t.a0, ratio) <= r[0] and r[1] <= t.n(t.a1, ratio) for t in segments)
+        ]
+        if refr:
+            log.info(
+                _t(
+                    "  {0} shots matched by correcting the framing (source zoomed in or shifted relative to the target) or by comparing only the detail (very dark picture)"
+                ).format(len(refr))
+            )
+        diffs = differences(segments, source, target, ratio)
+        confirm_gaps(segments, source, target, ratio)
+        events.emit(
+            "video",
+            final=True,
+            segments=events.segments_payload(segments, ratio, target.fps),
+            differences=events.differences_payload(diffs, target.fps),
+        )
+
+        # STEP 3: audio analysis.
+        phase("audio")
+        analyse_audio = not args.no_audio
+        if not args.waveform_sync:
+            log.info(
+                _t(
+                    "\nSTEP 3 - AUDIO: waveform sync disabled; the source audio gets the picture offset of each segment"
+                )
+            )
+        audio_speed = speed_factor
+        target_gain = 1.0
+        segs = segments_from_video(segments, target, not args.no_unverified)
+        if analyse_audio:
+            try:
+                log.info(_t("\nSTEP 3 - AUDIO: validating by waveform against the target audio"))
+                segs, target_gain, x_src8, audio_speed = audio_engine(segments, target, args, speed_factor)
+            except (subprocess.CalledProcessError, RuntimeError) as e:
+                log.info(
+                    _t(
+                        "  the audio could not be analysed ({0}); continuing with the synced segments only"
+                    ).format(e)
+                )
+                analyse_audio = False
+                segs = segments_from_video(segments, target, not args.no_unverified)
+        if not args.no_unverified:
+            before = len(segments)
+            segments = merge_segments(segments, ratio)
+            if len(segments) < before:
+                diffs = differences(segments, source, target, ratio)
+                log.info(
+                    _t(
+                        "\n  {0} synced segments -> {1} after merging those with the same offset on both sides of an unverified range"
+                    ).format(before, len(segments))
+                )
+        if analyse_audio:
+            segs = one_offset_per_segment(segs, segments, target.fps)
+            segs = refine_offsets(segs)
+            segs = splice_joins(segs, args, x_src8, target.fps)
+            if state.run.splices:
+                n_quiet = sum(1 for e in state.run.splices if e["silence"])
+                log.info(
+                    _t(
+                        "  {0} joins between source ranges moved to the nearest quietest point ({1} in silence)"
+                    ).format(len(state.run.splices), n_quiet)
+                )
+        events.emit(
+            "video",
+            final=True,
+            segments=events.segments_payload(segments, ratio, target.fps),
+            differences=events.differences_payload(diffs, target.fps),
+        )
+        events.emit("audio", final=True, ranges=events.audio_payload(segs))
+        saved = save_analysis(
+            args,
+            source,
+            target,
+            speed_factor,
+            ratio,
+            segments,
+            diffs,
+            segs,
+            audio_speed,
+            target_gain,
+            analyse_audio,
+        )
+        if saved:
+            log.info(
+                _t(
+                    "\n  analysis saved to {0} (to generate outputs later without repeating it: --analysis)"
+                ).format(saved.name)
+            )
+    segs = clip_to_source_audio(segs, args, audio_speed)
+    state.run.audio_plan, state.run.speed = segs, audio_speed
+    events.emit("audio", final=True, ranges=events.audio_payload(segs))
+    phase("output")
+
+    # report
+    log.info(_t("\nSYNCED SEGMENTS"))
+    if abs(speed_factor - 1) > 1e-6:
+        log.info(_t(" (source times as they are in its video; the offset with the speed already corrected)"))
+    rows, notes = [], []
+    for k, t in enumerate(segments, 1):
+        n0, n1 = t.n(t.a0, ratio), t.n(t.a1, ratio)
+        rows.append(
+            [
+                k,
+                f"{target.tc(n0)}-{target.tc(n1 + 1)}",
+                f"{source.tc(t.a0)}-{source.tc(t.a1 + 1)}",
+                f"{t.offset_frames / target.fps:+.3f} s",
+                t.shots,
+                t.a1 - t.a0 + 1,
+                f"{t.confidence:.2f}",
+            ]
+        )
+        for f0, f1, kk, where in getattr(t, "different_length", []):
+            if kk:
+                notes.append(
+                    _t(
+                        "segment {0}: shot of different length {1}-{2}, the same shot as in the source but with another length; {3} frames of the {4} are left out, at its ends"
+                    ).format(k, target.tc(f0), target.tc(f1 + 1), kk, _t(where))
+                )
+            else:
+                notes.append(
+                    _t(
+                        "segment {0}: shot of different length {1}-{2}, the same shot as in the source, whole, with its own offset"
+                    ).format(k, target.tc(f0), target.tc(f1 + 1))
+                )
+        for f0, f1 in getattr(t, "interleaved", []):
+            notes.append(
+                _t(
+                    "segment {0}: shot {1}-{2} ({3} frames) does not match; included with the same offset because the next shot matches"
+                ).format(k, target.tc(f0), target.tc(f1 + 1), f1 - f0 + 1)
+            )
+        A = next((g.A for g in segs if g.start <= (n0 + n1 + 1) / 2 / target.fps < g.end), None)
+        t.audio_ms = A * 1000 if A is not None else t.offset_frames / target.fps * 1000
+    log.info(
+        table(
+            ["#", _t("TARGET"), _t("SOURCE"), _t("OFFSET"), _t("SHOTS"), _t("FRAMES"), _t("CONF.")],
+            rows,
+            right_align=(0, 3, 4, 5, 6),
+        )
+    )
+    if notes:
+        log.info(_t(" Notes:"))
+        for n_ in notes:
+            log.info(f"   {n_}")
+
+    if analyse_audio:
+        log.info(_t("\nSOURCE AUDIO (one clip per synced segment)"))
+        # audio clips: consecutive ranges with the same offset (like the project source audio clips)
+        chunks = []
+        for g in sorted(segs, key=lambda x: x.start):
+            u = chunks[-1] if chunks else None
+            if u and abs(g.start - u["end"]) < 1e-6 and abs(g.A - u["A"]) <= 1e-6:
+                u["end"] = g.end
+                u["parts"].append(g)
+            else:
+                chunks.append(dict(start=g.start, end=g.end, A=g.A, parts=[g]))
+
+        def reliability(tz):
+            v = [(g.end - g.start, g.confidence) for g in tz["parts"] if g.measured == "waveform"]
+            return sum(d * c for d, c in v) / sum(d for d, _ in v) if v else None
+
+        def duration(x):
+            if x < 0.05:
+                return "–"
+            return f"{int(x // 60)}:{int(round(x % 60)):02d}" if x >= 60 else f"{x:.1f} s"
+
+        def audio_row(name_, tz):
+            f = reliability(tz)
+            count = {"waveform": 0.0, "image": 0.0, "unverified": 0.0}
+            for g in tz["parts"]:
+                key = (
+                    "waveform"
+                    if g.measured == "waveform"
+                    else "unverified" if g.measured == "unverified" else "image"
+                )
+                count[key] += g.end - g.start
+            without = duration(count["unverified"])
+            return [
+                name_,
+                f"{timecode(tz['start'])}-{timecode(tz['end'])}",
+                f"{tz['A'] * 1000:+.1f} ms",
+                f"{f:.1f}" if f is not None else "–",
+                duration(count["waveform"]),
+                duration(count["image"]),
+                without + (" *" if without != "–" else ""),
+            ]
+
+        rows, unverified, used = [], [], set()
+        for k, t in enumerate(segments, 1):
+            v0, v1 = t.n(t.a0, ratio) / target.fps, (t.n(t.a1, ratio) + 1) / target.fps
+            overlap = [(min(v1, tz["end"]) - max(v0, tz["start"]), i_) for i_, tz in enumerate(chunks)]
+            dur, i_ = max(overlap, default=(0, None))
+            if i_ is None or dur <= 0:
+                rows.append([k, _t("no source audio"), "–", "–", "–", "–", "–"])
+                continue
+            used.add(i_)
+            rows.append(audio_row(k, chunks[i_]))
+            z = [g for g in chunks[i_]["parts"] if g.measured == "unverified"]
+            if z:
+                unverified.append(
+                    _t("segment {0}: {1}").format(
+                        k, ", ".join(f"{timecode(g.start)} ({g.end - g.start:.1f} s)" for g in z)
+                    )
+                )
+        for i_, tz in enumerate(chunks):
+            if i_ not in used:  # source audio outside the synced segments
+                rows.append(audio_row(_t("audio only"), tz))
+                z = [g for g in tz["parts"] if g.measured == "unverified"]
+                if z:
+                    unverified.append(
+                        _t("audio only {0}: {1}").format(
+                            timecode(tz["start"]),
+                            ", ".join(f"{timecode(g.start)} ({g.end - g.start:.1f} s)" for g in z),
+                        )
+                    )
+        log.info(
+            table(
+                [
+                    "#",
+                    _t("AUDIO IN TARGET"),
+                    _t("OFFSET"),
+                    _t("REL."),
+                    _t("WAVEFORM"),
+                    _t("PICTURE ONLY"),
+                    _t("UNVERIFIED"),
+                ],
+                rows,
+                right_align=(0, 2, 3, 4, 5, 6),
+            )
+        )
+        if unverified:
+            log.info(_t(" * Unverified ranges (listening check recommended):"))
+            for z in unverified:
+                log.info(f"   {z}")
+        splices = [e_ for e_ in state.run.splices if abs(e_["D"]) >= 0.001]
+        if splices:
+            log.info(_t("\nSOURCE AUDIO JOINS (offset changes)"))
+            log.info(
+                table(
+                    [_t("IN TARGET"), _t("ADJUSTMENT"), _t("LEVEL"), _t("SILENCE?")],
+                    [
+                        [
+                            timecode(e_["t"]),
+                            (_t("repeats {0:.0f} ms") if e_["D"] > 0 else _t("skips {0:.0f} ms")).format(
+                                abs(e_["D"]) * 1000
+                            ),
+                            f"{e_['level']:.0f} dB",
+                            _t("yes") if e_["silence"] else _t("NO: listening check recommended"),
+                        ]
+                        for e_ in splices
+                    ],
+                    right_align=(2,),
+                )
+            )
+        gaps, pos = [], 0.0
+        for sg in segs:
+            if sg.start - pos > 0.05:
+                gaps.append((pos, sg.start))
+            pos = max(pos, sg.end)
+        end_dst = len(target) / target.fps
+        if end_dst - pos > 0.05:
+            gaps.append((pos, end_dst))
+        what = _t("are left silent") if args.silent_gaps else _t("use the target audio")
+        log.info(_t("\nUNMATCHED ({0}) · total {1:.1f} s").format(what, sum(b - a for a, b in gaps)))
+        if gaps:
+            log.info(
+                table(
+                    [_t("FROM"), _t("TO"), _t("DURATION")],
+                    [[timecode(a), timecode(b), f"{b - a:.2f} s"] for a, b in gaps],
+                    right_align=(2,),
+                )
+            )
+
+    if args.analog:
+        small = [d for d in diffs if d["frames_src"] <= 2 and d["frames_dst"] <= 2]
+        diffs = [d for d in diffs if not (d["frames_src"] <= 2 and d["frames_dst"] <= 2)]
+        if small:
+            log.info(
+                _t("\nCAPTURE SKIPS: {0} skips of 1-2 frames (frames dropped or duplicated when").format(
+                    len(small)
+                )
+            )
+            log.info(
+                _t(
+                    "  capturing the analogue source). They are not edit cuts: the audio ignores them if it is continuous."
+                )
+            )
+    log.info(_t("\nDIFFERENCES BETWEEN VERSIONS"))
+    if not diffs:
+        log.info(_t(" None: the edit is identical."))
+    else:
+        rows = []
+        for k, d in enumerate(diffs, 1):
+            dest = (
+                _t("{0} · {1} fr ({2:.3f} s)").format(
+                    target.tc(d["n0"]), d["frames_dst"], d["frames_dst"] / target.fps
+                )
+                if d["frames_dst"] > 0
+                else _t("{0} (between 2 frames)").format(target.tc(d["n0"]))
+            )
+            orig = (
+                _t("{0} · {1} fr ({2:.3f} s)").format(
+                    source.tc(d["a0"]), d["frames_src"], d["frames_src"] / source.fps
+                )
+                if d["frames_src"] > 0
+                else "–"
+            )
+            rows.append([k, diff_label(d["kind"], short=True), dest, orig])
+        log.info(table(["#", _t("KIND"), _t("TARGET"), _t("SOURCE")], rows, right_align=(0,)))
+
+    if args.csv:
+        with open(args.csv, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f, delimiter=";")
+            w.writerow(
+                [
+                    "kind",
+                    "source_frame_start",
+                    "source_frame_end",
+                    "target_frame_start",
+                    "target_frame_end",
+                    "target_tc_start",
+                    "video_offset_frames",
+                    "audio_offset_ms",
+                    "shots",
+                    "confidence",
+                ]
+            )
+            rows = []
+            for t in segments:
+                n0, n1 = t.n(t.a0, ratio), t.n(t.a1, ratio)
+                rows.append(
+                    (
+                        n0,
+                        [
+                            _t("COMMON SEGMENT"),
+                            t.a0,
+                            t.a1,
+                            n0,
+                            n1,
+                            target.tc(n0),
+                            round(t.offset_frames),
+                            f"{t.audio_ms:.1f}",
+                            t.shots,
+                            f"{t.confidence:.2f}",
+                        ],
+                    )
+                )
+            for d in diffs:
+                rows.append(
+                    (
+                        d["n0"] - 0.5,
+                        [
+                            diff_label(d["kind"]),
+                            d["a0"] if d["frames_src"] > 0 else "",
+                            d["a1"] if d["frames_src"] > 0 else "",
+                            d["n0"],
+                            d["n1"] if d["frames_dst"] > 0 else "",
+                            target.tc(d["n0"]),
+                            "",
+                            "",
+                            "",
+                            "",
+                        ],
+                    )
+                )
+            for _, row in sorted(rows, key=lambda x: x[0]):
+                w.writerow(row)
+        log.info(_t("\nReport saved to {0}").format(args.csv))
+    if args.snapshots and diffs:
+        log.info(_t("Generating snapshots..."))
+        snapshots(args.snapshots, diffs, source, target)
+        log.info(_t("Snapshots saved to {0}/").format(args.snapshots))
+    if args.audio:
+        if not analyse_audio:
+            log.warning(
+                _t("\nWARNING: the audio is built with the video offset, without waveform refinement.")
+            )
+        log.info(_t("\nBuilding audio..."))
+        covered_seconds, target_gaps_report = build_audio(
+            segs, target, args, audio_speed, target_gain, args.audio
+        )
+        what = "silence" if args.silent_gaps else _t("the target audio")
+        is_temp = state.run.temp_dir is not None and state.run.temp_dir in args.audio.resolve().parents
+        log.info(
+            _t("Audio built{0} ({1:.1f} s of unmatched ranges covered with {2}).").format(
+                " (temporal)" if is_temp else " en " + str(args.audio), covered_seconds, what
+            )
+        )
+    if not args.audio:
+        target_gaps_report = []
+    subs = []
+    if args.sub or args.target_sub or args.mkv or args.project is not None:
+        args.subs = True  # the MKV and the project carry the synced subtitles
+    if args.subs:
+        log.info(_t("\nSyncing subtitles..."))
+        if args.subs_output is not None:
+            folder = (
+                args.target.resolve().parent if args.subs_output == "__DEFAULT__" else Path(args.subs_output)
+            )
+            folder.mkdir(parents=True, exist_ok=True)
+        elif args.wants_subs:
+            folder = (args.mkv or args.final_audio or args.audio or args.target).resolve().parent
+        else:
+            folder = temp_dir(args)
+        subs = sync_subtitles(
+            segments,
+            source,
+            target,
+            folder,
+            f"{args.target.stem}.synced",
+            internal=not args.external_subs_only,
+            external=args.sub,
+            already_synced=args.target_sub,
+        )
+        if not subs:
+            log.info(_t("  there are no text subtitles to sync"))
+    if args.project is not None:
+        log.info(
+            _t("\nCreating the project ({0})...").format(PROJECT_FORMATS[args.project_format][2])
+            + (_t(" (without generating the media)") if args.project_no_media else "")
+        )
+        try:
+            media = prepare_project_media(args.project, source, target, args, audio_speed, speed_factor)
+        except RuntimeError as e:
+            media = None
+            log.info(_t("  ERROR: {0}\n  The project is not created.").format(e))
+        if media:
+            for k, txt in (
+                ("target_video", _t("target video")),
+                ("source_video", _t("source video")),
+                (
+                    "source_audio",
+                    _t("source audio, with speed and pitch corrected")
+                    if args.pitch != "keep"
+                    else _t("source audio, with the speed corrected and its pitch kept"),
+                ),
+                ("target_audio", _t("target audio")),
+            ):
+                missing = args.project_no_media and not Path(media[k]).exists()
+                log.info(
+                    f"  {media[k].name}  ({txt})"
+                    + (
+                        _t(
+                            "  <- NOT in the folder: the project links it anyway; generate it or the editor will ask for it"
+                        )
+                        if missing
+                        else ""
+                    )
+                )
+            g_project = target_gain
+            total_seconds = len(target) / target.fps
+            has_unmatched = sum(g.end - g.start for g in segs) < total_seconds - 0.05
+            if state.run.target_gain_db is None and has_unmatched and not args.silent_gaps and analyse_audio:
+                # no built audio: the overall level of the target audio (the only one the project carries) is
+                # measured on ranges spread over the film, without preparing the whole audio
+                g = quick_global_gain(segs, args, audio_speed)
+                if g is not None:
+                    state.run.target_gain_db = float(np.clip(g, -30, 30))
+                    log.info(
+                        _t(
+                            "  target audio level in the unmatched ranges: {0:+.1f} dB (so that its overall loudness matches the source audio)"
+                        ).format(state.run.target_gain_db)
+                    )
+            try:
+                xml = export_project(
+                    args.project,
+                    segs,
+                    diffs,
+                    segments,
+                    source,
+                    target,
+                    args,
+                    media,
+                    args.audio,
+                    g_project,
+                    target_gaps_report,
+                    speed_factor,
+                )
+            except RuntimeError as e:
+                raise ShotSyncError(_t("  ERROR: {0}\n  The project is not created.").format(e))
+            log.info(
+                _t("  {0}  (import it into the video editing application: {1})").format(
+                    xml.name, PROJECT_FORMATS[args.project_format][2]
+                )
+            )
+            for sub in project_subtitles(media_base(args.project, args.source, args.project_format), subs):
+                log.info(
+                    _t("  {0}  (synced subtitles: import them and drag them onto the sequence)").format(
+                        sub.name
+                    )
+                )
+    # Encoding: the file requested with --audio and the MKV audio
+    mkv_audio = args.audio
+    if args.final_audio is not None:
+        log.info(_t("\nEncoding the audio..."))
+        encode_audio(args.audio, args.codec, args.bitrate, args.bits, args, args.final_audio)
+        log.info(_t("  synced audio: {0}").format(args.final_audio))
+    if args.mkv:
+        codec_mkv, bitrate_mkv, bits_mkv = args.codec_mkv, args.bitrate_mkv, args.bits_mkv
+        lossless = codec_mkv in ("wav", "flac")
+        if codec_mkv == "wav" and bits_mkv == state.run.bits:
+            mkv_audio = args.audio  # the master itself
+        elif (
+            args.final_audio is not None
+            and codec_mkv == args.codec
+            and (bits_mkv == args.bits if lossless else bitrate_mkv == args.bitrate)
+        ):
+            mkv_audio = args.final_audio  # already done the same way for the separate audio
+        else:
+            log.info(_t("\nPreparing the audio for the MKV..."))
+            mkv_audio = encode_audio(
+                args.audio,
+                codec_mkv,
+                bitrate_mkv,
+                bits_mkv,
+                args,
+                temp_dir(args) / ("mkv_audio" + CODECS[codec_mkv]["ext"]),
+            )
+    if args.mkv:
+        log.info(_t("\nCreating the final MKV..."))
+        create_mkv(args.mkv, target, mkv_audio, args, subs)
+        log.info(_t("Final MKV: {0}").format(args.mkv))
+    if state.run.temp_dir is not None:
+        log.info(_t("Deleting temporary files..."))
+
+
+def confirm_gaps(segments: list, source, target, ratio: float) -> None:
+    """Gaps between two segments with the same offset that the picture confirms (black in both versions, or
+    matching): they are not flagged as unverified (state.run.confirmed_gaps)."""
+    tol = 2.5
+    state.run.confirmed_gaps = {}
+    for left, right in zip(segments, segments[1:]):
+        if abs(left.offset_frames - right.offset_frames) > tol:
+            continue
+        n0, n1 = left.n(left.a1, ratio) + 1, right.n(right.a0, ratio)
+        if n1 <= n0:
+            continue
+        how = _prefetched(
+            confirm_gap, target, source, n0, n1 - 1, (left.offset_frames, right.offset_frames), ratio
+        )
+        if how:
+            state.run.confirmed_gaps[(n0, n1)] = how
+    if state.run.confirmed_gaps:
+        values = list(state.run.confirmed_gaps.values())
+        log.info(
+            _t(
+                "  {0} ranges between segments with the same offset confirmed by the picture ({1} black in both versions, {2} matching picture)"
+            ).format(len(values), values.count("black"), values.count("picture"))
+        )
+
+
+def main() -> int:
+    """Command-line entry point. Returns the exit code."""
+    setup_logging()
+    try:
+        run()
+        phase(None)
+    except ShotSyncError as e:
+        log.error(str(e))
+        return 1
+    return 0

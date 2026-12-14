@@ -1,0 +1,150 @@
+# ShotSync
+
+ShotSync synchronises the audio and subtitles of one version of a video (the **source**) with another
+version of the same video (the **target**): a different edit, a different frame rate (e.g. PAL 25 fps vs
+23.976 fps), a different master or an analogue capture.
+
+It compares both versions frame by frame, finds the segments they share, measures the audio offset of each
+segment by its waveform and builds a synchronised audio track that fills the unmatched ranges with the
+target audio (loudness-matched).
+
+**[Español](#español)** · **[English](#download-and-run)**
+
+## Download and run
+
+Download the zip for your system from the **[Releases](../../releases/latest)** page. Each one is portable:
+it carries Python, the libraries, ffmpeg/ffprobe/ffplay and MKVToolNix, so nothing else has to be installed.
+
+| System | File | To start it |
+|---|---|---|
+| Windows 10/11 (64-bit) | `ShotSync-Windows.zip` | unzip and double-click `ShotSync.bat` |
+| macOS, Apple Silicon (M1 and later) | `ShotSync-macOS-AppleSilicon.zip` | unzip, right-click `ShotSync.command` → **Open** (the first time) |
+| macOS, Intel | `ShotSync-macOS-Intel.zip` | the same |
+| Linux (x86-64, glibc 2.28 or later) | `ShotSync-Linux.zip` | unzip and run `./ShotSync.sh` |
+
+The launcher opens in the web browser (a local page: nothing leaves the computer). The folder can be moved
+anywhere, also to an external drive.
+
+**macOS:** the programs are not signed by Apple, so the first time macOS says that `ShotSync.command`
+"cannot be opened". Right-click it and choose **Open** (or *System Settings → Privacy & Security → Open
+Anyway*). After that it starts with a double click.
+
+## Español
+
+ShotSync sincroniza el audio y los subtítulos de una versión de una película (el **origen**) con otra
+versión de la misma película (el **destino**): otro montaje, otra velocidad (PAL 25 fps frente a 23,976 fps),
+otro máster o una captura analógica.
+
+### Descargar y usar
+
+Descarga el zip de tu sistema en **[Releases](../../releases/latest)**. Es portable: lleva dentro Python,
+las librerías, ffmpeg/ffprobe/ffplay y MKVToolNix, así que no hay que instalar nada más.
+
+| Sistema | Fichero | Para abrirlo |
+|---|---|---|
+| Windows 10/11 (64 bits) | `ShotSync-Windows.zip` | descomprimir y doble clic en `ShotSync.bat` |
+| macOS, Apple Silicon (M1 y posteriores) | `ShotSync-macOS-AppleSilicon.zip` | descomprimir, clic derecho en `ShotSync.command` → **Abrir** (la primera vez) |
+| macOS, Intel | `ShotSync-macOS-Intel.zip` | igual |
+| Linux (x86-64, glibc 2.28 o posterior) | `ShotSync-Linux.zip` | descomprimir y ejecutar `./ShotSync.sh` |
+
+El programa se abre en el navegador (una página local: nada sale del ordenador) y se puede usar en español o
+en inglés. La carpeta se puede mover a cualquier sitio, también a un disco externo.
+
+**macOS:** los programas no están firmados por Apple, así que la primera vez macOS dice que `ShotSync.command`
+"no se puede abrir". Haz clic derecho sobre él y elige **Abrir** (o *Ajustes del Sistema → Privacidad y
+seguridad → Abrir igualmente*). Después ya se abre con doble clic.
+
+### Licencia
+
+ShotSync es software libre bajo la licencia GPL-3.0. Los programas de terceros que incluyen los zips y sus
+licencias están en `THIRD_PARTY_NOTICES.md`.
+
+## Outputs
+
+- **MKV**: the target with the synchronised audio and subtitles added (requires MKVToolNix).
+- **Synchronised audio**: WAV, FLAC, AC-3, E-AC-3, AAC, Opus or MP3.
+- **Synchronised subtitles**: SRT/ASS retimed to the target.
+- **Project for editing applications**: Final Cut Pro 7 XML, FCPXML 1.9, OpenTimelineIO or AAF, with the
+  media prepared next to it (copied without re-encoding when possible).
+- **Report**: on screen and as CSV, plus snapshots of each difference.
+
+The analysis is saved as `<target>.analysis.json`, so outputs can be generated later without analysing again
+(`--analysis`).
+
+## Running from the source code
+
+The portable versions need nothing else. To run the code directly instead:
+
+- Python 3.9 or later
+- ffmpeg, ffprobe and ffplay in the `PATH` (ffplay is used by the preview)
+- MKVToolNix (`mkvmerge`) for the MKV output
+- Python packages: `pip install -r requirements.txt`
+
+If a folder `tools/` exists next to `shotsync/` (as in the portable versions), the programs inside it are
+used before the ones in the `PATH`.
+
+The AAF export uses [pyaaf2](https://github.com/markreidvfx/pyaaf2) (MIT license), bundled in
+`shotsync/vendor/aaf2`.
+
+## Usage
+
+Graphical launcher (a local web page with every option, the command and its live output):
+
+```
+python -m shotsync.launcher
+```
+
+`ShotSync.bat` (Windows), `ShotSync.command` (macOS) and `ShotSync.sh` (Linux) do the same. The page can be switched between English and Spanish.
+
+Command line:
+
+```
+python -m shotsync SOURCE TARGET [options]
+python -m shotsync source.mkv target.mkv --mkv --project --project-format otio
+python -m shotsync --help
+```
+
+`--lang es` shows the program messages in Spanish (also `SHOTSYNC_LANG=es`).
+
+## Project layout
+
+```
+shotsync/
+  main.py            program flow and report
+  cli.py             command-line options
+  state.py           run state shared between modules
+  analysis_store.py  saved analysis
+  video/             decoding, shot detection, segment matching, global alignment
+  audio/             extraction, delay measurement, waveform sync, mixing
+  output/            encoded audio, subtitles, MKV, snapshots
+  project/           FCP7 XML, FCPXML, OTIO and AAF export, project media
+  launcher/          local web launcher (server and static page)
+  locale/es.json     Spanish translation of the messages
+  vendor/aaf2        bundled pyaaf2
+tests/
+  test_units.py      fast unit tests
+  test_engines.py    end-to-end checks on a generated synthetic case
+```
+
+## Tests
+
+```
+pip install pytest
+pytest                                  # unit tests and the synthetic end-to-end case
+python tests/test_engines.py FOLDER     # end-to-end checks with a detailed report
+```
+
+
+## Development
+
+Code style: `black` and `ruff` (configured in `pyproject.toml`, line length 110).
+
+## Building the portable versions
+
+`.github/workflows/build.yml` builds them on GitHub for each system, runs the tests with them and, when a
+version tag is pushed (`git tag v2.0.0 && git push --tags`), publishes the zips in the Releases.
+
+## Licence
+
+ShotSync is free software under the GNU General Public License v3.0 (`LICENSE`). The third-party programs
+carried by the portable versions, and their licences, are listed in `THIRD_PARTY_NOTICES.md`.

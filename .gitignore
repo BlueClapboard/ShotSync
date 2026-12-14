@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+# portable version (made by the release workflow)
+python/
+tools/
+# caches and outputs ShotSync writes next to the videos
+*.signatures*.npz
+*.measure_audio.npz
+*.analysis.json

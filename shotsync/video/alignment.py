@@ -1,0 +1,793 @@
+"""Global frame-by-frame alignment of the target against the source."""
+
+from __future__ import annotations
+
+import os
+from collections import OrderedDict
+
+import numpy as np
+
+from .. import events, state
+from ..i18n import _t
+from ..log import log
+from ..utils import CUT_THRESHOLD
+from .reader import Video
+from .segments import (
+    DETAIL_SIZE,
+    MIN_SHOT_START,
+    Segment,
+    _active,
+    _detail_signature,
+    _framed_signatures,
+    _shot_framing,
+)
+from .shots import Shot
+
+# GLOBAL FRAME-BY-FRAME ALIGNMENT
+#
+# The segments from the shot analysis are only used to know which offsets are possible in each region. The
+# final decision is made frame by frame for the whole film at once:
+# - The target is divided into blocks between abrupt picture changes (a cut seen with the normal or the detail
+# signature) and transitions into or out of black. Inside a block the offset does not change: a shot is not
+# split. Detected dissolves also split, but changing offset at them costs much more (they may be false: a
+# camera move).
+# - Each block takes one of the possible offsets in its region (those of the neighbouring segments and ±2
+# frames, for dropped or repeated frames) or no source (covered with the target audio). Inside the block only
+# one range at the start or at the end can be left out (what is extra in one version).
+# - Each frame adds how much it resembles the source above the match threshold (or subtracts if it resembles
+# it less); black in both versions matches; black in only one version is neutral (a fade with a different
+# length). Normal comparison and, if it does not match, with the corrected framing or the detail only.
+# - Changing offset (or starting or ending an unmatched range) between blocks has a cost: the assignment with
+# the most total matching and the fewest changes is chosen.
+ALIGN_CUT_COST = 2.0  # cost of a change at a cut or a transition into/out of black
+ALIGN_DISSOLVE_COST = 5.0  # cost of a change at a detected dissolve (may be false)
+ALIGN_CUT_BONUS = 2.0  # bonus for each block cut that falls on a source cut
+ALIGN_NEIGHBOURS = 2  # offsets ±1..±2 around those of the segments
+FADE_STEP = 0.25  # minimum change in mean brightness (0-255) from one frame to the next during a fade
+ALIGN_NEUTRAL = 0.001  # value of a neutral frame (only to break ties in favour of including it)
+
+
+TRANSITION_CLEAR_MISMATCH = 0.30  # below the threshold by this much: clearly a different picture
+TRANSITION_MIN_CONTRAST = 4.0  # standard deviation (0-255) below which a frame has nothing to compare
+HIRES_WIDTH = 640  # width of the frames re-read at higher resolution
+HIRES_RUN = 24  # frames read in one go around a frame that is needed (the next ones are usually needed too)
+HIRES_KEEP = 1500  # frames kept in memory (the least recently used are dropped)
+_HIRES = OrderedDict()  # (path, frame) -> greyscale active area (uint8) or None
+
+
+def _hires_read(v: Video, f0: int, count: int) -> None:
+    """Reads frames f0 .. f0+count-1 of v at HIRES_WIDTH in one go and keeps them in _HIRES."""
+    _hires_store(v, f0, count, _hires_decode(v, f0, count))
+
+
+def _hires_store(v: Video, f0: int, count: int, frames: list) -> None:
+    """Keeps in _HIRES the frames read from f0 (None for those that could not be read)."""
+    for k in range(count):
+        _HIRES[(str(v.path), f0 + k)] = frames[k] if k < len(frames) else None
+    while len(_HIRES) > HIRES_KEEP:
+        _HIRES.popitem(last=False)
+
+
+def _hires_decode(v: Video, f0: int, count: int) -> list:
+    """Frames f0 .. f0+count-1 of v at HIRES_WIDTH, decoded in one go (PGM frames: each one carries its
+    size): the same decoding as one frame at a time, without opening the file for every frame. Touches
+    nothing shared, so several can run at the same time."""
+    import subprocess
+
+    # ffmpeg gives the frames that start at the time asked or later: half a frame before frame f0 so that the
+    # first one is f0 itself (asking for its middle gave f0 + 1); setpts: one output frame per decoded frame
+    t = max(0.0, (f0 - 0.5) / v.fps)
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{t:.4f}", "-i", str(v.path), "-frames:v", str(count), "-vf",
+           f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={HIRES_WIDTH}:-2:flags=area",
+           "-f", "image2pipe", "-vcodec", "pgm", "-"]  # fmt: skip
+    r = subprocess.run(cmd, capture_output=True, check=False)
+    data, pos, k, out = r.stdout if r.returncode == 0 else b"", 0, 0, []
+    y0, y1, x0, x1 = v.trim
+    while k < count and pos < len(data):
+        # PGM header: "P5\n<width> <height>\n255\n"
+        parts, p = [], pos
+        while len(parts) < 4:
+            while data[p : p + 1].isspace():
+                p += 1
+            q = p
+            while q < len(data) and not data[q : q + 1].isspace():
+                q += 1
+            parts.append(data[p:q])
+            p = q
+        p += 1
+        w, h = int(parts[1]), int(parts[2])
+        img = np.frombuffer(data[p : p + w * h], np.uint8).reshape(h, w)
+        sy, sx = h / v.frames.shape[1], w / v.frames.shape[2]
+        out.append(img[int(y0 * sy) : int(y1 * sy), int(x0 * sx) : int(x1 * sx)].copy())
+        pos, k = p + w * h, k + 1
+    return out
+
+
+HIRES_WORKERS = max(1, min(8, (os.cpu_count() or 2) // 2))  # ffmpeg reads at the same time
+_WANTED = None  # while collecting (see _prefetched): (video, frame) of the high-resolution frames asked for
+
+
+def _prefetched(fn, *args):
+    """Runs fn(*args) having read in advance, all at the same time, the high-resolution frames it will need.
+    First fn runs without them only to note which ones it asks for (it gets None, as for a frame that cannot
+    be read, and its result is discarded, unless it asked for none); those are read in parallel, in the same runs of HIRES_RUN frames
+    as one by one, and then fn runs for real finding them already read. The frames are the same however
+    they are read, so the result is identical; only the waiting changes: one ffmpeg after another becomes
+    several at once."""
+    global _WANTED
+    if HIRES_WORKERS > 1 and _WANTED is None:
+        _WANTED = []
+        try:
+            result = fn(*args)
+            wanted = _WANTED
+        finally:
+            _WANTED = None
+        if not wanted:
+            return result  # it did not need any: that run was already the real one
+        _hires_prefetch(wanted)
+    return fn(*args)
+
+
+def _hires_prefetch(wanted: list) -> None:
+    """Reads in parallel the runs of frames that cover `wanted` and are not in memory yet."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    runs, covered = [], set()
+    unique = {(str(v.path), f): (v, f) for v, f in wanted}
+    for _, (v, f) in sorted(unique.items(), key=lambda x: x[0]):
+        key = (str(v.path), f)
+        if key in covered or key in _HIRES:
+            continue
+        count = min(HIRES_RUN, len(v) - f)
+        runs.append((v, f, count))
+        covered.update((str(v.path), f + k) for k in range(count))
+    runs = runs[: max(1, HIRES_KEEP // HIRES_RUN // 2)]  # never more than fits in memory
+    if len(runs) < 2:
+        return  # nothing to gain: it is read when needed, as always
+    with ThreadPoolExecutor(HIRES_WORKERS) as pool:
+        results = list(pool.map(lambda r: _hires_decode(*r), runs))
+    for (v, f0, count), frames in zip(runs, results):
+        _hires_store(v, f0, count, frames)
+
+
+def _hires_frame(v: Video, f: int) -> np.ndarray | None:
+    """Frame f of v re-read at HIRES_WIDTH (greyscale, active area), or None if it cannot be read."""
+    if getattr(v, "ivtc", False) or not (
+        0 <= f < len(v)
+    ):  # with IVTC the frame number does not map to a time
+        return None
+    if _WANTED is not None:  # only noting what will be needed (see _prefetched)
+        _WANTED.append((v, f))
+        return None
+    key = (str(v.path), f)
+    if key not in _HIRES:
+        _hires_read(v, f, min(HIRES_RUN, len(v) - f))
+    else:
+        _HIRES.move_to_end(key)
+    img = _HIRES.get(key)
+    return None if img is None else img.astype(np.float32)
+
+
+def _hires_similarity(a: np.ndarray, b: np.ndarray) -> float:
+    """Similarity of two high-resolution frames: normalised picture and detail, the higher of both."""
+    import cv2
+
+    size = (96, 54)
+    out = []
+    for blur in (None, 1.0):
+        pa, pb = (cv2.resize(x, size, interpolation=cv2.INTER_AREA) for x in (a, b))
+        if blur:
+            pa, pb = (p - cv2.GaussianBlur(p, (0, 0), 6.0) for p in (pa, pb))
+        pa, pb = pa.ravel() - pa.mean(), pb.ravel() - pb.mean()
+        out.append(float(pa @ pb / max(np.linalg.norm(pa) * np.linalg.norm(pb), 1e-6)))
+    return max(out)
+
+
+def _transition_gains(target: Video, source: Video, frames: np.ndarray, d: int, U: float):
+    """Fades and dissolves in both versions: the frames that do not match with the normal comparison are
+    compared with the detail and, if that is not conclusive, at higher resolution. Returns (gain of each
+    frame, still undecided). A clearly different picture counts against; a frame with nothing to compare
+    (nearly black or flat) stays undecided."""
+    gains = np.zeros(len(frames), np.float32)
+    undecided = np.zeros(len(frames), bool)
+    for k, fn in enumerate(frames):
+        fa = int(fn - d)
+        img_n, img_a = _active(target, int(fn)), _active(source, fa)
+        if img_n.std() < TRANSITION_MIN_CONTRAST or img_a.std() < TRANSITION_MIN_CONTRAST:
+            undecided[k] = True
+            continue
+        s = float(_detail_signature(img_n) @ _detail_signature(img_a))
+        if U - TRANSITION_CLEAR_MISMATCH <= s < U:  # not conclusive: higher resolution
+            hn, ha = _hires_frame(target, int(fn)), _hires_frame(source, fa)
+            if (
+                hn is None
+                or ha is None
+                or hn.std() < TRANSITION_MIN_CONTRAST
+                or ha.std() < TRANSITION_MIN_CONTRAST
+            ):
+                undecided[k] = True
+                continue
+            s = _hires_similarity(hn, ha)
+            if U - TRANSITION_CLEAR_MISMATCH <= s < U:
+                undecided[k] = True
+                continue
+        gains[k] = s - U
+    return gains, undecided
+
+
+def _edge_matches(target: Video, source: Video, f: int, d: int, U: float) -> bool:
+    """Can target frame f, at offset d, be the same picture as the source? Only a picture that is clearly
+    different with the normal comparison, with the detail and at higher resolution says no; a frame that
+    cannot be compared, or a doubtful one, does not decide (it counts as a match, as before)."""
+    fa = f - d
+    if not (0 <= fa < len(source)):
+        return False
+    if not (target.valid[f] and source.valid[fa]):
+        return True
+    if target.sim(int(f), source, int(fa)) >= U - TRANSITION_CLEAR_MISMATCH:
+        return True
+    c = _closer_similarity(target, source, int(f), d)
+    return c is None or c >= U - TRANSITION_CLEAR_MISMATCH
+
+
+def _closer_similarity(target: Video, source: Video, fn: int, d: int) -> float | None:
+    """Similarity of target frame fn and source frame fn-d compared more closely: the detail and, if that is
+    not conclusive, at higher resolution (the higher of the two). None if there is nothing to compare (nearly
+    black or flat frames)."""
+    fa = int(fn - d)
+    img_n, img_a = _active(target, int(fn)), _active(source, fa)
+    if img_n.std() < TRANSITION_MIN_CONTRAST or img_a.std() < TRANSITION_MIN_CONTRAST:
+        return None
+    s = float(_detail_signature(img_n) @ _detail_signature(img_a))
+    U = state.run.match_threshold
+    if U - TRANSITION_CLEAR_MISMATCH <= s < U:
+        hn, ha = _hires_frame(target, int(fn)), _hires_frame(source, fa)
+        if (
+            hn is None
+            or ha is None
+            or hn.std() < TRANSITION_MIN_CONTRAST
+            or ha.std() < TRANSITION_MIN_CONTRAST
+        ):
+            return None
+        s = max(s, _hires_similarity(hn, ha))
+    return s
+
+
+def _clearly_different(
+    target: Video, source: Video, s: int, e: int, d: int, U: float, sim: np.ndarray
+) -> bool:
+    """Is block s..e, at offset d, clearly a different picture? Up to 7 frames spread over the block that do
+    not match with the normal comparison are compared more closely (detail, higher resolution); it is
+    clearly different if most of the frames that can be compared are clearly below the threshold."""
+    f = np.arange(s, e + 1)
+    ok = np.isfinite(sim) & (f - d >= 0) & (f - d < len(source))
+    if not ok.any() or np.nanmean(np.where(ok, sim, np.nan)) >= U:
+        return False
+    idx = f[ok]
+    picks = idx[np.unique(np.linspace(0, len(idx) - 1, min(7, len(idx))).round().astype(int))]
+    verdicts = []
+    for fn in picks:
+        if sim[fn - s] >= U:
+            verdicts.append(False)
+            continue
+        c = _closer_similarity(target, source, int(fn), d)
+        if c is not None:
+            verdicts.append(c < U - TRANSITION_CLEAR_MISMATCH)
+    return len(verdicts) > 0 and sum(verdicts) > len(verdicts) / 2
+
+
+def _abrupt_changes(target: Video):
+    """(cuts, blacks): frames that start with an abrupt picture change (normal or detail signature) and
+    frames that go into or out of black."""
+    N = len(target)
+    val = target.valid
+    # abrupt changes with the normal signature
+    change = np.zeros(N, np.float32)
+    both = val[1:] & val[:-1]
+    change[1:] = np.where(both, 1 - np.einsum("ij,ij->i", target.signatures[1:], target.signatures[:-1]), 0)
+    # and with the detail signature (cuts between very dark images)
+    if getattr(target, "trim", None) is not None:
+        det = np.zeros((N, DETAIL_SIZE[0] * DETAIL_SIZE[1]), np.float32)
+        for f in range(N):
+            if val[f]:
+                det[f] = _detail_signature(_active(target, f))
+        cd = np.zeros(N, np.float32)
+        cd[1:] = np.where(both, 1 - np.einsum("ij,ij->i", det[1:], det[:-1]), 0)
+        # the detail also changes a lot with movement: only an isolated change counts (a jump over one or two
+        # frames, with a still picture before and after), not one lasting several frames
+        around = np.zeros(N, np.float32)
+        for k in (2, 3, 4):
+            around[k:] = np.maximum(around[k:], cd[:-k])
+            around[:-k] = np.maximum(around[:-k], cd[k:])
+        change = np.maximum(change, np.where(cd > 2 * around, cd, 0))
+    cuts = set(int(f) for f in np.where(change > CUT_THRESHOLD)[0])
+    blacks = set(int(f) for f in np.where(val[1:] != val[:-1])[0] + 1)  # transitions into and out of black
+    return cuts, blacks
+
+
+def _global_limits(target: Video):
+    """Target block boundaries: {frame that starts a block: 'cut' | 'dissolve'}."""
+    cuts, blacks = _abrupt_changes(target)
+    # going into or out of black may be a darkening within a shot: changing there costs as much as at a
+    # dissolve
+    lim = {f: "black" for f in blacks}
+    lim.update({f: "cut" for f in cuts})
+    # detected dissolves (expensive change)
+    for p in getattr(target, "shots", []) or []:
+        if p.transition_in == "dissolve" and p.start not in lim:
+            lim[int(p.start)] = "dissolve"
+    lim.pop(0, None)
+    return lim
+
+
+def _emit_live(history: list, prev: dict, fps: float, at: int) -> None:
+    """Sends the interface the best alignment up to target frame `at` (only when events are on). It is
+    provisional: the final choice, made at the end of the film, may still change it."""
+    if not events.enabled():
+        return
+    st = max(prev.items(), key=lambda x: x[1][0])[0]
+    items, act = [], None
+    for k in range(len(history) - 1, -1, -1):
+        (b0, b1), prev_state = history[k][st]
+        d = st[0]
+        if d is None or b1 < b0:
+            act = None
+        elif act and act[0] == d and act[1] == b1 + 1:
+            act[1] = b0
+        else:
+            act = [d, b0, b1]
+            items.append(act)
+        st = prev_state
+    segments = [[round(b0 / fps, 3), round((b1 + 1) / fps, 3), float(d)] for d, b0, b1 in reversed(items)]
+    events.emit("video_live", at=round(at / fps, 3), segments=segments)
+
+
+def global_alignment(segments: list, source: Video, target: Video, ratio: float):
+    """Final frame-by-frame alignment of the whole film (see the explanation above). Returns the new segments."""
+    if abs(ratio - 1) > 1e-6 or not segments:
+        return segments
+    N, NA = len(target), len(source)
+    T = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
+    lim = _global_limits(target)
+    cuts_src_set, blacks_src = _abrupt_changes(source)
+    src_limits = cuts_src_set | blacks_src
+    cuts_src_sorted = np.array(sorted(cuts_src_set), int)
+    edges = [0] + sorted(lim) + [N]
+    segs = [(edges[k], edges[k + 1] - 1) for k in range(len(edges) - 1) if edges[k + 1] > edges[k]]
+    U = state.run.match_threshold - 0.10
+    start_t = np.array([t.n(t.a0, ratio) for t in T])
+    end_t = np.array([t.n(t.a1, ratio) for t in T])
+    dst_t = [int(round(t.offset_frames)) for t in T]
+    NO_OFFSET = None
+
+    def candidates(s, e):
+        # offsets of the segments touching the block and of the previous and next ones, ±2
+        k0 = int(np.searchsorted(end_t, s))
+        k1 = int(np.searchsorted(start_t, e, side="right"))
+        ds = set()
+        for k in range(max(0, k0 - 1), min(len(T), k1 + 1)):
+            for v in range(-ALIGN_NEIGHBOURS, ALIGN_NEIGHBOURS + 1):
+                ds.add(dst_t[k] + v)
+        return sorted(ds)
+
+    brightness_dst = target.frames.reshape(N, -1).mean(axis=1).astype(np.float32)
+    brightness_src = source.frames.reshape(NA, -1).mean(axis=1).astype(np.float32)
+
+    def sims(f, d, enc=None, Fn=None):
+        """Similarity of each frame f with f-d (nan where it cannot be compared) and black state."""
+        fa = f - d
+        inside = (fa >= 0) & (fa < NA)
+        sim = np.full(len(f), np.nan, np.float32)
+        neg = np.zeros(len(f), np.int8)  # 1: black in both versions; 2: black in only one version
+        if not inside.any():
+            return sim, neg, inside
+        vn = target.valid[f]
+        va = np.zeros(len(f), bool)
+        va[inside] = source.valid[fa[inside]]
+        ok = inside & vn & va
+        neg[inside & ~vn & ~va] = 1
+        neg[inside & (vn != va)] = 2
+        if ok.any():
+            if enc is None:
+                sim[ok] = np.einsum("ij,ij->i", target.signatures[f[ok]], source.signatures[fa[ok]])
+            else:
+                sim[ok] = np.einsum("ij,ij->i", Fn[ok], _framed_signatures(source, fa[ok], enc, "a"))
+        return sim, neg, inside
+
+    def in_segment(s, e):
+        """Does any segment from the shot analysis touch the block? Outside the segments (in their unmatched
+        ranges) the framing is not corrected and the detail-only comparison is not used: on remade titles
+        and credits that search finds false matches."""
+        k0 = int(np.searchsorted(end_t, s))
+        return k0 < len(T) and start_t[k0] <= e
+
+    def gains(s, e, ds):
+        """Per offset: gain of each frame (similarity - threshold; black in both versions adds, black in
+        only one version is neutral; outside the source subtracts) and the similarity (to require
+        evidence)."""
+        f = np.arange(s, e + 1)
+        S = {d: sims(f, d) for d in ds}
+        media = {d: (np.nanmean(S[d][0]) if np.isfinite(S[d][0]).any() else -1) for d in ds}
+        best = max(ds, key=lambda d: media[d])
+        # Frames that do not match with the normal comparison are compared again with the corrected framing or
+        # the detail only (dark or degraded images, zoomed-in source...): the framing is searched with those
+        # frames and the best offset, and again with whichever comes out best
+        if in_segment(s, e) and getattr(source, "trim", None) is not None:
+            tested = set()
+            for _ in range(2):
+                failing = np.where(np.isfinite(S[best][0]) & (S[best][0] < state.run.match_threshold))[0]
+                if best in tested or len(failing) < 3:
+                    break
+                tested.add(best)
+                fx = f[failing]
+                p = Shot(int(fx[0]), int(fx[-1]), "cut", "cut")
+                step = max(1, len(fx) // 9)
+                mu = [int(i) for i in fx[::step]]
+                enc = _shot_framing(source, target, p, best, lambda i, m=best: i - m, mu)
+                if enc is None:
+                    break
+                for d in ds:
+                    mismatched = np.where(np.isfinite(S[d][0]) & (S[d][0] < state.run.match_threshold))[0]
+                    if not len(mismatched):
+                        continue
+                    fm = f[mismatched]
+                    s2 = sims(fm, d, enc, _framed_signatures(target, fm, enc, "n"))[0]
+                    new_s = S[d][0].copy()
+                    new_s[mismatched] = np.fmax(new_s[mismatched], s2)
+                    S[d] = (new_s, S[d][1], S[d][2])
+                    media[d] = np.nanmean(S[d][0]) if np.isfinite(S[d][0]).any() else -1
+                best = max(ds, key=lambda d: media[d])
+        G = {}
+        bn = brightness_dst[s : e + 1]
+        dbn = np.full(len(f), np.nan, np.float32)
+        dbn[f >= 1] = bn[f >= 1] - brightness_dst[f[f >= 1] - 1]
+        for d in ds:
+            sim, neg, inside = S[d]
+            g = np.where(np.isfinite(sim), sim - U, 0.0).astype(np.float32)
+            # both versions fading at the same time (both brightening or both darkening): the picture cannot
+            # be compared frame by frame; if it does not match, it does not count against
+            fa = f - d
+            okf = inside & (fa >= 1)
+            dba = np.full(len(f), np.nan, np.float32)
+            dba[okf] = brightness_src[fa[okf]] - brightness_src[fa[okf] - 1]
+            fading = ((dbn > FADE_STEP) & (dba > FADE_STEP)) | ((dbn < -FADE_STEP) & (dba < -FADE_STEP))
+            # instead of leaving them undecided, those frames are compared more closely (detail and, if still
+            # unclear, higher resolution): only frames with nothing to compare stay undecided
+            check = fading & (g < 0) & inside & np.isfinite(sim)
+            if check.any():
+                g[check], fading[check] = _prefetched(_transition_gains, target, source, f[check], d, U)
+            g = np.where(fading & (g < 0), 0.0, g).astype(np.float32)
+            # on a tie the block keeps the neutral frames (black in only one version or fading in both): they
+            # are worth slightly more than nothing, so they are included up to the source cut
+            # black in only one version: neutral only in a real fade, where the version with picture is darkening
+            # towards the black (or brightening out of it) within the same shot; otherwise (e.g. the black is one
+            # frame longer in one version and the other has already cut to the next shot) it does not match
+            one_black = (neg == 2) & inside
+            if one_black.any():
+                real_fade = _one_black_fades(f[one_black], fa[one_black])
+                idx = np.where(one_black)[0]
+                g[idx[~real_fade]] = -U
+                neg = neg.copy()
+                neg[idx[~real_fade]] = 0
+            neutrals = (neg == 2) | (fading & (g == 0))
+            g[neg == 1] = 1.0 - U
+            g[neutrals & inside] = ALIGN_NEUTRAL
+            g[~inside] = -U
+            # bonus if the block cuts fall on source cuts (the reliable clue in still or dark images)
+            # (only if the frame next to the cut is the same picture when the detail is compared: the same
+            # cut followed by a different shot in each version is not evidence)
+            if s > 0 and (s - d) in src_limits and _prefetched(_edge_matches, target, source, s, d, U):
+                g[0] += ALIGN_CUT_BONUS
+            if (
+                e + 1 < N
+                and (e + 1 - d) in src_limits
+                and _prefetched(_edge_matches, target, source, e, d, U)
+            ):
+                g[-1] += ALIGN_CUT_BONUS
+            # source cuts inside the block: there the source changes shot and the target does not, so a range
+            # with this offset cannot cross them
+            k0 = int(np.searchsorted(cuts_src_sorted, s - d, side="right"))
+            k1 = int(np.searchsorted(cuts_src_sorted, e - d, side="right"))
+            internal = [int(c) + d - s for c in cuts_src_sorted[k0:k1]]
+            G[d] = (
+                g,
+                sim,
+                (s > 0 and (s - d) in src_limits),
+                (e + 1 < N and (e + 1 - d) in src_limits),
+                internal,
+            )
+        return G
+
+    cuts_dst_set = {f for f, kind in lim.items() if kind == "cut"}
+
+    def _fades(valid, brightness, cut_set, x):
+        """Is frame x (with picture) part of a fade in its own video? Darkening from the previous frame
+        (fade out) or brightening into the next one (fade in), without a cut in between."""
+        n = len(valid)
+        out = (x >= 1) & (x < n)
+        prev_ok = out.copy()
+        prev_ok[out] = valid[x[out] - 1] & (brightness[x[out]] < brightness[x[out] - 1] - FADE_STEP)
+        prev_ok &= np.array([int(v) not in cut_set for v in x], bool)
+        nxt = (x >= 0) & (x + 1 < n)
+        next_ok = nxt.copy()
+        next_ok[nxt] = valid[x[nxt] + 1] & (brightness[x[nxt] + 1] > brightness[x[nxt]] + FADE_STEP)
+        next_ok &= np.array([int(v) + 1 not in cut_set for v in x], bool)
+        return prev_ok | next_ok
+
+    def _next_to_flat(valid, x):
+        """Is frame x right next to a flat (black) frame of its own video?"""
+        n = len(valid)
+        res = np.zeros(len(x), bool)
+        for step in (-1, 1):
+            y = x + step
+            ok = (y >= 0) & (y < n)
+            res[ok] |= ~valid[y[ok]]
+        return res
+
+    def _own_black(valid, brightness, x):
+        """Is frame x no brighter than a black frame right next to it in the same video (only grain)?"""
+        n = len(valid)
+        res = np.zeros(len(x), bool)
+        for step in (-1, 1):
+            y = x + step
+            ok = (y >= 0) & (y < n)
+            res[ok] |= ~valid[y[ok]] & (brightness[x[ok]] <= brightness[y[ok]] + FADE_STEP)
+        return res
+
+    def _one_black_fades(fn, fa):
+        """For frames black in only one version: is the other one black too (no brighter than this black, or than
+        the black next to it in its own video: only grain) or fading (see above)?"""
+        res = brightness_dst[fn] - brightness_src[fa]
+        res = np.where(~target.valid[fn], res >= -FADE_STEP, res <= FADE_STEP)
+        t_black = ~target.valid[fn]
+        # each version has its own black level: also compared with the black right next to it in its own video
+        if t_black.any():
+            res[t_black] |= _own_black(source.valid, brightness_src, fa[t_black])
+        if (~t_black).any():
+            res[~t_black] |= _own_black(target.valid, brightness_dst, fn[~t_black])
+        # only a frame right next to the black of its own video is a hard black/picture edge (the 40:15 case);
+        # a flat picture in the middle of a scene (low contrast in one version) stays neutral
+        if t_black.any():
+            res[t_black] |= ~_next_to_flat(source.valid, fa[t_black])
+        if (~t_black).any():
+            res[~t_black] |= ~_next_to_flat(target.valid, fn[~t_black])
+        if t_black.any():  # the source has the picture
+            res[t_black] |= _fades(source.valid, brightness_src, src_limits, fa[t_black])
+        if (~t_black).any():  # the target has the picture
+            res[~t_black] |= _fades(target.valid, brightness_dst, cuts_dst_set | set(lim), fn[~t_black])
+        return res
+
+    def proof(sim, i0, i1):
+        """Does the range i0..i1 have picture evidence to start a segment (like the first shot of a segment:
+        mean similarity and three quarters of the frames)? None if it has no frames with a picture."""
+        v = sim[i0 : i1 + 1]
+        v = v[np.isfinite(v)]
+        if len(v) < 3:
+            return None
+        return bool(
+            v.mean() >= state.run.match_threshold and np.mean(v >= state.run.match_threshold - 0.05) >= 0.75
+        )
+
+    def blocks(g, internal: bool):
+        """A: whole; B: from the start; C: to the end; D: free (Kadane). Without crossing the internal
+        source cuts. On a tie, the longest range (neutral frames are included)."""
+        cuts = [0] + sorted(set(c for c in internal if 0 < c < len(g))) + [len(g)]
+        A = float(g.sum()) if len(cuts) == 2 else -np.inf
+        g0 = g[: cuts[1]]
+        cs = np.cumsum(g0)
+        b = len(cs) - 1 - int(np.argmax(cs[::-1]))
+        g1 = g[cuts[-2] :]
+        rs = np.cumsum(g1[::-1])
+        c = len(rs) - 1 - int(np.argmax(rs[::-1]))
+        Cc = len(g) - 1 - c
+        best, bi, bj = 0.0, 0, -1
+        for p0, p1 in zip(cuts[:-1], cuts[1:]):
+            act, i0 = 0.0, p0
+            for i in range(p0, p1):
+                x = float(g[i])
+                if act < 0 or i == p0:
+                    act, i0 = x, i
+                else:
+                    act += x
+                if act > best or (act == best and act > 0 and i - i0 > bj - bi):
+                    best, bi, bj = act, i0, i
+        return A, (float(cs[b]), b), (float(rs[c]), Cc), (best, bi, bj)
+
+    log.info(_t("  global alignment: {0} blocks").format(len(segs)))
+    prev = {(NO_OFFSET, 1): (0.0, None)}  # state (offset, reaches the end?) -> (score, previous)
+    history = []
+    next_live = 0
+    for s, e in segs:
+        kind = lim.get(s)
+        cost = ALIGN_DISSOLVE_COST if kind == "dissolve" else ALIGN_CUT_COST
+
+        def cost_in(d):
+            """Cost of switching to d here. Going into or out of black may be a darkening within a shot: it
+            is expensive, like a dissolve, unless with d the source also changes there (a cut or a black
+            of its own in the same place): then it is a shot change in both versions."""
+            if kind == "black" and (d is NO_OFFSET or (s - d) not in src_limits):
+                return ALIGN_DISSOLVE_COST
+            return cost
+
+        ds = candidates(s, e)
+        G = gains(s, e, ds)
+        new, info = {}, {}
+        # target audio
+        # starting an unmatched range on a black is natural: normal cost
+        sc, pk = max(
+            ((sc0 - (0 if pd is NO_OFFSET else cost), (pd, pf)) for (pd, pf), (sc0, _) in prev.items()),
+            key=lambda x: x[0],
+        )
+        new[(NO_OFFSET, 1)], info[(NO_OFFSET, 1)] = (sc, pk), (s, s - 1)
+        for d in ds:
+            g, sim, cut_start, cut_end, internal = G[d]
+            A, (Bv, Bb), (Cv, Cc), (Dv, Di, Dj) = blocks(g, internal)
+            # continuing with the same offset without a gap: no evidence needed; a non-matching shot between
+            # two matching ones costs at most the same as leaving and coming back (non-matching inserted shot)
+            # (only if the shot could not be seen to be different: a shot that is clearly a different picture,
+            # also when the detail is compared or at higher resolution, closes the segment)
+            if np.isfinite(A) and not _prefetched(_clearly_different, target, source, s, e, d, U, sim):
+                A = max(A, -2 * cost + 0.01)
+            for reaches_end in (1, 0):
+                options = []
+                if (d, 1) in prev:
+                    sc0 = prev[(d, 1)][0]
+                    if reaches_end:
+                        if np.isfinite(A):
+                            options.append((sc0 + A, (d, 1), (s, e)))
+                    elif Bv >= 0:  # neutral frames (fades) also continue
+                        options.append((sc0 + Bv, (d, 1), (s, s + Bb)))
+                # starting again (after an unmatched range, another offset or an extra range): with evidence
+                if reaches_end and Cv > 0:
+                    block_, val = (s + Cc, e), Cv
+                elif not reaches_end and Dv > 0:
+                    block_, val = (s + Di, s + Dj), Dv
+                else:
+                    block_ = None
+                if block_ is not None:
+                    ok = proof(sim, block_[0] - s, block_[1] - s)
+                    # a new segment from a short range only if both its cuts fall on source cuts (as in the
+                    # shot analysis: a single short shot is inconclusive)
+                    if (
+                        ok
+                        and (block_[1] - block_[0] + 1) / target.fps < MIN_SHOT_START
+                        and not (block_[0] == s and block_[1] == e and cut_start and cut_end)
+                    ):
+                        ok = False
+                    for (pd, pf), (sc0, _) in prev.items():
+                        if pd == d:
+                            # after a gap, even with the same offset, picture evidence is needed (without it,
+                            # the source may have changed shot in between)
+                            if not ok:
+                                continue
+                            options.append((sc0 + val, (pd, pf), block_))
+                        elif ok:
+                            options.append((sc0 - cost_in(d) + val, (pd, pf), block_))
+                if options:
+                    sc, pk, block_ = max(options, key=lambda x: x[0])
+                    new[(d, reaches_end)], info[(d, reaches_end)] = (sc, pk), block_
+        history.append({st: (info[st], new[st][1]) for st in new})
+        prev = new
+        if s >= next_live:  # the best result so far, for the interface (every 1 % of the film)
+            next_live = s + N / 100
+            events.progress(_t("aligning frame by frame"), s / N, at=s / target.fps)
+            _emit_live(history, prev, target.fps, s)
+    st = max(prev.items(), key=lambda x: x[1][0])[0]
+    chosen = []
+    for k in range(len(segs) - 1, -1, -1):
+        block_, prev_state = history[k][st]
+        chosen.append((st[0], block_))
+        st = prev_state
+    chosen.reverse()
+    new_items, act = [], None
+    for d, (b0, b1) in chosen:
+        if d is NO_OFFSET or b1 < b0:
+            if act:
+                new_items.append(act)
+            act = None
+            continue
+        if act and act[0] == d and act[2] == b0 - 1:
+            act[2] = b1
+            act[3] += 1
+        else:
+            if act:
+                new_items.append(act)
+            act = [d, b0, b1, 1]
+    if act:
+        new_items.append(act)
+    res = []
+    for d, n0, n1, k in new_items:
+        f = np.arange(n0, n1 + 1)
+        ok = target.valid[f] & source.valid[f - d]
+        conf = (
+            float(np.mean(np.einsum("ij,ij->i", target.signatures[f[ok]], source.signatures[f[ok] - d])))
+            if ok.any()
+            else 1.0
+        )
+        res.append(Segment(int(n0 - d), int(n1 - d), float(d), shots=k, confidence=conf))
+    cov_before = sum(t.n(t.a1, ratio) - t.n(t.a0, ratio) + 1 for t in T)
+    cov = sum(n1 - n0 + 1 for _, n0, n1, _ in new_items)
+    log.info(
+        _t("  global alignment: {0} segments ({1} before); {2} frames with source ({3} before)").format(
+            len(res), len(T), cov, cov_before
+        )
+    )
+    return res
+
+
+# a frame this dark (mean grey level of its active area) is also compared at higher resolution, even if the
+# detail is far from the threshold
+GAP_DARK_LEVEL = 40
+
+
+def _gap_similarity(target: Video, source: Video, fn: int, fa: int) -> float | None:
+    """Similarity of target frame fn and source frame fa, in the same order as the rest of the program: the
+    normal comparison; if it does not reach the threshold, the detail and higher resolution
+    (_closer_similarity); and if the picture is very dark, higher resolution in any case. None if there is
+    nothing to compare."""
+    U = state.run.match_threshold
+    s = source.sim(fa, target, fn)
+    if s >= U:
+        return s
+    c = _closer_similarity(target, source, fn, fn - fa)
+    if (c is None or c < U) and min(_active(target, fn).mean(), _active(source, fa).mean()) < GAP_DARK_LEVEL:
+        hn, ha = _hires_frame(target, fn), _hires_frame(source, fa)
+        if hn is not None and ha is not None and min(hn.std(), ha.std()) >= TRANSITION_MIN_CONTRAST:
+            h = _hires_similarity(hn, ha)
+            c = h if c is None else max(c, h)
+    return max(s, c) if c is not None else (s if s > 0 else None)
+
+
+def confirm_gap(target: Video, source: Video, n0: int, n1: int, offsets: tuple, ratio: float) -> str | None:
+    """Does the picture confirm target frames n0..n1, lying between two segments with (nearly) the same offset?
+    offsets: the offset of the segment on each side (the change, if any, lies somewhere inside the range, so
+    each frame is compared at both and the better one counts). Returns "black" if they are black (or flat) in
+    both versions, "picture" if up to 7 frames spread over the range match (normal comparison first; detail
+    and higher resolution when it does not reach, see _gap_similarity), or None. A frame that is flat in one version and has
+    picture in the other is a mismatch; flat against very dark has nothing to compare."""
+    if n1 < n0:
+        return None
+    U = state.run.match_threshold
+    frames = np.unique(np.linspace(n0, n1, min(7, n1 - n0 + 1)).round().astype(int))
+    black = matches = compared = 0
+    for fn in frames:
+        if fn >= len(target):
+            return None
+        best, flat_both, valid = None, False, False
+        for offset in dict.fromkeys(offsets):
+            fa = int(round((fn - offset) / ratio))
+            if fa < 0 or fa >= len(source):
+                continue
+            valid = True
+            flat_n = target.valid is not None and not target.valid[fn]
+            flat_a = source.valid is not None and not source.valid[fa]
+            if flat_n and flat_a:
+                flat_both = True
+                break
+            if flat_n or flat_a:
+                other = _active(source, fa) if flat_n else _active(target, int(fn))
+                b_other = (source.frames[fa] if flat_n else target.frames[int(fn)]).mean()
+                b_flat = (target.frames[int(fn)] if flat_n else source.frames[fa]).mean()
+                if (
+                    b_other <= b_flat + FADE_STEP
+                ):  # no brighter than the black of the other: black too (grain)
+                    flat_both = True
+                    break
+                if other.std() >= TRANSITION_MIN_CONTRAST:
+                    best = -1.0 if best is None else best  # flat against picture: a mismatch
+                continue
+            c = _gap_similarity(target, source, int(fn), fa)
+            if c is not None:
+                best = c if best is None else max(best, c)
+        if not valid:
+            return None
+        if flat_both:
+            black += 1
+        elif best is not None:
+            compared += 1
+            matches += best >= U
+    if black and not compared:
+        return "black"  # black in both, the rest too dark to compare (a fade to black in both)
+    if compared and matches == compared:
+        return "picture"
+    return None
