@@ -105,20 +105,26 @@ def refine_offsets(segs: list):
             act = [g]
     chunks.append(act)
     L, changed, before, after = int(AUDIO_WINDOW * sr), 0, [], []
-    for tr in chunks:
+    # every window of every clip, measured at once on all the processor cores (see measure_windows)
+    jobs, owner = [], []
+    for k, tr in enumerate(chunks):
         A, start, end = tr[0].A, tr[0].start, tr[-1].end
-        measurements = []
         t = start
         while t + AUDIO_WINDOW <= end:
             p = int(t * sr)
             q = p - int(round(A * sr))
             if q >= 0 and q + L <= len(x_src) and p + L <= len(x_dst):
-                ref, sig = x_dst[p : p + L], x_src[q : q + L]
-                if np.std(ref) > 1e-4 and np.std(sig) > 1e-4:
-                    lag, rel = measure_delay(ref, sig, int(0.5 * sr), sr)
-                    if rel > noise:
-                        measurements.append((lag / sr, rel))
+                jobs.append((p, [(0, A)]))
+                owner.append(k)
             t += AUDIO_STEP
+    results = measure_windows(x_src, x_dst, jobs, L, int(0.5 * sr), sr, quiet=True) if jobs else []
+    per_chunk = [[] for _ in chunks]
+    for k, (_, cands), r in zip(owner, jobs, results):
+        if r is not None and r[2] > noise:
+            lag = int(round((r[1] - cands[0][1]) * sr))  # the delay found, in samples
+            per_chunk[k].append((lag / sr, r[2]))
+    for tr, measurements in zip(chunks, per_chunk):
+        A = tr[0].A
         if len(measurements) < 2:
             continue
         e = np.array([m[0] for m in measurements])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from collections import OrderedDict
 
 import numpy as np
@@ -13,6 +14,7 @@ from ..log import log
 from ..utils import CUT_THRESHOLD
 from .reader import Video
 from .segments import (
+    DETAIL_BLUR,
     DETAIL_SIZE,
     MIN_SHOT_START,
     Segment,
@@ -409,6 +411,39 @@ def _clearly_different(
     return len(verdicts) > 0 and sum(verdicts) > len(verdicts) / 2
 
 
+def _detail_changes(v: Video) -> np.ndarray:
+    """How much the detail signature changes from each frame to the previous one (0 where either is black).
+    It is kept next to the video, like the signatures, for the next analyses: it is used again only if it is
+    newer than the video and was computed with the same frames, active area and detail settings."""
+    from .reader import cache_file
+
+    N, val = len(v), v.valid
+    settings = np.array([*v.frames.shape, *v.trim, *DETAIL_SIZE, DETAIL_BLUR], np.float64)
+    path = getattr(v, "path", None)
+    cache = cache_file(Path(path), ".detail_changes.npz") if path else None
+    try:
+        if cache is not None and cache.stat().st_mtime > Path(path).stat().st_mtime:
+            with np.load(cache) as d:
+                if d["settings"].shape == settings.shape and np.array_equal(d["settings"], settings):
+                    return d["cd"]
+    except (OSError, KeyError, ValueError):
+        pass
+    both = val[1:] & val[:-1]
+    det = np.zeros((N, DETAIL_SIZE[0] * DETAIL_SIZE[1]), np.float32)
+    for f in range(N):
+        if val[f]:
+            det[f] = _detail_signature(_active(v, f))
+    cd = np.zeros(N, np.float32)
+    cd[1:] = 1 - np.einsum("ij,ij->i", det[1:], det[:-1])
+    cd[1:] = np.where(both, cd[1:], 0)
+    if cache is not None:
+        try:
+            np.savez(cache, cd=cd, settings=settings)
+        except OSError:
+            pass
+    return cd
+
+
 def _abrupt_changes(target: Video):
     """(cuts, blacks): frames that start with an abrupt picture change (normal or detail signature) and
     frames that go into or out of black."""
@@ -420,12 +455,7 @@ def _abrupt_changes(target: Video):
     change[1:] = np.where(both, 1 - np.einsum("ij,ij->i", target.signatures[1:], target.signatures[:-1]), 0)
     # and with the detail signature (cuts between very dark images)
     if getattr(target, "trim", None) is not None:
-        det = np.zeros((N, DETAIL_SIZE[0] * DETAIL_SIZE[1]), np.float32)
-        for f in range(N):
-            if val[f]:
-                det[f] = _detail_signature(_active(target, f))
-        cd = np.zeros(N, np.float32)
-        cd[1:] = np.where(both, 1 - np.einsum("ij,ij->i", det[1:], det[:-1]), 0)
+        cd = _detail_changes(target)
         # the detail also changes a lot with movement: only an isolated change counts (a jump over one or two
         # frames, with a still picture before and after), not one lasting several frames
         around = np.zeros(N, np.float32)

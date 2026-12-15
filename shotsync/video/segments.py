@@ -206,53 +206,44 @@ def _shot_framing(source: Video, target: Video, pn, d: float, a_de, samples_):
         fixed_dst = [_image_signature(B, target.mode)[0] for _, B in imgs]
         base = np.mean([fa @ fn for fa, fn in zip(fixed_src, fixed_dst)])
         best = (base, None)
-        for which in ("a", "n"):
-            for z in FRAMING_ZOOMS[1:]:
-                for fx in FRAMING_POSITIONS:
-                    for fy in FRAMING_POSITIONS:
-                        if which == "a":
-                            s = np.mean(
-                                [
-                                    fa @ _image_signature(_window(B, z, fx, fy), target.mode)[0]
-                                    for fa, (_, B) in zip(fixed_src, imgs)
-                                ]
-                            )
-                        else:
-                            s = np.mean(
-                                [
-                                    _image_signature(_window(A, z, fx, fy), source.mode)[0] @ fn
-                                    for fn, (A, _) in zip(fixed_dst, imgs)
-                                ]
-                            )
-                        if s > best[0]:
-                            best = (s, (which, z, float(fx), float(fy)))
-        # and comparing only the detail (without the large light differences), with the same framing or
-        # another one: this matches very dark images where the lighting of each version differs
         det_src = [_detail_signature(A) for A, _ in imgs]
         det_dst = [_detail_signature(B) for _, B in imgs]
+        # every framing (which version is zoomed in, zoom, position) compared with the normal signature and
+        # with the detail only (without the large light differences: very dark images where the lighting of
+        # each version differs); each window is cut once and used for both. The best is then chosen in the
+        # same order as before: first the normal signature, then the detail.
+        grid = [(which, z) for which in ("a", "n") for z in FRAMING_ZOOMS[1:]]
+
+        def scores(wz):
+            which, z = wz
+            out = []
+            for fx in FRAMING_POSITIONS:
+                for fy in FRAMING_POSITIONS:
+                    img, det = [], []
+                    for k, (A, B) in enumerate(imgs):
+                        if which == "a":
+                            w = _window(B, z, fx, fy)
+                            img.append(fixed_src[k] @ _image_signature(w, target.mode)[0])
+                            det.append(det_src[k] @ _detail_signature(w))
+                        else:
+                            w = _window(A, z, fx, fy)
+                            img.append(_image_signature(w, source.mode)[0] @ fixed_dst[k])
+                            det.append(_detail_signature(w) @ det_dst[k])
+                    out.append((float(fx), float(fy), np.mean(img), np.mean(det)))
+            return out
+
+        found = [scores(wz) for wz in grid]
+        for (which, z), out in zip(grid, found):
+            for fx, fy, s, _ in out:
+                if s > best[0]:
+                    best = (s, (which, z, fx, fy))
         s = np.mean([fa @ fn for fa, fn in zip(det_src, det_dst)])
         if s > best[0]:
             best = (s, ("a", 1.0, 0.5, 0.5, True))
-        for which in ("a", "n"):
-            for z in FRAMING_ZOOMS[1:]:
-                for fx in FRAMING_POSITIONS:
-                    for fy in FRAMING_POSITIONS:
-                        if which == "a":
-                            s = np.mean(
-                                [
-                                    fa @ _detail_signature(_window(B, z, fx, fy))
-                                    for fa, (_, B) in zip(det_src, imgs)
-                                ]
-                            )
-                        else:
-                            s = np.mean(
-                                [
-                                    _detail_signature(_window(A, z, fx, fy)) @ fn
-                                    for fn, (A, _) in zip(det_dst, imgs)
-                                ]
-                            )
-                        if s > best[0]:
-                            best = (s, (which, z, float(fx), float(fy), True))
+        for (which, z), out in zip(grid, found):
+            for fx, fy, _, s in out:
+                if s > best[0]:
+                    best = (s, (which, z, fx, fy, True))
     enc = best[1] if best else None
     _FRAMINGS[key] = enc
     return enc
