@@ -51,6 +51,7 @@ from .video.reader import (
     fps_of,
     read_video,
 )
+from .video.motion import refine_by_motion
 from .video.rescale import continue_offsets, extend_segments
 from .video.segments import different_length_shots, trim_segment_starts
 from .video.shots import detect_shots
@@ -338,6 +339,7 @@ def run() -> None:
         segments = global_alignment(segments, source, target, ratio)
         segments = extend_segments(segments, source, target, ratio)
         segments = continue_offsets(segments, source, target, ratio)
+        segments = refine_by_motion(segments, source, target, ratio)
         log.info(
             _t("  {0} synced segments, {1} shots matched").format(
                 len(segments), sum(t.shots for t in segments)
