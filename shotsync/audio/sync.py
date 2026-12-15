@@ -426,7 +426,7 @@ def audio_engine(
     image_speed=None,
 ):
     """Source audio ranges synced with the target. Returns (segments, approximate gain, source audio at 8
-    kHz, final source audio speed: the video one, or corrected if --correct-drift is requested and the
+    kHz, final source audio speed: the video one, or corrected for drift (unless --no-correct-drift) and the
     audio drifts).
 
     image_speed: speed of the source video if the audio runs at another one (drift corrected); the
@@ -537,7 +537,9 @@ def audio_engine(
     # audio runs slightly slower or faster than the target by a constant factor, that error grows with the same
     # slope inside every segment: its speed is corrected with that single factor (the whole audio, no cuts)
     # and the audio sync is repeated. Only a clear factor for the whole film, never one per segment.
-    if image_speed is None:
+    if image_speed is None and not getattr(args, "correct_drift", True):
+        log.info(_t("  audio drift: not checked (the drift correction is turned off)"))
+    elif image_speed is None:
         k_right, reason = audio_drift(per_segment, A_segment, vis, total, noise)
         if k_right:
             audio_speed = speed_factor / (1 - k_right)

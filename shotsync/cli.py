@@ -316,10 +316,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
-        "--correct-drift",
-        action="store_true",
+        "--no-correct-drift",
+        dest="correct_drift",
+        action="store_false",
         help=_t(
-            "after syncing, if the source audio runs slightly slower or faster than the target by a constant factor (the same slope in every segment), correct its speed and repeat the audio sync; if it is not constant, nothing is changed"
+            "do not correct the drift of the source audio: by default, after syncing, if the source audio runs slightly slower or faster than the target by a constant factor (the same slope in every segment) its speed is corrected and the audio sync is repeated; if it is not constant, nothing is changed"
         ),
     )
     p.add_argument(

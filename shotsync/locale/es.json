@@ -173,7 +173,6 @@
  "according to the frame rates x{0:.5f} (forced with --speed)": "según los fps x{0:.5f} (forzada con --speed)",
  "according to the metadata x{0:.5f}": "según los metadatos x{0:.5f}",
  "according to the metadata x{0:.5f} (e.g. PAL speed-up)": "según los metadatos x{0:.5f} (p. ej. PAL acelerado)",
- "after syncing, if the source audio runs slightly slower or faster than the target by a constant factor (the same slope in every segment), correct its speed and repeat the audio sync; if it is not constant, nothing is changed": "después de sincronizar, si el audio del origen va un poco más lento o más rápido que el destino con un factor constante (la misma inclinación en todos los segmentos), corregir su velocidad y repetir la sincronización del audio; si no es constante, no se toca",
  "also sync the source text subtitles (SRT/ASS)": "sincronizar también los subtítulos de texto del origen (SRT/ASS)",
  "analogue source (tape or broadcast capture). Same method as with a digital source; only the tolerances change: shot changes within ±2 frames, more picture noise, 1-2 frame capture skips grouped together and audio searched further away": "origen analógico (cinta o captura de emisión). Mismo método que con una fuente digital; solo cambia las tolerancias: cambios de plano a ±2 fotogramas, más ruido en la imagen, saltos de 1-2 fotogramas de la captura agrupados y audio buscado más lejos",
  "analysing picture of {0}": "analizando imagen de {0}",
@@ -355,5 +354,7 @@
  "  chance level of the motion in this film (what a wrong place reaches): {0:.2f}": "  nivel de casualidad del movimiento en esta película (lo que alcanza un sitio equivocado): {0:.2f}",
  "  {0} stretches moved a frame or two: the motion of the picture matches there and not at the offset of their segment": "  {0} tramos movidos uno o dos fotogramas: el movimiento de la imagen coincide ahí y no con el desfase de su segmento",
  "there are no audio measurements to see it": "no hay medidas de audio para verlo",
- "  quiet moments of the source audio (its quietest 10 %): {0:.0f} dB": "  momentos callados del audio del origen (su 10 % más callado): {0:.0f} dB"
+ "  quiet moments of the source audio (its quietest 10 %): {0:.0f} dB": "  momentos callados del audio del origen (su 10 % más callado): {0:.0f} dB",
+ "do not correct the drift of the source audio: by default, after syncing, if the source audio runs slightly slower or faster than the target by a constant factor (the same slope in every segment) its speed is corrected and the audio sync is repeated; if it is not constant, nothing is changed": "no corregir la deriva del audio del origen: por defecto, tras sincronizar, si el audio del origen va un poco más lento o más rápido que el destino por un factor constante (la misma pendiente en todos los segmentos) se corrige su velocidad y se repite la sincronización del audio; si no es constante, no se cambia nada",
+ "  audio drift: not checked (the drift correction is turned off)": "  deriva del audio: no se comprueba (la corrección de la deriva está desactivada)"
 }
