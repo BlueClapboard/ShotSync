@@ -78,8 +78,6 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
     return segs
 
 
-REFINE_WINDOW = 4.0  # s: windows used to refine the offset of each audio clip
-REFINE_STEP = 2.0
 
 
 def refine_offsets(segs: list):
@@ -87,12 +85,14 @@ def refine_offsets(segs: list):
     offset error across the whole range: the waveform is measured (sample-accurate) in windows spread
     over the range and the reliability-weighted median of each window's deviation is taken (the value
     that minimises the sum of the deviations: no part ends up badly off in exchange for leaving another
-    perfect)."""
+    perfect). The windows, the delay range and the minimum reliability are those of the audio sync
+    (AUDIO_WINDOW, ±0.5 s, the noise level of the film), so both measure in the same way."""
     x_src, x_dst, sr = (
         state.run.measure_audio.get("x_src"),
         state.run.measure_audio.get("x_dst"),
         state.run.measure_audio.get("sr", 8000),
     )
+    noise = state.run.measure_audio.get("noise", 0.0)
     if x_src is None or not segs:
         return segs
     segs = sorted(segs, key=lambda g: g.start)
@@ -104,22 +104,22 @@ def refine_offsets(segs: list):
             chunks.append(act)
             act = [g]
     chunks.append(act)
-    L, changed, before, after = int(REFINE_WINDOW * sr), 0, [], []
+    L, changed, before, after = int(AUDIO_WINDOW * sr), 0, [], []
     for tr in chunks:
         A, start, end = tr[0].A, tr[0].start, tr[-1].end
         measurements = []
         t = start
-        while t + REFINE_WINDOW <= end:
+        while t + AUDIO_WINDOW <= end:
             p = int(t * sr)
             q = p - int(round(A * sr))
             if q >= 0 and q + L <= len(x_src) and p + L <= len(x_dst):
                 ref, sig = x_dst[p : p + L], x_src[q : q + L]
                 if np.std(ref) > 1e-4 and np.std(sig) > 1e-4:
-                    lag, rel = measure_delay(ref, sig, int(0.25 * sr), sr)
-                    if rel >= INHERITED_RELIABILITY:
+                    lag, rel = measure_delay(ref, sig, int(0.5 * sr), sr)
+                    if rel > noise:
                         measurements.append((lag / sr, rel))
-            t += REFINE_STEP
-        if len(measurements) < 3:
+            t += AUDIO_STEP
+        if len(measurements) < 2:
             continue
         e = np.array([m[0] for m in measurements])
         w = np.array([m[1] for m in measurements])
@@ -259,8 +259,6 @@ def segments_from_video(segments: list, target: Video, with_unverified: bool = T
 # covers plays with the target audio.
 AUDIO_WINDOW = 6.0  # s
 AUDIO_STEP = 2.0  # s
-IMAGE_RELIABILITY = 5.0  # minimum reliability if the offset is that of a synced segment
-INHERITED_RELIABILITY = 6.0  # ... if it is the last validated offset, outside the picture
 NOISE_WINDOWS = 400  # windows measured at a wrong offset to know the noise of the film (see _noise_level)
 # s: windows with closer offsets are the same range (1/4 of a frame: below that it is measurement noise, not
 # an edit change)
@@ -463,6 +461,7 @@ def audio_engine(
     # far away). A measurement counts only if it is above what those reach (see _consensus).
     noise = _noise_level(x_src, x_dst, jobs, long, max_lag, sr, total)
     log.info(_t("  audio noise level of this film (reliability of a wrong offset): {0:.1f}").format(noise))
+    state.run.measure_audio["noise"] = noise
 
     # The windows of each segment are kept: they give its offset, the target audio gain and the drift.
     per_segment = [[] for _ in vis]
@@ -475,7 +474,7 @@ def audio_engine(
         kv = segment_at(c)
         if kv is not None:
             per_segment[kv].append((c, A, rel))
-            if rel >= IMAGE_RELIABILITY:
+            if rel > noise:
                 gains.append(gain_def)
 
     # 2) One audio offset per synced segment (the audio is never moved in parts): the one that leaves the least
@@ -568,7 +567,7 @@ def audio_engine(
                 break
             v = _validate(x_src, x_dst, p, A, long, sr, int(0.02 * sr))
             if v is not None:
-                if v[1] >= INHERITED_RELIABILITY and abs(v[0] - A) <= OFFSET_TOLERANCE:
+                if v[1] > noise and abs(v[0] - A) <= OFFSET_TOLERANCE:
                     last_ok = t + (AUDIO_WINDOW if towards_end else -AUDIO_WINDOW)
                 else:
                     break
@@ -606,7 +605,7 @@ def audio_engine(
                     A_segment[k],
                     measured="waveform",
                     method="segment audio extended before its picture (the waveform still matches)",
-                    confidence=INHERITED_RELIABILITY,
+                    confidence=noise,
                     visual=False,
                 )
             )
@@ -618,7 +617,7 @@ def audio_engine(
                     A_segment[k],
                     measured="waveform",
                     method="segment audio extended after its picture (the waveform still matches)",
-                    confidence=INHERITED_RELIABILITY,
+                    confidence=noise,
                     visual=False,
                 )
             )
