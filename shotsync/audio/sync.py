@@ -247,9 +247,10 @@ def segments_from_video(segments: list, target: Video, with_unverified: bool = T
 # The target audio is the reference. There is a single source audio clip for each visual segment, with one
 # offset:
 # 1. inside the segment, the offset is measured in 6 s windows every 2 s (sample-accurate GCC-PHAT + onset
-# envelope, see measure_delay) and decided by consensus, in 60 s blocks; the segment offset is the weighted
-# median of its blocks. If the audio has nothing reliable in common, the picture offset plus the audio-picture
-# difference of the previous range validated by the waveform;
+# envelope, see measure_delay); the segment offset is the median of all of them above the noise of the film
+# (the one that leaves the least offset in total). If the audio has nothing reliable in common, the picture
+# offset plus the audio-picture difference of the previous segment validated by the waveform. If the source
+# audio drifts by a clear factor over the whole film, its speed is corrected first (see audio_drift);
 # 2. the segment audio is extended before and after its picture only while the waveform keeps matching at THAT
 # offset;
 # 3. between two segments with the same offset (unverified range), the source audio continues (flagged as
@@ -264,7 +265,6 @@ NOISE_WINDOWS = 400  # windows measured at a wrong offset to know the noise of t
 # s: windows with closer offsets are the same range (1/4 of a frame: below that it is measurement noise, not
 # an edit change)
 OFFSET_TOLERANCE = 0.010
-AUDIO_BLOCK = 60.0  # s: inside a synced segment, one audio offset (by consensus) every this many seconds
 
 
 _PREFETCH = {}  # (path, track, sr, speed) -> {"thread", "data", "error"}: audio being extracted in advance
@@ -464,9 +464,7 @@ def audio_engine(
     noise = _noise_level(x_src, x_dst, jobs, long, max_lag, sr, total)
     log.info(_t("  audio noise level of this film (reliability of a wrong offset): {0:.1f}").format(noise))
 
-    # 2) Inside each synced segment: the audio offset by consensus of its windows, in blocks of AUDIO_BLOCK s
-    # (this follows a slow drift). A single window of source audio against target audio is unreliable (they
-    # only share music and effects); many giving the same offset are not.
+    # The windows of each segment are kept: they give its offset, the target audio gain and the drift.
     per_segment = [[] for _ in vis]
     gains = []
     for (p, _), r in zip(jobs, measurements):
@@ -480,35 +478,33 @@ def audio_engine(
             if rel >= IMAGE_RELIABILITY:
                 gains.append(gain_def)
 
+    # 2) One audio offset per synced segment (the audio is never moved in parts): the one that leaves the least
+    # offset in total over all its points, i.e. the median of all its windows measured above the noise of the
+    # film, each weighing as much as it is reliable (at least two of them, so that a single chance window does
+    # not decide).
     blocks = []
     for k, (v0, v1, vA) in enumerate(vis):
-        overall = _consensus(per_segment[k], noise)
-        nb = max(1, int(round((v1 - v0) / AUDIO_BLOCK)))
-        lims = np.linspace(v0, v1, nb + 1)
-        own = []
-        for b0, b1 in zip(lims, lims[1:]):
-            res = _consensus([m for m in per_segment[k] if b0 <= m[0] < b1], noise)
-            own.append(dict(start=float(b0), end=float(b1), segment=k, res=res))
-        for i, b in enumerate(own):
-            if b["res"] is not None:
-                A, rel, n = b["res"]
-                b.update(
-                    A=A, rel=rel, measured="waveform", method="window consensus within the synced segment"
+        good = [(A, rel) for c, A, rel in per_segment[k] if rel > noise]
+        if len(good) >= 2:
+            As = np.array([a for a, _ in good])
+            w = np.array([r for _, r in good])
+            o = np.argsort(As)
+            cw = np.cumsum(w[o])
+            A_med = float(As[o][min(len(o) - 1, int(np.searchsorted(cw, cw[-1] / 2)))])
+            blocks.append(
+                dict(
+                    start=v0, end=v1, segment=k, A=A_med,
+                    rel=float(np.median([r for _, r in good])), measured="waveform",
+                    method="median of the waveform measurements of the whole synced segment",
                 )
-                continue
-            # block without its own consensus (silence, dialogue only): that of the nearest validated block of
-            # the same segment, or that of the whole segment; if there is none, the picture only
-            neighbours = sorted(
-                ((abs(i - j), x) for j, x in enumerate(own) if x["res"] is not None), key=lambda v: v[0]
             )
-            if neighbours:
-                A = neighbours[0][1]["res"][0]
-            elif overall is not None:
-                A = overall[0]
-            else:
-                A = None
-            b.update(A=A, rel=0.0, measured="image", method="synced segment with no measurable common audio")
-        blocks.extend(own)
+        else:
+            blocks.append(
+                dict(
+                    start=v0, end=v1, segment=k, A=None, rel=0.0, measured="image",
+                    method="synced segment with no measurable common audio",
+                )
+            )
     # Segment with nothing in common to measure: the picture offset plus the audio-picture difference of the
     # previous range validated by the waveform (the source audio keeps the delay it has in that part of the
     # film); if there is none before it, that of the next one.
@@ -530,25 +526,14 @@ def audio_engine(
         ranges=[[round(b["start"], 3), round(b["end"], 3), b["measured"], round(b["A"], 4)] for b in blocks],
     )
 
-    # 3) A single offset per synced segment: the median, weighted by duration and reliability, of its
-    # waveform-validated blocks (if it has none, of all of them).
-    A_segment = []
-    for k in range(len(vis)):
-        bs = [b for b in blocks if b["segment"] == k]
-        base = [b for b in bs if b["measured"] == "waveform"] or bs
-        weights = np.array([(b["end"] - b["start"]) * max(b["rel"], 1.0) for b in base])
-        As = np.array([b["A"] for b in base])
-        o = np.argsort(As)
-        A_segment.append(
-            float(As[o][min(len(o) - 1, int(np.searchsorted(np.cumsum(weights[o]), weights.sum() / 2)))])
-        )
+    A_segment = [b["A"] for b in blocks]
 
-    # 3b) Drift (--correct-drift): once synced, how far each measurement still deviates from its segment
-    # offset. If the source audio runs slightly slower or faster than the target by a constant factor, that
-    # error grows with the same slope inside every segment: its speed is corrected with that single factor and
-    # the audio sync is repeated.
-    if getattr(args, "correct_drift", False) and image_speed is None:
-        k_right, reason = audio_drift(per_segment, A_segment, vis, total)
+    # 3) Drift: once synced, how far each measurement still deviates from its segment offset. If the source
+    # audio runs slightly slower or faster than the target by a constant factor, that error grows with the same
+    # slope inside every segment: its speed is corrected with that single factor (the whole audio, no cuts)
+    # and the audio sync is repeated. Only a clear factor for the whole film, never one per segment.
+    if image_speed is None:
+        k_right, reason = audio_drift(per_segment, A_segment, vis, total, noise)
         if k_right:
             audio_speed = speed_factor / (1 - k_right)
             log.info(
@@ -689,43 +674,58 @@ def audio_engine(
     return segs, gain, x_source, speed_factor
 
 
-def audio_drift(per_segment, A_segment, vis, total_duration: float):
-    """Drift of the source audio after syncing: in each long segment (10 min and at least 30 reliable
-    measurements), the slope of the remaining error (measurement - segment offset). Only a single factor
-    for the whole film is accepted: the long segments must cover at least half of it, all must be
-    compatible with the same slope (within their confidence interval) and in the same direction, the
-    slope must be clear (some interval without 0) and add up to at least 25 ms over the whole film.
+def audio_drift(per_segment, A_segment, vis, total_duration: float, noise: float = 0.0):
+    """Drift of the source audio after syncing: one speed factor for the whole film, only if it is clear.
+    Each window measured above the noise is a point (time from the middle of its segment, deviation from its
+    segment offset). The slope of the whole film is the median of the slopes between points of the same
+    segment. It is clear when
+    - it is not zero by chance: repeating it with the windows resampled, 99 of 100 times it keeps its sign;
+    - one factor for the whole film does most of the work: it removes more than half of what a factor of
+      their own for each segment would remove from the total deviation.
 
     Returns (drift in s per s, or 0 if not applied; reason)."""
-    from scipy.stats import theilslopes
-
-    pending = []
+    rng = np.random.default_rng(0)
+    segs = []
     for k, m in enumerate(per_segment):
-        ws = sorted((c, A - A_segment[k]) for c, A, fi in m if fi >= INHERITED_RELIABILITY)
-        if len(ws) < 30 or ws[-1][0] - ws[0][0] < 600:
-            continue
-        x, y = np.array(ws).T
-        kk, _, lo, hi = theilslopes(y, x)
-        pending.append((kk, lo, hi, len(ws), vis[k][1] - vis[k][0]))
-    covered = sum(p[4] for p in pending)
-    if not pending or covered < 0.5 * total_duration:
-        return 0.0, (
-            _t("the long segments where it can be measured only cover {0:.0f} of {1:.0f} minutes").format(
-                covered / 60, total_duration / 60
-            )
-        )
-    k = float(np.average([p[0] for p in pending], weights=[p[3] for p in pending]))
-    if not any(p[1] > 0 or p[2] < 0 for p in pending):
-        return 0.0, _t("there is no clear slope ({0:+.2f} ms per minute)").format(k * 60000)
-    if len({np.sign(p[0]) for p in pending}) != 1 or any(not (p[1] <= k <= p[2]) for p in pending):
+        pts = [(c, A - A_segment[k]) for c, A, rel in m if rel > noise]
+        if len(pts) >= 3:
+            x, y = np.array(pts, float).T
+            segs.append((x - x.mean(), y))
+    if not segs:
+        return 0.0, _t("there are no audio measurements to see it")
+
+    def slopes(x, y, n=2000, rs=None):
+        r = rs or rng
+        i = r.integers(0, len(x), (n, 2))
+        dx = x[i[:, 1]] - x[i[:, 0]]
+        ok = np.abs(dx) >= AUDIO_WINDOW
+        return (y[i[ok, 1]] - y[i[ok, 0]]) / dx[ok]
+
+    def film_slope(data, rs=None):
+        sl = [slopes(x, y, rs=rs) for x, y in data]
+        sl = np.concatenate([v for v in sl if len(v)]) if any(len(v) for v in sl) else np.array([])
+        return float(np.median(sl)) if len(sl) else 0.0
+
+    def deviation(data, ks):
+        return sum(float(np.abs((y - kk * x) - np.median(y - kk * x)).sum()) for (x, y), kk in zip(data, ks))
+
+    g = film_slope(segs)
+    boot = []
+    for _ in range(100):
+        rs = np.random.default_rng(rng.integers(1 << 30))
+        data = [(x[i], y[i]) for x, y in segs for i in [rs.integers(0, len(x), len(x))]]
+        boot.append(film_slope(data, rs))
+    if np.mean(np.sign(boot) == np.sign(g)) < 0.99 or g == 0:
+        return 0.0, _t("there is no clear slope ({0:+.2f} ms per minute)").format(g * 60000)
+    own = [float(np.median(v)) if len(v := slopes(x, y)) else 0.0 for x, y in segs]
+    e0, eg, es = deviation(segs, [0.0] * len(segs)), deviation(segs, [g] * len(segs)), deviation(segs, own)
+    if e0 - eg <= (e0 - es) / 2:
         return 0.0, (
             _t("it is not the same over the whole film (per segment: ")
-            + ", ".join(f"{p[0] * 60000:+.2f}" for p in pending)
+            + ", ".join(f"{k * 60000:+.2f}" for k in own)
             + _t(" ms per minute)")
         )
-    if abs(k) * total_duration < 0.025:
-        return 0.0, _t("it is too small ({0:+.0f} ms over the whole film)").format(k * total_duration * 1000)
-    return k, ""
+    return g, ""
 
 
 def _noise_level(x_src, x_dst, jobs, long: int, max_lag: int, sr: int, total: float) -> float:
