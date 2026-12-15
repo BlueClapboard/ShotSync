@@ -57,8 +57,8 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
         for g in inside:
             g.A = A
         t._A_audio = A
-    # Between two segments, the audio that is almost at the offset of a neighbouring segment (±0.1 s: a
-    # dropped or repeated frame, an unverified range) takes that segment's offset: this way it forms a single
+    # Between two segments, the audio that is almost at the offset of a neighbouring segment (up to 2 frames
+    # and a half: a dropped or repeated frame or two, an unverified range) takes that segment's offset: this way it forms a single
     # audio clip with it. Whatever is at a clearly different offset (other music, another scene found only by
     # the audio) keeps its own.
     segs = sorted(segs, key=lambda g: g.start)
@@ -72,7 +72,7 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
         candidates = ([max(left, key=lambda x: x[0][1])[1]] if left else []) + (
             [min(right, key=lambda x: x[0][0])[1]] if right else []
         )
-        near = [A for A in candidates if abs(A - g.A) <= 0.1]
+        near = [A for A in candidates if abs(A - g.A) <= 2.5 / fps]
         if near:
             g.A = min(near, key=lambda A: abs(A - g.A))
     return segs
@@ -466,7 +466,12 @@ def audio_engine(
     # The noise of this film: the same windows measured where they certainly do NOT match (the source shifted
     # far away). A measurement counts only if it is above what those reach (see _consensus).
     noise = _noise_level(x_src, x_dst, jobs, long, max_lag, sr, total)
+    # the same for the 2 s chunks that place the exact edge of the audio outside the picture (_precise_edge)
+    noise_edge = _noise_level(x_src, x_dst, jobs, int(2 * sr), max_lag, sr, total)
+    # an offset is the same if it is less than half a frame away: edits change it by whole frames
+    same = 0.5 / fps
     log.info(_t("  audio noise level of this film (reliability of a wrong offset): {0:.1f}").format(noise))
+    log.info(_t("  ... and of the 2 s chunks that place the edges of the audio outside the picture: {0:.1f}").format(noise_edge))
     state.run.measure_audio["noise"] = noise
 
     # The windows of each segment are kept: they give its offset, the target audio gain and the drift.
@@ -573,9 +578,9 @@ def audio_engine(
                 or (not towards_end and p / sr < limit - AUDIO_WINDOW / 2)
             ):
                 break
-            v = _validate(x_src, x_dst, p, A, long, sr, int(0.02 * sr))
+            v = _validate(x_src, x_dst, p, A, long, sr, int(same * sr))
             if v is not None:
-                if v[1] > noise and abs(v[0] - A) <= OFFSET_TOLERANCE:
+                if v[1] > noise and abs(v[0] - A) <= same:
                     last_ok = t + (AUDIO_WINDOW if towards_end else -AUDIO_WINDOW)
                 else:
                     break
@@ -583,9 +588,9 @@ def audio_engine(
         if last_ok is None:
             return v1 if towards_end else v0
         if towards_end:
-            end = _precise_edge(x_src, x_dst, sr, A, max(v1, last_ok - AUDIO_WINDOW / 2), last_ok, True, cuts)
+            end = _precise_edge(x_src, x_dst, sr, A, max(v1, last_ok - AUDIO_WINDOW / 2), last_ok, True, cuts, noise_edge, same)
             return float(min(end, limit))
-        start = _precise_edge(x_src, x_dst, sr, A, min(v0, last_ok + AUDIO_WINDOW / 2), last_ok, False, cuts)
+        start = _precise_edge(x_src, x_dst, sr, A, min(v0, last_ok + AUDIO_WINDOW / 2), last_ok, False, cuts, noise_edge, same)
         return float(max(start, limit))
 
     cuts = [p.start / fps for p in getattr(target, "shots", []) if p.start > 0]
@@ -803,10 +808,13 @@ def _cut_between(x_src: np.ndarray, x_dst: np.ndarray, sr: int, a, b, A1, A2):
 
 
 def _precise_edge(
-    x_src: np.ndarray, x_dst: np.ndarray, sr: int, A, start_from, until, towards_end: bool, cuts=()
+    x_src: np.ndarray, x_dst: np.ndarray, sr: int, A, start_from, until, towards_end: bool, cuts=(),
+    noise: float = 0.0, same: float = 0.02,
 ):
     """Edge of a range that faces an unmatched range. It is validated in 2 s chunks every 0.25 s from the
-    safe part towards the edge; the last chunk that still matches leaves the true end within its 2 s. If
+    safe part towards the edge; a chunk matches if it is above the noise level of 2 s chunks in this film
+    and at the same offset (less than `same` seconds away); the last chunk that still matches leaves the
+    true end within its 2 s. If
     there is a target shot change there, the edge goes to that cut (edit changes are made at cuts);
     otherwise, to the middle of the chunk."""
     long = int(2 * sr)
@@ -821,10 +829,10 @@ def _precise_edge(
         p = int((t - 2.0) * sr) if towards_end else int(t * sr)
         if p < 0 or p + long > len(x_dst):
             break
-        v = _validate(x_src, x_dst, p, A, long, sr, int(0.02 * sr))
+        v = _validate(x_src, x_dst, p, A, long, sr, int(same * sr))
         if v is None:  # silence: does not decide, continue
             continue
-        if v[1] >= 4.0 and abs(v[0] - A) <= 0.005:
+        if v[1] > noise and abs(v[0] - A) <= same:
             last_ok, failures = t, 0
         else:
             failures += 1

@@ -356,5 +356,6 @@
  "there are no audio measurements to see it": "no hay medidas de audio para verlo",
  "  quiet moments of the source audio (its quietest 10 %): {0:.0f} dB": "  momentos callados del audio del origen (su 10 % más callado): {0:.0f} dB",
  "do not correct the drift of the source audio: by default, after syncing, if the source audio runs slightly slower or faster than the target by a constant factor (the same slope in every segment) its speed is corrected and the audio sync is repeated; if it is not constant, nothing is changed": "no corregir la deriva del audio del origen: por defecto, tras sincronizar, si el audio del origen va un poco más lento o más rápido que el destino por un factor constante (la misma pendiente en todos los segmentos) se corrige su velocidad y se repite la sincronización del audio; si no es constante, no se cambia nada",
- "  audio drift: not checked (the drift correction is turned off)": "  deriva del audio: no se comprueba (la corrección de la deriva está desactivada)"
+ "  audio drift: not checked (the drift correction is turned off)": "  deriva del audio: no se comprueba (la corrección de la deriva está desactivada)",
+ "  ... and of the 2 s chunks that place the edges of the audio outside the picture: {0:.1f}": "  ... y de los trozos de 2 s que colocan los bordes del audio fuera de la imagen: {0:.1f}"
 }
