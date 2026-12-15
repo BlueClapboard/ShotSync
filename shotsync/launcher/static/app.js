@@ -241,10 +241,14 @@ function selectedExports(){ return EXPORTS.filter(e=>OPTS[e.d] && V[e.d].on).map
 // mode 'analyse': analysis only; 'export': the selected outputs (from the saved analysis if there is one)
 function build(mode){
   const args=[], errors=[];
+  // the options of an output go in the command only if that output is chosen (none when only analysing)
+  const chosen=mode==='analyse'?[]:selectedExports();
+  const unused=new Set(EXPORTS.filter(e=>!chosen.includes(e.d)).flatMap(e=>e.opts));
   for(const d of ['source','target']){ if(!V[d]) errors.push(T(d==='source'?'The source version is missing':'The target version is missing')); else args.push(V[d]); }
   for(const d of ORDER){
     const o=OPTS[d]; if(o.positional || !isActive(d) || !isUsed(d)) continue;
     if(mode==='analyse' && OUTPUTS.includes(d)) continue;
+    if(unused.has(d)) continue;
     if(d==='analysis' || d==='analysis_only') continue;
     const v=V[d];
     switch(kindOf(o)){
