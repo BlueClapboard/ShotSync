@@ -354,5 +354,6 @@
  "  chance level of this film (what a wrong offset wins by chance in a shot): {0:.1f} matching frames": "  nivel de casualidad de esta película (lo que gana por casualidad un desfase equivocado en un plano): {0:.1f} fotogramas coincidentes",
  "  chance level of the motion in this film (what a wrong place reaches): {0:.2f}": "  nivel de casualidad del movimiento en esta película (lo que alcanza un sitio equivocado): {0:.2f}",
  "  {0} stretches moved a frame or two: the motion of the picture matches there and not at the offset of their segment": "  {0} tramos movidos uno o dos fotogramas: el movimiento de la imagen coincide ahí y no con el desfase de su segmento",
- "there are no audio measurements to see it": "no hay medidas de audio para verlo"
+ "there are no audio measurements to see it": "no hay medidas de audio para verlo",
+ "  quiet moments of the source audio (its quietest 10 %): {0:.0f} dB": "  momentos callados del audio del origen (su 10 % más callado): {0:.0f} dB"
 }

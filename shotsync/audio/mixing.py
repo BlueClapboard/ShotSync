@@ -31,8 +31,41 @@ def audio_level(x_src: np.ndarray, sr: int = 8000):
     return 10 * np.log10(e + 1e-12)
 
 
+DIGITAL_SILENCE = -119.0  # dB: frames at or below this are exact zeros (see audio_level), not noise
+
+
+SCENE_AROUND = 3.0  # s at each side of a join: the scene whose ambient sound it is compared with
+
+
+def quiet_level(level: np.ndarray) -> float:
+    """Level (dB) of the quiet moments of the film (its quietest 10 %: pauses and ambient sound), without
+    exact digital silence."""
+    x = level[level > DIGITAL_SILENCE]
+    return float(np.percentile(x, 10)) if len(x) else DIGITAL_SILENCE
+
+
+def _in_silence(level: np.ndarray, i0: int, i1: int, nv: float, quiet: float) -> bool:
+    """Is the stretch i0..i1 (10 ms frames) of the source audio, whose loudest moment is nv dB, silence?
+    Exact digital silence always is. Otherwise both: nothing in it stands out from the ambient sound of its
+    scene (it is no louder than the quiet tenth of the stretches of the same length around it) and that
+    ambient sound is quiet for this film (pauses, room tone; not music or continuous dialogue)."""
+    if nv <= DIGITAL_SILENCE:
+        return True
+    if nv > quiet:
+        return False
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    n = max(1, i1 - i0)
+    k = int(SCENE_AROUND * 100)
+    around = level[max(0, i0 - k) : i1 + k]
+    if len(around) <= n:
+        return False
+    return nv <= float(np.percentile(sliding_window_view(around, n).max(axis=1), 10))
+
+
 def splice_at_silence(
-    left, right, level, args: argparse.Namespace, left_limit, right_limit, fps: float | None = None
+    left, right, level, args: argparse.Namespace, left_limit, right_limit, fps: float | None = None,
+    quiet: float | None = None,
 ):
     """Small gap between two segments: instead of using the target audio, the source audio is spliced at the
     nearby point where the stretch that has to be repeated (if the source is missing frames) or skipped
@@ -44,7 +77,6 @@ def splice_at_silence(
     if a1 <= a0:
         return None
     best = None
-    floor_level = np.percentile(level, 10)  # "silence" level of this film (noise floor)
     # with fps, only on frame boundaries: so the project cut (which is frame-based) falls on the same point
     candidates = (
         np.arange(np.ceil(a0 * fps - 1e-9), np.floor(a1 * fps + 1e-9) + 1) / fps
@@ -61,12 +93,13 @@ def splice_at_silence(
         far = max(0.0, e - P, P - b)  # how far it is from the gap
         points = nv + 3.0 * far  # prefer quiet, and on a tie, near
         if best is None or points < best[0]:
-            best = (points, float(P), nv)
+            best = (points, float(P), nv, i0, i1)
     if best is None:
         return None
-    _, P, nv = best
-    # silence = close to the film's noise floor AND low in absolute terms
-    return P, nv, nv <= floor_level + 10 and nv <= -45
+    _, P, nv, i0, i1 = best
+    if quiet is None:
+        quiet = quiet_level(level)
+    return P, nv, _in_silence(level, i0, i1, nv, quiet)
 
 
 def splice_joins(segs: list, args: argparse.Namespace, x_src: np.ndarray, fps: float):
@@ -77,6 +110,8 @@ def splice_joins(segs: list, args: argparse.Namespace, x_src: np.ndarray, fps: f
     if x_src is None:
         return segs
     level = audio_level(x_src)
+    quiet = quiet_level(level)
+    log.info(_t("  quiet moments of the source audio (its quietest 10 %): {0:.0f} dB").format(quiet))
     segs = sorted(segs, key=lambda g: g.start)
     MAX = args.splice_max + 0.5 / fps
     state.run.splices.clear()
@@ -88,7 +123,7 @@ def splice_joins(segs: list, args: argparse.Namespace, x_src: np.ndarray, fps: f
             continue  # a real gap: covered with target audio
         if gap_item <= 1e-6 and abs(D) < 0.0005:
             continue  # continuous audio: nothing to splice
-        r = splice_at_silence(left, right, level, args, left.start + 0.05, right.end - 0.05, fps)
+        r = splice_at_silence(left, right, level, args, left.start + 0.05, right.end - 0.05, fps, quiet)
         if r:
             P, nv, silence = r
             left.end = right.start = P
