@@ -219,12 +219,21 @@ def program_options(language: str = "en") -> list:
     return out
 
 
+def console_python() -> str:
+    """The Python for the programs the window starts (analysis, dialogs): python.exe next to pythonw.exe when
+    the window was started without a console (its children would otherwise open console windows)."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").is_file():
+        return str(exe.with_name("python.exe"))
+    return sys.executable
+
+
 def _dialog(code: str, *arguments: str, language: str = "en") -> str:
     """Native file dialog (Windows/macOS/Linux) with tkinter, in a separate process."""
     # the dialog writes the path in UTF-8 (on Windows, without this, it comes out in the console code page
     # and accented characters arrive broken)
     r = subprocess.run(
-        [sys.executable, "-c", code, *arguments],
+        [console_python(), "-c", code, *arguments],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -563,7 +572,7 @@ class Handler(BaseHTTPRequestHandler):
                     {
                         "options": program_options(language),
                         "program": str(PACKAGE_DIR),
-                        "python": sys.executable,
+                        "python": console_python(),
                     }
                 )
             elif u.path == "/api/program_texts":
@@ -648,7 +657,7 @@ class Handler(BaseHTTPRequestHandler):
                             {"ok": False, "error": tr("Video not found: {0}", language).format(x)}
                         )
                 cwd = str(Path(videos[-1]).parent) if videos else None
-                ok = start_job([sys.executable, "-u", str(PACKAGE_DIR)] + args, cwd)
+                ok = start_job([console_python(), "-u", str(PACKAGE_DIR)] + args, cwd)
                 self._json({"ok": ok, "error": None if ok else tr("a process is already running", language)})
             elif u.path == "/api/play":
                 r = PREVIEW.play(

@@ -8,6 +8,7 @@ the preview the server calls this module (server.PREVIEW) instead of an external
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 
@@ -290,11 +291,19 @@ class Page(QWebEnginePage):
 def run(url: str, set_preview) -> int:
     """Opens the program window on the launcher page; set_preview(obj) makes the server use the preview
     window. Returns when the window is closed."""
+    if os.name == "nt":  # its own entry in the taskbar, with its icon (not grouped with Python's)
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ShotSync.ShotSync")
+        except (AttributeError, OSError):
+            pass
     app = QApplication.instance() or QApplication([])
     app.setApplicationName("ShotSync")
-    icon = Path(__file__).parent / "static" / "icon.png"
+    static = Path(__file__).parent / "static"
+    icon = static / ("icon.ico" if os.name == "nt" else "icon.png")
     if icon.is_file():
-        app.setWindowIcon(QIcon(str(icon)))
+        app.setWindowIcon(QIcon(str(icon)))  # every window of the program: main, preview, editor
     win = QMainWindow()
     win.setWindowTitle("ShotSync")
     win.setStyleSheet("QMainWindow { background:#15171b; }")
