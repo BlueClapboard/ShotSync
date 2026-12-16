@@ -4,12 +4,16 @@
 // they are needed and the waveforms come from the audio the analysis keeps next to each video.
 const ED={data:null, a:0, b:0, sel:null, wave:{source:null, target:null}, tiles:new Map(), drag:null, hover:null, on:false, key:'',
   model:null, undo:[], redo:[], dirty:false, edge:null, match:null, tool:'select', cutAt:null};
-// the cut tool's cursor (scissors), the same on every system
-const ED_CUT_CURSOR=`url("data:image/svg+xml,${encodeURIComponent('<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'24\' height=\'24\' viewBox=\'0 0 24 24\'><g fill=\'none\' stroke=\'black\' stroke-width=\'3.5\'><circle cx=\'6\' cy=\'18\' r=\'3\'/><circle cx=\'18\' cy=\'18\' r=\'3\'/><path d=\'M8 16 L16 4 M16 16 L8 4\'/></g><g fill=\'none\' stroke=\'white\' stroke-width=\'1.6\'><circle cx=\'6\' cy=\'18\' r=\'3\'/><circle cx=\'18\' cy=\'18\' r=\'3\'/><path d=\'M8 16 L16 4 M16 16 L8 4\'/></g></svg>')}") 12 10, crosshair`;
+// the tools' drawings, the same on every system: a razor blade (cut tool: button and cursor, its point on
+// the cut line drawn under it) and the trim cursor of the edges (two bars with arrows)
+const ED_BLADE="<g transform='rotate(45 12 12)'><path d='M3.2 6.5h17.6c.5 0 .9.4.9.9v2.6a2 2 0 0 0 0 4v2.6c0 .5-.4.9-.9.9H3.2c-.5 0-.9-.4-.9-.9V14a2 2 0 0 0 0-4V7.4c0-.5.4-.9.9-.9z' fill='#fff' stroke='#111' stroke-width='1.1'/><path d='M3.6 8.1h16.8M3.6 15.9h16.8' stroke='#9aa1ad' stroke-width='.6'/><path d='M6.6 12h10.8' stroke='#111' stroke-width='1.5' stroke-linecap='round'/><circle cx='12' cy='12' r='1.5' fill='#111'/><path d='M6 10.6 7.4 12 6 13.4 4.6 12zM18 10.6 19.4 12 18 13.4 16.6 12z' fill='#111'/></g>";
+const edSvgCursor=(svg, x, y, fallback)=>`url("data:image/svg+xml,${encodeURIComponent(svg)}") ${x} ${y}, ${fallback}`;
+const ED_CUT_CURSOR=edSvgCursor(`<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><svg x='7' y='2' width='18' height='18' viewBox='0 0 24 24'>${ED_BLADE}</svg></svg>`, 16, 21, 'crosshair');
+const ED_TRIM_CURSOR=edSvgCursor(`<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><g transform='translate(16 16) scale(.62) translate(-16 -16)' fill='none' stroke-linecap='round' stroke-linejoin='round'><path stroke='#111' stroke-width='5' d='M14 8v16M18 8v16M11 16H4m0 0 3-3m-3 3 3 3M21 16h7m0 0-3-3m3 3-3 3'/><path stroke='#fff' stroke-width='2.4' d='M14 8v16M18 8v16M11 16H4m0 0 3-3m-3 3 3 3M21 16h7m0 0-3-3m3 3-3 3'/></g></svg>`, 16, 16, 'ew-resize');
 const ED_MARKER_COLORS=['#f2c94c','#e46a6a','#5fc48a','#5aa2ff','#c084fc','#f0f0f0'];
 const ED_LABEL=112, ED_RULER=22, ED_GAP=6;
 const ED_TRACKS=[['frames','Frames',62],['picture','Picture',34],['source','Source audio',96],['target','Target audio',96]];
-const ED_COLORS={ok:'#3b7a57', srcaudio:'#2a4a3a', targetaudio:'#2c5d8f', unverified:'#b84a4a', diff:'#b89a3a', segA:'#5d6fa8', segB:'#4a5a8c'};
+const ED_COLORS={ok:'#3b7a57', srcaudio:'#2a4a3a', targetaudio:'#2c5d8f', unverified:'#ef5a52', diff:'#f0c93a', segA:'#5d6fa8', segB:'#4a5a8c'};
 
 function edCanvas(){ return $('ed-canvas'); }
 function edWidth(){ return edCanvas().clientWidth - ED_LABEL - 8; }
@@ -142,15 +146,24 @@ function edPicture(g, r){
     const x0=edX(a), x1=edX(b);
     g.fillStyle=ED_COLORS.ok; g.fillRect(x0, r.y, Math.max(x1-x0,1), r.h);
   });
-  for(const [a,b] of D.differences){ if(!on(a,b)) continue; const x0=edX(a), x1=edX(Math.max(b,a+0.04)); g.fillStyle=ED_COLORS.diff; g.fillRect(x0, r.y, Math.max(x1-x0,2), r.h); }
-  for(const [a,b] of edUnverified()){ if(!on(a,b)) continue; const x0=edX(a), x1=edX(b); g.fillStyle=ED_COLORS.unverified; g.fillRect(x0, r.y, Math.max(x1-x0,2), r.h); }
+  // the differences and the ranges not confirmed: as long as they last (at least one whole pixel, on whole
+  // pixels so that they do not mix with the green), over the lines between segments; where one of them is
+  // on the boundary between two segments, that line is not drawn (the mark already shows the change)
+  const marks=[];
+  for(const [a,b] of D.differences) marks.push([a, Math.max(b,a+0.04), ED_COLORS.diff]);
+  for(const [a,b] of edUnverified()) marks.push([a, b, ED_COLORS.unverified]);
+  const px=t=>Math.round(edX(t)), spans=marks.filter(([a,b])=>on(a,b)).map(([a,b,c])=>{ const x0=px(a); return [x0, Math.max(px(b), x0+1), c]; });
+  D.segments.forEach(([a,b],i)=>{
+    if(!on(a,b)) return;
+    const x=px(a); if(spans.some(([x0,x1])=>x>=x0-1 && x<=x1)) return;
+    g.fillStyle='rgba(0,0,0,.55)'; g.fillRect(x, r.y, 1, r.h);
+  });
+  for(const [x0,x1,c] of spans){ g.fillStyle=c; g.fillRect(x0, r.y, x1-x0, r.h); }
   D.segments.forEach(([a,b,off],i)=>{
     if(!on(a,b)) return;
     const x0=edX(a), x1=edX(b);
-    g.fillStyle='rgba(0,0,0,.55)'; g.fillRect(Math.round(x0), r.y, 1, r.h);
     if(D.segments_edited[i]){ g.fillStyle='#f2f2f2'; g.fillRect(x0, r.y, Math.max(x1-x0,1), 3); }
-    const info=D.segments_info[i]||[];
-    const label=`${i+1} · ${(off>=0?'+':'')+off.toFixed(3)} s`+(x1-x0>220 && info[0]!=null?` · ${(info[0]>=0?'+':'')+Math.round(info[0]*100)/100} ${T('fr')}`:'');
+    const label=`${i+1}`;   // the number only: the offset in its tooltip and when it is selected
     if(x1-x0>g.measureText(label).width+10){ g.fillStyle='#ffffff'; g.fillText(label, Math.max(x0, ED_LABEL)+6, r.y+r.h/2); }
   });
 }
@@ -219,6 +232,15 @@ function edSourceAudio(g, r){
     // the source audio of this clip: target time t is source time (t - A), in the timeline of its audio
     if(w){ const k=D.audio_speed/(w.speed||D.audio_speed); edWave(g, r, w, Math.max(a,ED.a), Math.min(b,ED.b), t=>(t-A)*k, 'rgba(230,240,235,.72)', D.audio_gain[i]); }
     g.fillStyle='rgba(0,0,0,.45)'; g.fillRect(x0, r.y, 1, r.h);   // the edges of each clip
+    // over each part of the clip: how far its audio is from the picture of the segment under it
+    for(const [s0,s1,off] of D.segments){
+      const p0=Math.max(a,s0,ED.a), p1=Math.min(b,s1,ED.b); if(p1<=p0) continue;
+      const d=(A-off)*1000, txt=Math.abs(d)<0.05 ? '0 ms' : `${d>0?'+':'−'}${Math.abs(d).toFixed(1)} ms`;
+      const tw=g.measureText(txt).width, q0=Math.max(edX(p0), ED_LABEL);
+      if(edX(p1)-q0<tw+14) continue;
+      g.fillStyle='rgba(21,23,27,.72)'; edRound(g, q0+4, r.y+5, tw+10, 17, 3); g.fill();
+      g.fillStyle='#ffffff'; g.fillText(txt, q0+9, r.y+13.5);
+    }
   }
   if(D.duration-pos>0.02 && pos<ED.b){ g.fillStyle=ED_COLORS.targetaudio; g.fillRect(edX(pos), r.y, edX(D.duration)-edX(pos), r.h); }
   if(!w){ g.fillStyle='#9aa1ad'; g.fillText(T('No saved audio to draw the waveform (analyse again).'), ED_LABEL+10, r.y+r.h-10); }
@@ -265,12 +287,14 @@ function edEdgeLine(g, rows){
 }
 function edLines(g, rows){
   const top=ED_RULER, bottom=rows.height-ED_GAP;
-  if(ED.cutAt){   // the cut tool: where the click would cut
+  if(ED.cutAt){   // the cut tool: where the click would cut, under the blade (solid on the track that is cut)
     const r=ED.cutAt.kind==='segment'?rows.picture:rows.source, x=Math.round(edX(ED.cutAt.t))+0.5;
-    g.fillStyle='#ff5a5a'; g.fillRect(x-1, r.y-4, 2, r.h+8);
+    g.strokeStyle='rgba(255,255,255,.8)'; g.lineWidth=1; g.setLineDash([4,3]);
+    g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke(); g.setLineDash([]);
+    g.fillStyle='#ffffff'; g.fillRect(x-1, r.y-3, 2, r.h+6);
   }
   const line=(t,color,w)=>{ if(t==null || t<ED.a || t>ED.b) return; const x=Math.round(edX(t))+0.5; g.fillStyle=color; g.fillRect(x-w/2, top, w, bottom-top); };
-  line(ED.hover, 'rgba(255,255,255,.55)', 1);
+  if(!ED.cutAt) line(ED.hover, 'rgba(255,255,255,.55)', 1);
   line(ED.pos, '#f2c94c', 2);
 }
 function edInfo(){
@@ -325,22 +349,19 @@ function edSetup(){
     if(ED.drag){
       const dx=x-ED.drag.x; if(Math.abs(dx)>3) ED.drag.moved=true;
       if(ED.drag.moved && ED.drag.marker){ ED.drag.marker.t=Math.max(0, Math.min(ED.data.duration, edSnap(edT(x), {obj:null}))); edDraw(); c.style.cursor='ew-resize'; }
-      else if(ED.drag.moved && ED.drag.edge){ edMoveEdge(ED.drag.edge, edSnap(edT(x), ED.drag.edge)); c.style.cursor='ew-resize'; }
+      else if(ED.drag.moved && ED.drag.edge){ edMoveEdge(ED.drag.edge, edSnap(edT(x), ED.drag.edge)); c.style.cursor=ED_TRIM_CURSOR; }
       else if(ED.drag.moved){ const span=ED.b-ED.a; let a=ED.drag.a-dx/edWidth()*span; a=Math.max(0,Math.min(ED.data.duration-span,a)); ED.a=a; ED.b=a+span; c.style.cursor='grabbing'; }
     }
-    const inside=x>=ED_LABEL && x<=rect.width-8 && y>=0 && y<=rect.height;
+    ED.mouse={x, y};
+    const inside=edInside(x, y);
     ED.hover=inside?edT(x):null;
     if(!ED.drag){ const tip=inside?edHoverText(x,y):''; if(c.title!==tip) c.title=tip; }
-    if(!ED.drag){
-      ED.edge = inside && ED.tool!=='cut' ? edEdgeAt(x,y) : null;
-      ED.cutAt = inside && ED.tool==='cut' ? edCutTarget(x,y) : null;
-      c.style.cursor = edMarkerAt(x,y) ? 'pointer' : ED.edge ? 'ew-resize' : ED.tool==='cut' && inside ? ED_CUT_CURSOR : (inside?'crosshair':'default');
-    }
+    if(!ED.drag) edCursor();
     edDraw();
   });
   window.addEventListener('mouseup', e=>{
     if(!ED.drag) return;
-    const d=ED.drag; ED.drag=null; c.style.cursor='crosshair';
+    const d=ED.drag; ED.drag=null; edCursor();
     if(d.marker){
       if(d.moved){ if(JSON.stringify(d.before)!==JSON.stringify(edSnapshot())){ ED.undo.push(d.before); ED.redo=[]; edChanged(); } }
       else{ ED.sel={kind:'marker', obj:d.marker}; edSeek(d.marker.t); }
@@ -368,7 +389,7 @@ function edSetup(){
     if(mk){ ED.sel={kind:'marker', obj:mk}; ED.tools=''; edInfo(); const inp=document.querySelector('#ed-marker-text'); if(inp){ inp.focus(); inp.select(); } return; }
     if(ED.tool==='cut') return;
     if(ED.data && e.offsetX>=ED_LABEL){ const t=edFrame(edT(e.offsetX)); ED.pos=t; edCmd({cmd:'play', t}); } });
-  c.addEventListener('mouseleave', ()=>{ ED.hover=null; edDraw(); });
+  c.addEventListener('mouseleave', ()=>{ ED.hover=null; ED.mouse=null; ED.cutAt=null; ED.edge=null; edDraw(); });
   $('ed-zoom-in').onclick=()=>edZoom(0.5);
   $('ed-zoom-out').onclick=()=>edZoom(2);
   $('ed-zoom-all').onclick=()=>{ if(ED.data){ ED.a=0; ED.b=ED.data.duration; edDraw(); } };
@@ -699,7 +720,18 @@ function edCutTarget(x, y){
 function edSetTool(tool){
   ED.tool=tool; ED.cutAt=null; ED.edge=null;
   document.querySelectorAll('#ed-tool button').forEach(b=>b.classList.toggle('sel', b.dataset.tool===tool));
+  edCursor();   // at once, where the mouse already is (without waiting for it to move)
   edDraw();
+}
+function edInside(x, y){ const c=edCanvas(); return x>=ED_LABEL && x<=c.clientWidth-8 && y>=0 && y<=c.clientHeight; }
+// the cursor and what the tool would do at the mouse: the edge to drag, or where the cut tool would cut
+function edCursor(){
+  const c=edCanvas(), m=ED.mouse;
+  if(!m || !ED.data){ c.style.cursor='default'; return; }
+  const inside=edInside(m.x, m.y);
+  ED.edge = inside && ED.tool!=='cut' ? edEdgeAt(m.x, m.y) : null;
+  ED.cutAt = inside && ED.tool==='cut' ? edCutTarget(m.x, m.y) : null;
+  c.style.cursor = edMarkerAt(m.x, m.y) ? 'pointer' : ED.edge ? ED_TRIM_CURSOR : ED.tool==='cut' && inside ? ED_CUT_CURSOR : 'default';
 }
 // next or previous item of the same track (Tab / Shift+Tab)
 function edNextItem(dir){

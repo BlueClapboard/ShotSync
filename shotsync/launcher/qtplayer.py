@@ -38,8 +38,8 @@ CHUNK = BYTES_PER_SECOND // 25
 HIDDEN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW: no console window for ffmpeg on Windows
 
 # the colours of the page (launcher/static/style.css)
-COLORS = {"ok": "#3b7a57", "image": "#8a5cc4", "unverified": "#b84a4a", "targetaudio": "#2c5d8f",
-          "srcaudio": "#2a4a3a", "diff": "#b89a3a"}  # fmt: skip
+COLORS = {"ok": "#3b7a57", "image": "#8a5cc4", "unverified": "#ef5a52", "targetaudio": "#2c5d8f",
+          "srcaudio": "#2a4a3a", "diff": "#f0c93a"}  # fmt: skip
 STYLE = """
 #player { background:#15171b; color:#e6e8ec; }
 #panel { background:#1c1f25; border:1px solid #2c313a; border-radius:10px; }

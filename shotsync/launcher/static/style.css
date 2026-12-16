@@ -1,7 +1,7 @@
 :root{
   --bg:#15171b; --panel:#1c1f25; --panel2:#232831; --border:#2c313a; --text:#e6e8ec; --muted:#9aa1ad;
-  --source:#e8912d; --target:#3d8fd6; --accent:#2f6fd0; --ok:#3b7a57; --image:#8a5cc4; --unverified:#b84a4a;
-  --targetaudio:#2c5d8f; --srcaudio:#2a4a3a; --diff:#b89a3a; --bad:#e46a6a; --warn:#e8d44d; --good:#5fc48a;
+  --source:#e8912d; --target:#3d8fd6; --accent:#2f6fd0; --ok:#3b7a57; --image:#8a5cc4; --unverified:#ef5a52;
+  --targetaudio:#2c5d8f; --srcaudio:#2a4a3a; --diff:#f0c93a; --bad:#e46a6a; --warn:#e8d44d; --good:#5fc48a;
 }
 *{box-sizing:border-box}
 :root{color-scheme:dark}
@@ -150,14 +150,15 @@ aside#export{flex:none;width:340px;min-height:0;padding:16px 20px 20px;display:f
 #ed-dirty{font-size:12.5px;color:#e0b85a;white-space:nowrap}
 #ed-dirty[hidden]{display:none}
 #ed-undo,#ed-redo{padding:4px 10px;font-size:15px}
-#ed-tool button{font-size:14px;padding:3px 11px}
+#ed-tool button{padding:4px 10px;height:30px;display:inline-flex;align-items:center;justify-content:center}
+#ed-tool button svg{display:block}
 #ed-marker-text{width:220px;padding:3px 8px;font-size:12px}
 #ed-gain{width:58px;padding:3px 6px;font-size:12px}
 .ed-fade{width:62px;padding:3px 6px;font-size:12px}
 .ed-swatch{width:18px;height:18px;padding:0!important;border-radius:50%;border:2px solid transparent}
 .ed-swatch.sel{border-color:#fff}
 #editor-view{flex:0 0 auto;overflow:hidden;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 12px 4px}
-#ed-canvas{display:block;width:100%;cursor:crosshair}
+#ed-canvas{display:block;width:100%;cursor:default}
 .ed-legend{padding:8px 0 6px 112px}
 .sw.hatch{background:repeating-linear-gradient(135deg,#25382d 0 3px,#4d6457 3px 4px)}
 .sw.edited{background:var(--srcaudio);border-top:3px solid #f2f2f2;box-sizing:border-box}
