@@ -116,7 +116,7 @@ const ES={
  "Input": "Entrada",
  "language": "idioma",
  "Preview": "Previsualizar",
- "Plays the synced film in ffplay from the original files (nothing is generated), from the marker. Click on the bar to place the marker.": "Reproduce la película sincronizada en ffplay a partir de los ficheros originales (no se genera nada), desde el marcador. Haz clic en la barra para poner el marcador.",
+ "Plays the synced film in the preview window from the original files (nothing is generated), from the marker. Click on the bar to place the marker.": "Reproduce la película sincronizada en la ventana de previsualización a partir de los ficheros originales (no se genera nada), desde el marcador. Haz clic en la barra para poner el marcador.",
  "Back 10 s": "Atrás 10 s",
  "Forward 10 s": "Adelante 10 s",
  "Forward 1 min": "Adelante 1 min",

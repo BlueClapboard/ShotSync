@@ -1,0 +1,448 @@
+"""The preview window: plays the synced film from the ORIGINAL files, in the program's own window.
+
+Nothing is exported or written (only the small text file with the audio graph, in the system temporary
+folder, while it plays):
+- picture: ffmpeg decodes the target from the chosen time and sends the frames, scaled to the window,
+  through a pipe;
+- sound: ffmpeg plays the audio graph of player.build_graph (the source audio of each range at its offset,
+  with the speed and pitch correction, and the target audio or silence where the source audio does not
+  cover the film) and sends the samples through another pipe;
+- the sound is the clock: each frame is shown when the sound reaches its time.
+
+Under the picture, the two lanes of the Sync panel of the page (picture and audio), with the playhead:
+clicking or dragging on them moves the playback. The preview does not do the fine work of the export
+(loudness of the target audio in each gap, joins moved to the quietest point, crossfades): it is for
+checking the sync.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import QByteArray, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
+from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
+
+from . import player as graphs
+
+SR = 48000
+BYTES_PER_SECOND = SR * 2 * 2  # 16-bit stereo
+CHUNK = BYTES_PER_SECOND // 25
+HIDDEN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW: no console window for ffmpeg on Windows
+
+# the colours of the page (launcher/static/style.css)
+COLORS = {"ok": "#3b7a57", "image": "#8a5cc4", "unverified": "#b84a4a", "targetaudio": "#2c5d8f",
+          "srcaudio": "#2a4a3a", "diff": "#b89a3a"}  # fmt: skip
+STYLE = """
+#player { background:#15171b; color:#e6e8ec; }
+#panel { background:#1c1f25; border:1px solid #2c313a; border-radius:10px; }
+QPushButton { color:#e6e8ec; background:#232831; border:1px solid #363c47; border-radius:8px; padding:5px 12px; }
+QPushButton:hover { border-color:#566070; }
+QPushButton#primary { background:#2f6fd0; border-color:#2f6fd0; color:#fff; font-weight:600; }
+QLabel#time { color:#e6e8ec; font-family:Consolas, Menlo, "DejaVu Sans Mono", monospace; font-size:14px; }
+QLabel#info { color:#9aa1ad; font-size:12px; }
+QToolTip { color:#e6e8ec; background:#232831; border:1px solid #363c47; }
+"""
+TEXTS_ES = {
+    "Picture": "Imagen",
+    "Audio": "Audio",
+    "offset": "desfase",
+    "Missing from the source": "Falta en el origen",
+    "Extra in the source": "Sobra en el origen",
+    "Repeated frames in the source": "Fotogramas repetidos en el origen",
+    "Replaced": "Sustituido",
+    "Picture not confirmed": "Imagen sin confirmar",
+    "Source audio, validated by the waveform": "Audio del origen, validado por forma de onda",
+    "Source audio, not validated by the waveform": "Audio del origen, sin validar por forma de onda",
+    "Target audio": "Audio del destino",
+    "Back 10 s (←)": "Atrás 10 s (←)",
+    "Previous frame (,)": "Fotograma anterior (,)",
+    "Play / pause (space)": "Reproducir / pausa (espacio)",
+    "Next frame (.)": "Fotograma siguiente (.)",
+    "Forward 10 s (→)": "Adelante 10 s (→)",
+    "Forward 1 min (↑)": "Adelante 1 min (↑)",
+    "{0} frames · {1} skipped": "{0} fotogramas · {1} saltados",
+}
+DIFF_KINDS = {"missing_from_source": "Missing from the source", "extra_in_source": "Extra in the source",
+              "repeated_in_source": "Repeated frames in the source", "replaced": "Replaced"}  # fmt: skip
+
+
+def tc(t: float) -> str:
+    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:06.3f}"
+
+
+def sync_lanes(d: dict, T) -> tuple:
+    """The analysis as the Sync panel of the page draws it (the same rules as renderTimeline in app.js):
+    (duration, picture bars, audio bars), each bar (start, end, colour class, text)."""
+    fps = float(d["target"]["fps"])
+    D = d["target"]["frames"] / fps
+    segs = [(t["target_start"], t["target_end"], t["offset_seconds"]) for t in d["segments"]]
+    diffs = [(x["n0"] / fps, (x["n0"] + max(x["frames_dst"], 0)) / fps, x["kind"]) for x in d["differences"]]
+    audio = sorted((g["start"], g["end"], g["measured"], g["A"]) for g in d.get("audio", []))
+    pic = [(a, b, "ok", f"{tc(a)} – {tc(b)} · {T('offset')} {off:.3f} s") for a, b, off in segs]
+    for a, b, k in diffs:
+        b = max(b, a + 0.04)
+        pic.append((a, b, "diff", f"{tc(a)} – {tc(b)} · {T(DIFF_KINDS.get(k, k))}"))
+    pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Picture not confirmed')}") for a, b, m, _ in audio if m == "unverified"]
+
+    def validated(a, b):  # a clip in a segment whose audio the waveform validated (validatedClip in app.js)
+        mid = (a + b) / 2
+        seg = next((x for x in segs if x[0] <= mid <= x[1]), None)
+        return seg is not None and any(m == "waveform" and x0 < seg[1] and x1 > seg[0] for x0, x1, m, _ in audio)
+
+    label = {"ok": "Source audio, validated by the waveform", "srcaudio": "Source audio, not validated by the waveform",
+             "targetaudio": "Target audio"}  # fmt: skip
+    aud, pos = [], 0.0
+    for a, b, m, A in audio:
+        if a - pos > 0.02:
+            aud.append((pos, a, "targetaudio", T(label["targetaudio"])))
+        cls = "ok" if (m == "waveform" or validated(a, b)) else "srcaudio"
+        aud.append((a, b, cls, f"{tc(a)} – {tc(b)} · {T(label[cls])} · {T('offset')} {A:.3f} s"))
+        pos = max(pos, b)
+    if D - pos > 0.02:
+        aud.append((pos, D, "targetaudio", T(label["targetaudio"])))
+    return D, pic, aud
+
+
+class SyncBar(QWidget):
+    """The two lanes of the Sync panel (picture and audio) with the playhead: click or drag to move."""
+
+    LANE, GAP, LABEL = 28, 6, 64
+
+    def __init__(self, d: dict, T, on_seek):
+        super().__init__()
+        self.T = T
+        self.D, self.pic, self.aud = sync_lanes(d, T)
+        self.on_seek, self.pos, self.dragging = on_seek, 0.0, False
+        self.setFixedHeight(2 * self.LANE + self.GAP)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def _x(self, t: float) -> float:
+        x0 = self.LABEL + 10
+        return x0 + (self.width() - x0) * max(0.0, min(1.0, t / self.D))
+
+    def _t(self, x: float) -> float:
+        x0 = self.LABEL + 10
+        return max(0.0, min(self.D, (x - x0) / max(1, self.width() - x0) * self.D))
+
+    def set_pos(self, t: float) -> None:
+        self.pos = t
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        f = p.font()
+        f.setPointSizeF(8.5)
+        p.setFont(f)
+        x0 = self.LABEL + 10
+        for row, (name, bars) in enumerate(((self.T("Picture"), self.pic), (self.T("Audio"), self.aud))):
+            y = row * (self.LANE + self.GAP)
+            p.setPen(QColor("#9aa1ad"))
+            p.drawText(0, y, self.LABEL, self.LANE, Qt.AlignVCenter | Qt.AlignLeft, name)
+            path = QPainterPath()
+            path.addRoundedRect(x0, y, self.width() - x0, self.LANE, 6, 6)
+            p.save()
+            p.setClipPath(path)
+            p.fillPath(path, QColor("#262b33"))
+            for a, b, cls, _ in bars:
+                xa, xb = self._x(a), self._x(b)
+                p.fillRect(QRectF(xa, y, max(xb - xa, 1.0), self.LANE), QColor(COLORS[cls]))
+            p.restore()
+        p.fillRect(QRectF(self._x(self.pos) - 1, 0, 2, self.height()), QColor("#f2c94c"))
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and e.position().x() > self.LABEL:
+            self.dragging = True
+            self.set_pos(self._t(e.position().x()))
+
+    def mouseMoveEvent(self, e):
+        x, y = e.position().x(), e.position().y()
+        if self.dragging:
+            self.set_pos(self._t(x))
+            return
+        t = self._t(x)
+        bars = self.pic if y < self.LANE + self.GAP / 2 else self.aud
+        tip = next((text for a, b, _, text in reversed(bars) if a <= t <= b), "") if x > self.LABEL else ""
+        QToolTip.showText(e.globalPosition().toPoint(), tip, self)
+
+    def mouseReleaseEvent(self, _):
+        if self.dragging:
+            self.dragging = False
+            self.on_seek(self.pos)
+
+
+class Picture(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.image = None
+        self.setMinimumSize(320, 180)
+
+    def show_frame(self, image: QImage) -> None:
+        self.image = image
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#0d0f12"))
+        if self.image is not None:
+            img = self.image.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            p.drawImage((self.width() - img.width()) // 2, (self.height() - img.height()) // 2, img)
+
+
+class Player(QWidget):
+    """Picture, Sync lanes and controls. Its position (pos) and whether it is open (running) are read by
+    the launcher server for the playhead of the page."""
+
+    def __init__(self, d: dict, source: str, target: str, keep_pitch: bool, silent_gaps: bool, language: str):
+        super().__init__()
+        self.T = (lambda s: TEXTS_ES.get(s, s)) if language == "es" else (lambda s: s)
+        self.d, self.source, self.target = d, source, target
+        self.keep_pitch, self.silent_gaps = keep_pitch, silent_gaps
+        self.fps = float(d["target"]["fps"])
+        self.total = d["target"]["frames"] / self.fps
+        self.setObjectName("player")
+        self.setAttribute(Qt.WA_StyledBackground)
+        self.setStyleSheet(STYLE)
+        self.picture = Picture()
+        self.time = QLabel()
+        self.time.setObjectName("time")
+        self.info = QLabel()
+        self.info.setObjectName("info")
+        self.bar = SyncBar(d, self.T, self.seek)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        for text, tip, fn, primary in (
+            ("−10 s", "Back 10 s (←)", lambda: self.seek(self.now() - 10), False),
+            ("◀ 1", "Previous frame (,)", lambda: self.step(-1), False),
+            ("▶", "Play / pause (space)", self.toggle, True),
+            ("1 ▶", "Next frame (.)", lambda: self.step(1), False),
+            ("+10 s", "Forward 10 s (→)", lambda: self.seek(self.now() + 10), False),
+            ("+1 min", "Forward 1 min (↑)", lambda: self.seek(self.now() + 60), False),
+        ):
+            b = QPushButton(text)
+            b.setToolTip(self.T(tip))
+            b.clicked.connect(fn)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setCursor(Qt.PointingHandCursor)
+            if primary:
+                b.setObjectName("primary")
+                b.setFixedWidth(56)
+                self.play_button = b
+            buttons.addWidget(b)
+        buttons.addSpacing(10)
+        buttons.addWidget(self.time)
+        buttons.addStretch(1)
+        buttons.addWidget(self.info)
+        panel = QFrame()
+        panel.setObjectName("panel")
+        inner = QVBoxLayout(panel)
+        inner.setContentsMargins(12, 12, 12, 12)
+        inner.setSpacing(10)
+        inner.addWidget(self.picture, 1)
+        inner.addWidget(self.bar)
+        inner.addLayout(buttons)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.addWidget(panel)
+        self.setFocusPolicy(Qt.StrongFocus)
+        fmt = QAudioFormat()
+        fmt.setSampleRate(SR)
+        fmt.setChannelCount(2)
+        fmt.setSampleFormat(QAudioFormat.Int16)
+        self.fmt = fmt
+        self.procs, self.sink, self.dev, self.size = [], None, None, None
+        self.frames = queue.Queue(maxsize=48)
+        self.audio = queue.Queue(maxsize=200)
+        self.gen, self.paused, self.t0, self.paused_at, self.graph_end = 0, False, 0.0, 0.0, None
+        self.shown = self.dropped = 0
+        self.pos = 0.0
+
+    # --- the two ffmpeg processes
+
+    def stop(self) -> None:
+        self.gen += 1
+        for p in self.procs:
+            try:
+                p.kill()
+            except OSError:
+                pass
+        self.procs = []
+        if self.sink is not None:
+            self.sink.stop()
+            self.sink = None
+        for q in (self.frames, self.audio):
+            while not q.empty():
+                q.get_nowait()
+
+    def _frame_size(self) -> tuple:
+        if self.size is None:
+            r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                "stream=width,height,sample_aspect_ratio", "-of", "json", self.target],
+                               capture_output=True, text=True, creationflags=HIDDEN, check=False)  # fmt: skip
+            s = json.loads(r.stdout or "{}").get("streams", [{}])[0]
+            sar = s.get("sample_aspect_ratio", "1:1")
+            num, den = (int(x) for x in sar.split(":")) if ":" in sar and not sar.startswith("0") else (1, 1)
+            w = 1280
+            h = int(round(w * s.get("height", 720) / (s.get("width", 1280) * num / den) / 2) * 2)
+            self.size = (w, h)
+        return self.size
+
+    def start(self, t: float) -> None:
+        """Plays (or, paused, shows the frame) from target time t."""
+        self.stop()
+        t = max(0.0, min(t, self.total - 0.5))
+        self.t0 = self.paused_at = self.pos = t
+        if self.paused:
+            self.show_still(t)
+            return
+        gen = self.gen
+        graph, self.graph_end = graphs.build_graph(self.d, self.source, self.target, t, self.keep_pitch, self.silent_gaps)
+        lines = [x for x in graph.split(";\n") if not x.startswith("movie=")]  # the picture is decoded apart
+        fd, gpath = tempfile.mkstemp(prefix="shotsync_preview_", suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(";\n".join(lines).replace("[out1]", "[out0]"))
+        w, h = self._frame_size()
+        video = subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", self.target, "-map", "0:v:0",
+             "-vf", f"scale={w}:{h},format=rgb24", "-f", "rawvideo", "pipe:1"],
+            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
+        )  # fmt: skip
+        sound = subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-graph_file", gpath, "-i", "preview",
+             "-f", "s16le", "-ac", "2", "-ar", str(SR), "pipe:1"],
+            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=tempfile.gettempdir(), creationflags=HIDDEN,
+        )  # fmt: skip
+        self.procs = [video, sound]
+        threading.Thread(target=self._read_video, args=(video, w, h, gen), daemon=True).start()
+        threading.Thread(target=self._read_audio, args=(sound, gen, gpath), daemon=True).start()
+        self.sink = QAudioSink(QMediaDevices.defaultAudioOutput(), self.fmt)
+        self.sink.setBufferSize(BYTES_PER_SECOND // 5)
+        self.dev = self.sink.start()
+
+    def _read_video(self, p, w, h, gen):
+        n, k = w * h * 3, 0
+        while gen == self.gen:
+            data = p.stdout.read(n)
+            if len(data) < n:
+                break
+            img = QImage(data, w, h, w * 3, QImage.Format_RGB888).copy()
+            while gen == self.gen:
+                try:
+                    self.frames.put((gen, k / self.fps, img), timeout=0.2)
+                    break
+                except queue.Full:
+                    continue
+            k += 1
+
+    def _read_audio(self, p, gen, gpath):
+        try:
+            while gen == self.gen:
+                data = p.stdout.read(CHUNK)
+                if not data:
+                    break
+                while gen == self.gen:
+                    try:
+                        self.audio.put((gen, data), timeout=0.2)
+                        break
+                    except queue.Full:
+                        continue
+        finally:
+            Path(gpath).unlink(missing_ok=True)
+
+    # --- clock and picture (called by the window's timer)
+
+    def now(self) -> float:
+        if self.paused or self.sink is None:
+            return self.paused_at
+        played = self.sink.processedUSecs() / 1e6 - (self.sink.bufferSize() - self.sink.bytesFree()) / BYTES_PER_SECOND
+        return self.t0 + max(0.0, played)
+
+    def tick(self) -> None:
+        if self.sink is not None and not self.paused:
+            free = self.sink.bytesFree()
+            while free >= CHUNK and not self.audio.empty():
+                g, chunk = self.audio.get_nowait()
+                if g == self.gen:
+                    self.dev.write(QByteArray(chunk))
+                    free -= len(chunk)
+            clock, frame = self.now() - self.t0, None
+            while not self.frames.empty():
+                g, pts, img = self.frames.queue[0]
+                if g == self.gen and pts > clock + 0.5 / self.fps:
+                    break
+                self.frames.get_nowait()
+                if g != self.gen:
+                    continue
+                if frame is not None:
+                    self.dropped += 1
+                frame = img
+            if frame is not None:
+                self.picture.show_frame(frame)
+                self.shown += 1
+            if self.graph_end is not None and self.now() >= self.graph_end - 0.1:
+                self.start(self.graph_end)  # the graph ends here (too many pieces): the next part of the film
+            elif self.now() >= self.total - 0.05:
+                self.toggle()  # the end of the film
+        self.pos = self.now()
+        self.time.setText(tc(self.pos))
+        self.info.setText(self.T("{0} frames · {1} skipped").format(self.shown, self.dropped))
+        if not self.bar.dragging:
+            self.bar.set_pos(self.pos)
+        self.play_button.setText("▶" if self.paused else "❚❚")
+
+    # --- controls
+
+    def play_from(self, t: float) -> None:
+        self.paused = False
+        self.start(t)
+
+    def toggle(self) -> None:
+        if self.paused:
+            self.paused = False
+            self.start(self.paused_at)  # exactly where it stopped (the decoders had run ahead)
+        else:
+            self.paused_at = self.now()
+            self.paused = True
+            self.stop()
+
+    def seek(self, t: float) -> None:
+        self.start(t)
+
+    def step(self, k: int) -> None:
+        if not self.paused:
+            self.toggle()
+        self.paused_at = self.pos = max(0.0, min(self.total - 0.05, self.paused_at + k / self.fps))
+        self.show_still(self.paused_at)
+
+    def show_still(self, t: float) -> None:
+        w, h = self._frame_size()
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.4f}", "-i", self.target,
+                            "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgb24", "-f", "rawvideo",
+                            "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
+        if len(r.stdout) >= w * h * 3:
+            self.picture.show_frame(QImage(r.stdout[: w * h * 3], w, h, w * 3, QImage.Format_RGB888).copy())
+
+    def keyPressEvent(self, e):
+        k = e.key()
+        actions = {
+            Qt.Key_Space: self.toggle,
+            Qt.Key_Left: lambda: self.seek(self.now() - 10),
+            Qt.Key_Right: lambda: self.seek(self.now() + 10),
+            Qt.Key_Up: lambda: self.seek(self.now() + 60),
+            Qt.Key_Comma: lambda: self.step(-1),
+            Qt.Key_Period: lambda: self.step(1),
+        }
+        if k in actions:
+            actions[k]()
+        else:
+            super().keyPressEvent(e)

@@ -6,8 +6,8 @@ __version__ = "2.0.0"
 
 
 def _use_bundled_ffmpeg() -> None:
-    """The portable version carries its tools in a folder 'tools' next to the program: ffmpeg, ffprobe and
-    ffplay, and MKVToolNix (mkvmerge, in 'tools/mkvtoolnix' on Windows). They are used before the ones
+    """The portable version carries its tools in a folder 'tools' next to the program: ffmpeg and ffprobe,
+    and MKVToolNix (mkvmerge, in 'tools/mkvtoolnix' on Windows). They are used before the ones
     installed in the system; without that folder, the ones in the PATH are used, as always."""
     root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
     tools = _os.path.join(root, "tools")

@@ -13,7 +13,7 @@ target audio (loudness-matched).
 ## Download and run
 
 Download the zip for your system from the **[Releases](../../releases/latest)** page. Each one is portable:
-it carries Python, the libraries, ffmpeg/ffprobe/ffplay and MKVToolNix, so nothing else has to be installed.
+it carries Python, the libraries (Qt included), ffmpeg/ffprobe and MKVToolNix, so nothing else has to be installed.
 
 | System | File | To start it |
 |---|---|---|
@@ -22,7 +22,7 @@ it carries Python, the libraries, ffmpeg/ffprobe/ffplay and MKVToolNix, so nothi
 | macOS, Intel | `ShotSync-macOS-Intel.zip` | the same |
 | Linux (x86-64, glibc 2.28 or later) | `ShotSync-Linux.zip` | unzip and run `./ShotSync.sh` |
 
-The launcher opens in the web browser (a local page: nothing leaves the computer). The folder can be moved
+ShotSync opens in its own window (nothing leaves the computer). The folder can be moved
 anywhere, also to an external drive.
 
 **macOS:** the programs are not signed by Apple, so the first time macOS says that `ShotSync.command`
@@ -38,7 +38,7 @@ otro máster o una captura analógica.
 ### Descargar y usar
 
 Descarga el zip de tu sistema en **[Releases](../../releases/latest)**. Es portable: lleva dentro Python,
-las librerías, ffmpeg/ffprobe/ffplay y MKVToolNix, así que no hay que instalar nada más.
+las librerías (Qt incluido), ffmpeg/ffprobe y MKVToolNix, así que no hay que instalar nada más.
 
 | Sistema | Fichero | Para abrirlo |
 |---|---|---|
@@ -47,7 +47,7 @@ las librerías, ffmpeg/ffprobe/ffplay y MKVToolNix, así que no hay que instalar
 | macOS, Intel | `ShotSync-macOS-Intel.zip` | igual |
 | Linux (x86-64, glibc 2.28 o posterior) | `ShotSync-Linux.zip` | descomprimir y ejecutar `./ShotSync.sh` |
 
-El programa se abre en el navegador (una página local: nada sale del ordenador) y se puede usar en español o
+El programa se abre en su propia ventana (nada sale del ordenador) y se puede usar en español o
 en inglés. La carpeta se puede mover a cualquier sitio, también a un disco externo.
 
 **macOS:** los programas no están firmados por Apple, así que la primera vez macOS dice que `ShotSync.command`
@@ -76,9 +76,10 @@ The analysis is saved as `<target>.analysis.json`, so outputs can be generated l
 The portable versions need nothing else. To run the code directly instead:
 
 - Python 3.9 or later
-- ffmpeg, ffprobe and ffplay in the `PATH` (ffplay is used by the preview)
+- ffmpeg and ffprobe in the `PATH`
 - MKVToolNix (`mkvmerge`) for the MKV output
-- Python packages: `pip install -r requirements.txt`
+- Python packages: `pip install -r requirements.txt` (numpy, scipy, OpenCV and PySide6, the Qt library of
+  the program window; on Linux, Qt needs the usual desktop libraries, already there in any desktop system)
 
 If a folder `tools/` exists next to `shotsync/` (as in the portable versions), the programs inside it are
 used before the ones in the `PATH`.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# ShotSync for macOS: opens the launcher in the browser (double click in the Finder).
+# ShotSync for macOS: opens the program window (double click in the Finder).
 # The portable version uses its own Python (folder "python") and tools (folder "tools": ffmpeg, MKVToolNix); otherwise, the
 # ones installed in the system.
 cd "$(dirname "$0")" || exit 1

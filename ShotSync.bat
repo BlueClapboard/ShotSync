@@ -1,5 +1,5 @@
 @echo off
-rem ShotSync: opens the launcher in the browser. The portable version uses its own Python (folder "python");
+rem ShotSync: opens the program window. The portable version uses its own Python (folder "python");
 rem otherwise, the Python installed in the system.
 cd /d "%~dp0"
 if exist "python\python.exe" (

@@ -1,4 +1,4 @@
-# Builds the portable version of ShotSync for each system (Python, the libraries, ffmpeg/ffprobe/ffplay and
+# Builds the portable version of ShotSync for each system (Python, the libraries (PySide6 included), ffmpeg/ffprobe and
 # MKVToolNix inside one folder), runs the tests with it and, for a version tag (v1.2.3), publishes the zips
 # in the Releases of the repository.
 name: Build
@@ -67,23 +67,23 @@ jobs:
           echo "PY=$PY" >> "$GITHUB_ENV"
           "$PY" --version
           "$PY" -m pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
-          "$PY" -c "import numpy, scipy, cv2, tkinter; print('libraries ok')"
+          "$PY" -c "import numpy, scipy, cv2, tkinter, PySide6.QtWebEngineWidgets, PySide6.QtMultimedia; print('libraries ok')"
 
-      - name: ffmpeg, ffprobe and ffplay
+      - name: ffmpeg and ffprobe
         run: |
           mkdir -p "$APP/tools"
           case "$RUNNER_OS" in
             Windows)
-              # the "shared" build: the three programs share their libraries (a third of the size of the static one)
+              # the "shared" build: the programs share their libraries (a third of the size of the static one)
               curl -fsSL -o dl/ffmpeg.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip
               7z x -y -odl/ffmpeg dl/ffmpeg.zip > /dev/null
-              cp dl/ffmpeg/*/bin/*.exe dl/ffmpeg/*/bin/*.dll "$APP/tools/" ;;
+              cp dl/ffmpeg/*/bin/ffmpeg.exe dl/ffmpeg/*/bin/ffprobe.exe dl/ffmpeg/*/bin/*.dll "$APP/tools/" ;;
             Linux)
               curl -fsSL -o dl/ffmpeg.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
               mkdir -p dl/ffmpeg && tar -xJf dl/ffmpeg.tar.xz -C dl/ffmpeg
-              cp dl/ffmpeg/*/bin/ffmpeg dl/ffmpeg/*/bin/ffprobe dl/ffmpeg/*/bin/ffplay "$APP/tools/" ;;
+              cp dl/ffmpeg/*/bin/ffmpeg dl/ffmpeg/*/bin/ffprobe "$APP/tools/" ;;
             macOS)
-              for p in ffmpeg ffprobe ffplay; do
+              for p in ffmpeg ffprobe; do
                 curl -fsSL -o "dl/$p.zip" "https://ffmpeg.martin-riedl.de/redirect/latest/macos/${{ matrix.mac_arch }}/release/$p.zip"
                 unzip -o -q "dl/$p.zip" -d "$APP/tools/"
               done
@@ -91,7 +91,6 @@ jobs:
           esac
           "$APP/tools/ffmpeg" -hide_banner -version | head -n 1
           "$APP/tools/ffprobe" -hide_banner -version | head -n 1
-          "$APP/tools/ffplay" -hide_banner -version | head -n 1
 
       - name: MKVToolNix (mkvmerge)
         run: |
@@ -139,7 +138,7 @@ jobs:
           esac
           find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
           # the program must find its own tools
-          cd "$APP" && "$PY" -c "import shotsync, shutil; [print(p, shutil.which(p)) for p in ('ffmpeg', 'ffprobe', 'ffplay', 'mkvmerge')]; assert all(shutil.which(p) for p in ('ffmpeg', 'ffprobe', 'ffplay', 'mkvmerge'))"
+          cd "$APP" && "$PY" -c "import shotsync, shutil; [print(p, shutil.which(p)) for p in ('ffmpeg', 'ffprobe', 'mkvmerge')]; assert all(shutil.which(p) for p in ('ffmpeg', 'ffprobe', 'mkvmerge'))"
 
       - name: Tests (with the portable Python and tools)
         run: |

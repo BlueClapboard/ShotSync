@@ -1,12 +1,12 @@
-"""Local web server of the launcher.
+"""Local server of the ShotSync window.
 
-The page (``static/``) shows a form with ALL the program options (read from the program's own argument
-parser, so they are always up to date), the command that will be run and its live output. It is a local
-page: nothing leaves the computer.
+The program window (qtapp) shows the page in ``static/``: a form with ALL the program options (read from the
+program's own argument parser, so they are always up to date), the command that will be run and its live
+output. The server is only reachable from this computer: nothing leaves it.
 
-    python -m shotsync.launcher [--port N] [--no-browser]
+    python -m shotsync.launcher [--port N]
 
-Requires Python 3.9+ and ffmpeg/ffprobe in the PATH.
+Requires Python 3.9+, PySide6 and ffmpeg/ffprobe in the PATH.
 """
 
 from __future__ import annotations
@@ -23,12 +23,12 @@ import subprocess
 import sys
 import threading
 import time
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import player
+# what plays the preview: the preview window of the program (qtapp.QtPreview), set when the window opens
+PREVIEW = None
 
 PACKAGE_DIR = Path(__file__).resolve().parent.parent  # the program: python <package folder> ...
 ROOT_DIR = PACKAGE_DIR.parent
@@ -60,7 +60,6 @@ TEXTS_ES = {
     "a process is already running": "ya hay un proceso en marcha",
     "Cancelled (ShotSync and the ffmpeg processes it was running).": "Cancelado (ShotSync y los ffmpeg que tenía en marcha).",
     "There is no analysis for these videos yet.": "Todavía no hay un análisis de estos vídeos.",
-    "ffplay not found in the PATH": "No se encuentra ffplay en el PATH",
 }
 
 
@@ -490,7 +489,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 )
             elif u.path == "/api/player":
-                self._json(player.status())
+                self._json(PREVIEW.status())
             elif u.path == "/api/log":
                 since = int(q.get("since", ["0"])[0])
                 events_since = int(q.get("events_since", ["0"])[0])
@@ -541,7 +540,7 @@ class Handler(BaseHTTPRequestHandler):
                 ok = start_job([sys.executable, "-u", str(PACKAGE_DIR)] + args, cwd)
                 self._json({"ok": ok, "error": None if ok else tr("a process is already running", language)})
             elif u.path == "/api/play":
-                r = player.play(
+                r = PREVIEW.play(
                     body.get("source", ""),
                     body.get("target", ""),
                     body.get("analysis", ""),
@@ -555,7 +554,7 @@ class Handler(BaseHTTPRequestHandler):
                     r["error"] = tr(r["error"], language)
                 self._json(r)
             elif u.path == "/api/play_jump":
-                self._json(player.jump(float(body.get("delta", 0))))
+                self._json(PREVIEW.jump(float(body.get("delta", 0))))
             elif u.path == "/api/cancel":
                 p = JOB.get("proc")
                 if p and p.poll() is None:
@@ -572,7 +571,7 @@ class Server(ThreadingHTTPServer):
     """HTTP server that refuses a port already in use."""
 
     # On Windows, SO_REUSEADDR allows opening a port ALREADY used by another process (for example, an earlier
-    # launcher still open) and the browser ends up talking to the old one.
+    # launcher still open) and the window ends up talking to the old one.
     allow_reuse_address = os.name != "nt"
 
     def server_bind(self) -> None:
@@ -582,15 +581,19 @@ class Server(ThreadingHTTPServer):
 
 
 def main() -> int:
-    """Starts the server and opens the page in the browser. Returns the exit code."""
+    """Starts the local server and opens the program window on its page. Returns the exit code."""
     p = argparse.ArgumentParser(prog="shotsync.launcher", description="ShotSync graphical launcher")
     p.add_argument("--port", type=int, default=8766)
-    p.add_argument("--no-browser", action="store_true", help="do not open the browser")
     args = p.parse_args()
     for program in ("ffmpeg", "ffprobe"):
         if not shutil.which(program):
             print(f"{program} not found in the PATH", file=sys.stderr)
             return 1
+    try:
+        from . import qtapp
+    except ImportError as e:
+        print(f"PySide6 is needed for the ShotSync window (pip install -r requirements.txt): {e}", file=sys.stderr)
+        return 1
     srv = None
     for attempt in range(20):
         try:
@@ -601,12 +604,16 @@ def main() -> int:
     if srv is None:
         print("No free port", file=sys.stderr)
         return 1
-    url = f"http://127.0.0.1:{srv.server_address[1]}/"
-    print(f"ShotSync launcher at {url}  (close this window or press Ctrl+C to quit)")
-    if not args.no_browser:
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def set_preview(obj):
+        global PREVIEW
+        PREVIEW = obj
+
     try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        print("\nClosed.")
-    return 0
+        return qtapp.run(f"http://127.0.0.1:{srv.server_address[1]}/", set_preview)
+    finally:
+        p_ = JOB.get("proc")
+        if p_ and p_.poll() is None:  # the window closed while analysing or exporting: stop it
+            kill_tree(p_)
+        srv.shutdown()

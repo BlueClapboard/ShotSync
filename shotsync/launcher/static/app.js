@@ -637,7 +637,7 @@ async function showFrames(t){
       j.source && !j.inside ? T('This part of the target is not synced with the source. The source picture is only a guide.') : '');
   }catch(e){ $('modal-body').innerHTML=framesHTML({text:''}, {text:''}, esc(T('Cannot read: {0}', e.message))); }
 }
-// preview: ffplay plays the synced film from the original files; the launcher reopens it at another point
+// preview: the preview window of the program plays the synced film from the original files
 // to jump (clicking the bar, the buttons, or Listen in the list)
 let PLAYER_POLL=null, PLAYHEAD=null;
 async function play(t){
@@ -656,7 +656,7 @@ function pollPlayer(){
     let j={running:false};
     try{ j=await (await fetch('/api/player')).json(); }catch(e){}
     PLAYHEAD=j.running? j.pos : null;
-    if(!j.running){ clearInterval(PLAYER_POLL); PLAYER_POLL=null; MARK=null; renderMarks(); }   // ffplay closed: the marker goes too
+    if(!j.running){ clearInterval(PLAYER_POLL); PLAYER_POLL=null; MARK=null; renderMarks(); }   // the preview window closed: the marker goes too
     renderPlayhead();
   }, 400);
 }
