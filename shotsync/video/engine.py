@@ -481,7 +481,7 @@ def merge_segments(segments: list, ratio: float, source: Video = None, target: V
             u is not None
             and abs(u.offset_frames - t.offset_frames) < tol
             and t.a0 > u.a1
-            and not _gap_differs(u, t, ratio, source, target)
+            and not _kept_apart(u, t, ratio, source, target)
         ):
             longs = getattr(u, "_parts", [(u.a1 - u.a0 + 1, u.offset_frames)]) + [
                 (t.a1 - t.a0 + 1, t.offset_frames)
@@ -497,6 +497,15 @@ def merge_segments(segments: list, ratio: float, source: Video = None, target: V
         else:
             res.append(t)
     return res
+
+
+def _kept_apart(u, t, ratio: float, source: Video, target: Video) -> bool:
+    """_gap_differs, leaving the range in state.run.edit_gaps (the audio does not treat it as an unverified
+    range: see main)."""
+    if _gap_differs(u, t, ratio, source, target):
+        state.run.edit_gaps.append((u.n(u.a1, ratio) + 1, t.n(t.a0, ratio) - 1))
+        return True
+    return False
 
 
 def _gap_differs(u, t, ratio: float, source: Video, target: Video) -> bool:

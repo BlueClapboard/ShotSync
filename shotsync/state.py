@@ -28,6 +28,8 @@ class RunState:
         default_factory=dict
     )  # (n0, n1) -> how the picture confirms a same-offset gap
     reframed: set = field(default_factory=set)  # target shots matched thanks to correcting the framing
+    edit_gaps: list = field(default_factory=list)  # (n0, n1) target frames between two segments with the same
+    # offset kept apart because the picture there is clearly different (an edit difference, see merge_segments)
     audio_copies: dict = field(
         default_factory=dict
     )  # (video, track) -> that audio track copied while reading

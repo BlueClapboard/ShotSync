@@ -398,14 +398,9 @@ def run() -> None:
                 )
                 analyse_audio = False
                 segs = segments_from_video(segments, target, not args.no_unverified)
-        audio_segments = segments
         if not args.no_unverified:
             before = len(segments)
-            # the audio keeps the usual rule (same offset on both sides: the source audio goes on, flagged as
-            # unverified); the picture does not join what is clearly a different picture (an edit change)
-            import copy
-
-            audio_segments = merge_segments(copy.deepcopy(segments), ratio)
+            state.run.edit_gaps.clear()
             segments = merge_segments(segments, ratio, source, target)
             if len(segments) < before:
                 diffs = differences(segments, source, target, ratio)
@@ -414,8 +409,19 @@ def run() -> None:
                         "\n  {0} synced segments -> {1} after merging those with the same offset on both sides of an unverified range"
                     ).format(before, len(segments))
                 )
+        if analyse_audio and state.run.edit_gaps:
+            # an edit difference (a clearly different picture between two segments with the same offset) is not
+            # an unverified range: its source audio goes. Short (up to --splice-max) the source audio on both
+            # sides is spliced at the quietest point (splice_joins); longer, the target audio plays there
+            fps = target.fps
+            gaps = [(n0 / fps, (n1 + 1) / fps) for n0, n1 in state.run.edit_gaps]
+            segs = [
+                g
+                for g in segs
+                if not (g.measured == "unverified" and any(g.start >= a - 1e-3 and g.end <= b + 1e-3 for a, b in gaps))
+            ]
         if analyse_audio:
-            segs = one_offset_per_segment(segs, audio_segments, target.fps)
+            segs = one_offset_per_segment(segs, segments, target.fps)
             segs = refine_offsets(segs)
             segs = splice_joins(segs, args, x_src8, target.fps)
             if state.run.splices:
