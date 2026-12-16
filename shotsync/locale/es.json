@@ -359,5 +359,6 @@
  "  audio drift: not checked (the drift correction is turned off)": "  deriva del audio: no se comprueba (la corrección de la deriva está desactivada)",
  "  ... and of the 2 s chunks that place the edges of the audio outside the picture: {0:.1f}": "  ... y de los trozos de 2 s que colocan los bordes del audio fuera de la imagen: {0:.1f}",
  "Marker": "Marcador",
- "Marker of the editor": "Marcador del editor"
+ "Marker of the editor": "Marcador del editor",
+ "  {0} stretches not moved: nothing in either version shows the frame where their offset would change": "  {0} tramos no movidos: nada en ninguna de las dos versiones muestra el fotograma donde cambiaría su desfase"
 }

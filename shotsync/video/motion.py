@@ -102,6 +102,28 @@ def _better(source: Video, target: Video, b0: int, b1: int, d0: int, d: int, cha
     return res[d] is not None and res[d] > chance and (res[d0] is None or res[d] > res[d0])
 
 
+def _frame_evidence(v: Video, m: np.ndarray, f: int) -> bool:
+    """Is there, within 2 frames of frame f of video v, something that lets the offset change inside a
+    segment? A cut (a new shot), a repeated frame (it hardly changes from the one before, compared with its
+    neighbours) or a skipped one (it changes twice as much as its neighbours). Without one of them both versions
+    run frame by frame together, and the offset cannot change."""
+    cuts = getattr(v, "cuts", None)
+    if cuts is not None and len(cuts) and np.any(np.abs(np.asarray(cuts) - f) <= 2):
+        return True
+    for j in range(f - 2, f + 3):
+        if j < 1 or j >= len(m):
+            continue
+        around = np.concatenate([m[max(1, j - 12) : j], m[j + 1 : j + 13]])
+        if len(around) < 6:
+            continue
+        typical = float(np.median(around))
+        if typical <= 1e-6:
+            continue
+        if m[j] < 0.35 * typical or m[j] > 1.8 * typical:
+            return True
+    return False
+
+
 def refine_by_motion(segments: list, source: Video, target: Video, ratio: float) -> list:
     """See the module description. Returns the segments, split where a stretch is a frame or two off."""
     if abs(ratio - 1) > 1e-6 or not segments:
@@ -135,7 +157,17 @@ def refine_by_motion(segments: list, source: Video, target: Video, ratio: float)
     chance = float(np.quantile(w, 0.99) if len(w) >= 100 else w.max())
     log.info(_t("  chance level of the motion in this film (what a wrong place reaches): {0:.2f}").format(chance))
 
-    out, fixed = [], 0
+    out, fixed, unproven = [], 0, 0
+
+    def proven(b: int, dl: int, dr: int) -> bool:
+        """A change of offset (dl -> dr) at target frame b: one of the two versions must show where it
+        happens (see _frame_evidence)."""
+        return (
+            _frame_evidence(target, mt, b)
+            or _frame_evidence(source, ms, b - dl)
+            or _frame_evidence(source, ms, b - dr)
+        )
+
     for t in segs:
         d0 = int(round(t.offset_frames))
         n_start, n_end = t.n(t.a0, ratio), t.n(t.a1, ratio)
@@ -188,6 +220,13 @@ def refine_by_motion(segments: list, source: Video, target: Video, ratio: float)
                 continue
             if d != d0 and not _better(source, target, b0, b1, d0, d, max(chance, _chance_for(mt, ms, b0, b1, d0))):
                 d = d0
+            # inside the segment, each edge of the stretch must be visible in one of the versions (a cut, a
+            # repeated or a skipped frame): otherwise the motion matched by chance (e.g. only film grain moves)
+            if d != d0 and (
+                (b0 > n_start and not proven(b0, d0, d)) or (b1 < n_end and not proven(b1 + 1, d, d0))
+            ):
+                d = d0
+                unproven += 1
             if parts and parts[-1][2] == d:
                 parts[-1][1] = b1
             else:
@@ -199,6 +238,12 @@ def refine_by_motion(segments: list, source: Video, target: Video, ratio: float)
             out.append(Segment(a0, a1, float(d), t.shots if d == d0 else 0, t.confidence))
             if d != d0:
                 fixed += 1
+    if unproven:
+        log.info(
+            _t("  {0} stretches not moved: nothing in either version shows the frame where their offset would change").format(
+                unproven
+            )
+        )
     if fixed:
         log.info(
             _t("  {0} stretches moved a frame or two: the motion of the picture matches there and not at the offset of their segment").format(
