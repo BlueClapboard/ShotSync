@@ -273,3 +273,12 @@ aside#export{flex:none;width:340px;min-height:0;padding:16px 20px 20px;display:f
 #pitch-row{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#c9ced6}
 #pitch-row select{width:100%}
 #pitch-row .line.changed select{border-color:var(--warn)}
+
+/* the menu of the right button in the editor */
+#ed-ctx{position:fixed;z-index:1000;min-width:230px;background:#2a2d34;border:1px solid #454a55;border-radius:6px;padding:4px 0;font-size:12px;color:#e4e6ea;box-shadow:0 6px 18px rgba(0,0,0,.45);user-select:none}
+#ed-ctx .it{display:flex;justify-content:space-between;gap:24px;padding:5px 12px;cursor:default}
+#ed-ctx .it:hover{background:#3a5f9a}
+#ed-ctx .it.off{color:#6d727c}
+#ed-ctx .it.off:hover{background:none}
+#ed-ctx .k{color:#8a8f98}
+#ed-ctx .sep{height:1px;background:#454a55;margin:4px 0}

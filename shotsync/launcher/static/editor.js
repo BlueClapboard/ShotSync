@@ -85,6 +85,7 @@ function edDraw(){
   if(!D){ g.fillStyle='#9aa1ad'; g.fillText(T('Open an analysis to see it here.'), ED_LABEL+12, rows.picture.y+rows.picture.h/2); edZoombar(); return; }
   edRuler(g, W);
   g.save(); g.beginPath(); g.rect(ED_LABEL, 0, W-ED_LABEL-8, H); g.clip();
+  edInOut(g, rows);
   edSyncRow(g, rows.sync);
   edFrames(g, rows.frames);
   edPicture(g, rows.picture);
@@ -95,6 +96,7 @@ function edDraw(){
   edEdgeLine(g, rows);
   g.restore();
   edLines(g, rows);
+  edInOutTracks(g, rows);
   edMarkers(g, rows, W);
   edPlayhead(g, rows);
   edDragLabel(g);
@@ -785,6 +787,7 @@ function edSetup(){
     ED.sel=edItemAt(x,y);
     edSeek(edT(x)); edMeasure();
   });
+  c.addEventListener('contextmenu', edMenu);
   c.addEventListener('dblclick', e=>{
     const mk=ED.data && edMarkerAt(e.offsetX, e.offsetY);
     if(mk){ ED.sel={kind:'marker', obj:mk}; ED.tools=''; edInfo(); const inp=document.querySelector('#ed-marker-text'); if(inp){ inp.focus(); inp.select(); } return; }
@@ -818,6 +821,7 @@ async function edCmd(c){
 function edFrame(t){ const D=ED.data; return Math.max(0, Math.min(D.duration-1/D.fps, Math.floor(t*D.fps+1e-6)/D.fps)); }
 function edSeek(t){
   if(!ED.data) return;
+  edStopRev();
   ED.pos=edFrame(t); edKeepInView(); edDraw(); edTimes();
   edCmd({cmd:'seek', t:ED.pos});
 }
@@ -849,6 +853,10 @@ function edPoll(){
     try{ j=await (await fetch('/api/editor')).json(); }catch(e){}
     if(!j.open || !ED.on) return;
     ED.playing=j.playing;
+    if(ED.loop && ED.inP!=null && ED.outP!=null){
+      if(j.playing && j.pos>=ED.outP) edCmd({cmd:'play', t:ED.inP});
+      else if(!j.playing && Date.now()-ED.loop>1000) ED.loop=0;
+    }
     $('ed-play').textContent = j.playing ? '❚❚' : '▶';
     if(j.playing || Math.abs(j.pos-ED.pos)>0.5/ED.data.fps){ ED.pos=j.pos; edKeepInView(); edDraw(); }
     edTimes(j.src_t, j.inside);
@@ -940,7 +948,7 @@ document.addEventListener('keydown', e=>{
   if(document.querySelector('#modal:not([hidden])')) return;
   const D=ED.data, f=1/D.fps;
   const keys={
-    ' ': ()=>edCmd({cmd:'toggle'}),
+    ' ': ()=>{ if(e.ctrlKey && e.shiftKey){ edLoopInOut(); return; } const rev=!!ED.rev; edStopRev(); ED.loop=0; if(!rev) edCmd({cmd:'toggle'}); },
     'ArrowLeft': ()=> e.shiftKey ? edSeek(ED.pos-1) : (ED.pos=Math.max(0,ED.pos-f), edDraw(), edCmd({cmd:'step', k:-1})),
     'ArrowRight': ()=> e.shiftKey ? edSeek(ED.pos+1) : (ED.pos=Math.min(D.duration-f,ED.pos+f), edDraw(), edCmd({cmd:'step', k:1})),
     'ArrowUp': ()=>{ const c=edCuts().filter(x=>x<ED.pos-f/2); if(c.length) edSeek(c[c.length-1]+f/4); },
@@ -1271,8 +1279,153 @@ function edNextItem(dir){
   const [a,b]=items[i]; if(a<ED.a || a>ED.b) { const span=ED.b-ED.a; ED.a=Math.max(0,Math.min(D.duration-span, a-span*0.1)); ED.b=ED.a+span; }
   edSeek(a); edMeasure();
 }
+// --- J/K/L, in and out points, ripple trim and ripple delete (as in Premiere)
+function edStep(k){ edStopRev(); const f=1/ED.data.fps; ED.pos=Math.max(0, Math.min(ED.data.duration-f, ED.pos+k*f)); edDraw(); edTimes(); edCmd({cmd:'step', k}); }
+function edStopRev(){ if(ED.rev){ clearInterval(ED.rev); ED.rev=null; } }
+function edStartRev(){   // backwards at normal speed, without sound: the picture every 100 ms
+  if(ED.rev) return;
+  ED.loop=0; edCmd({cmd:'pause'});
+  let last=performance.now();
+  ED.rev=setInterval(()=>{
+    if(!ED.on || !ED.data){ edStopRev(); return; }
+    const now=performance.now(), t=edFrame(Math.max(0, ED.pos-(now-last)/1000)); last=now;
+    ED.pos=t; edKeepInView(); edDraw(); edTimes(); edCmd({cmd:'seek', t});
+    if(t<=0) edStopRev();
+  }, 100);
+}
+function edSetInOut(side){
+  const t=edFrame(ED.pos);
+  if(side==='in'){ ED.inP=t; if(ED.outP!=null && ED.outP<=t) ED.outP=null; }
+  else{ ED.outP=t+1/ED.data.fps; if(ED.inP!=null && ED.inP>=ED.outP) ED.inP=null; }
+  edDraw();
+}
+function edInOutRange(){ if(ED.inP==null && ED.outP==null) return null; return [ED.inP??0, ED.outP??ED.data.duration]; }
+function edLoopInOut(){
+  const r=edInOutRange(); if(!r){ toast(T('Set an in point (I) and an out point (O) first.')); return; }
+  edStopRev(); ED.inP=r[0]; ED.outP=r[1]; ED.loop=Date.now(); edCmd({cmd:'play', t:r[0]});
+}
+function edInOut(g, rows){   // the range between the in and out points: lighter on the ruler and over the tracks
+  const r=edInOutRange(); if(!r) return;
+  const x0=edX(r[0]), x1=edX(r[1]);
+  g.fillStyle='rgba(255,255,255,.035)'; g.fillRect(x0, ED_RULER, x1-x0, rows.height-ED_RULER);
+}
+function edInOutTracks(g, rows){
+  const r=edInOutRange(); if(!r) return;
+  const x0=Math.max(ED_LABEL, edX(r[0])), x1=Math.min(ED_LABEL+edWidth(), edX(r[1]));
+  if(x1>x0){ g.fillStyle='rgba(255,255,255,.16)'; g.fillRect(x0, ED_RULER-9, x1-x0, 9); }
+  g.strokeStyle='#e8e8e8'; g.lineWidth=1.5;
+  const bracket=(t, dir)=>{ if(t<ED.a || t>ED.b) return; const x=Math.round(edX(t))+0.5; g.beginPath(); g.moveTo(x+dir*5, ED_RULER-10); g.lineTo(x, ED_RULER-10); g.lineTo(x, ED_RULER); g.lineTo(x+dir*5, ED_RULER); g.stroke(); };
+  if(ED.inP!=null) bracket(ED.inP, 1);
+  if(ED.outP!=null) bracket(ED.outP, -1);
+}
+function edSelRow(){ const k=edSelTrack(); return k==='picture' ? 'picture' : k==='source' ? 'source' : null; }
+function edObjAt(row){ return (i,side)=> row==='picture' ? ED.model.segments[i] : (side==='end' ? ED.groups[i].frags[ED.groups[i].frags.length-1] : ED.groups[i].frags[0]); }
+// Q / W: the clip under the playhead (on the track of the selection) loses its part before / after the
+// playhead, and what comes after it moves to close the gap
+function edRippleTrim(side){
+  const row=edSelRow(); if(!row){ toast(T('Select a clip or a segment of the track first.')); return; }
+  if(edLocked(row)){ toast(T('The track is locked.')); return; }
+  const D=ED.data, items=row==='picture'?D.segments:D.audio, t=Math.round(ED.pos*D.fps)/D.fps, f=0.5/D.fps;
+  const i=items.findIndex(([a,b])=>a<t-f && t<b-f);
+  if(i<0){ toast(T('The playhead is not inside a clip of that track.')); return; }
+  const a=items[i][0], objAt=edObjAt(row);
+  edDo(()=>{ edRipple(row, i, side, t, objAt); edDerive(); ED.sel={kind:row==='picture'?'segment':'clip', obj:objAt(i,'start')}; });
+  if(side==='start') edSeek(a);
+}
+// Shift+Delete: the selection goes and what comes after it on its track moves back to close the gap
+function edRippleDelete(){
+  const s=ED.sel; if(!s || !ED.model) return;
+  if(s.kind==='marker'){ edOp('remove'); return; }
+  const row=edSelRow(), r=edSelRange(); if(!row || !r) return;
+  if(edLocked(row)){ toast(T('The track is locked.')); return; }
+  const later=edItemsFrom(row, r[1]).filter(j=>edSpan(row,j)[0]>=r[0]+0.5/ED.data.fps);
+  edDo(()=>{
+    edShiftItems(row, later, -(r[1]-r[0]));
+    if(s.kind==='segment') ED.model.segments.splice(ED.model.segments.indexOf(s.obj),1);
+    else if(s.kind==='clip') for(const x of edGroup(s.obj).frags) ED.model.audio.splice(ED.model.audio.indexOf(x),1);
+    ED.sel=null; edDerive(); edClampFilm(row);
+  });
+}
+function edFocusGain(){ const el=$('ed-gain'); if(el){ el.focus(); el.select(); } }
+
+// --- the menu of the right button
+function edCloseMenu(){ const m=$('ed-ctx'); if(m) m.remove(); }
+function edMenu(ev){
+  const D=ED.data; if(!D || !ED.model) return;
+  const c=$('ed-canvas'), rect=c.getBoundingClientRect(), x=ev.clientX-rect.left, y=ev.clientY-rect.top;
+  if(x<ED_LABEL) return;
+  ev.preventDefault(); edCloseMenu();
+  const t=edFrame(edT(x)), items=[], sep=()=>items.push(null);
+  const add=(label, key, fn, ok=true)=>items.push({label:T(label), key, fn, ok});
+  const mk=edMarkerAt(x, y);
+  if(y<=ED_RULER+2 || mk){
+    if(mk){ ED.sel={kind:'marker', obj:mk}; add('Delete marker', 'Supr', ()=>edOp('remove')); sep(); }
+    add('Add marker', 'M', ()=>{ ED.sel=null; edSeek(t); edAddMarker(); });
+    sep();
+    add('Mark in', 'I', ()=>{ ED.pos=t; edSetInOut('in'); });
+    add('Mark out', 'O', ()=>{ ED.pos=t; edSetInOut('out'); });
+    add('Clear in and out', 'Ctrl+Mayús+X', ()=>{ ED.inP=ED.outP=null; ED.loop=0; edDraw(); }, edInOutRange()!=null);
+    add('Play from in to out (loop)', 'Ctrl+Mayús+Espacio', edLoopInOut, edInOutRange()!=null);
+  }else{
+    const it=edItemAt(x, y); if(!it) return;
+    ED.sel=it; ED.tools=''; edDraw(); edMeasure();
+    const row=edSelRow(), locked=edLocked(row), r=edSelRange(), inside=r && ED.pos>r[0]+0.5/D.fps && ED.pos<r[1]-0.5/D.fps;
+    if(it.kind==='clip'){
+      const G=edGroup(it.obj), fi=G.frags[0].fade_in, fo=G.frags[G.frags.length-1].fade_out;
+      add('Split at the playhead', 'Ctrl+K', ()=>edOp('split'), inside && !locked);
+      add('Add clip marker', 'M', edAddMarker, inside);
+      sep();
+      add(fi?'Remove fade in':'Fade in', '', ()=>edOp('fadetoggle', 0), !locked);
+      add(fo?'Remove fade out':'Fade out', '', ()=>edOp('fadetoggle', 1), !locked);
+      add('Remove fades', '', ()=>edDo(()=>{ edSetFade('in', null); edSetFade('out', null); }), (fi!=null || fo!=null) && !locked);
+      add('Gain…', 'G', edFocusGain, !locked);
+      sep();
+      const m=ED.match, fit=m && m.obj===it.obj && m.res && m.res.deviation!=null && Math.abs(m.res.deviation)>=0.0005;
+      add('Use the target audio here', 'Supr', ()=>edOp('remove'), !locked);
+      add('Adjust to the waveform', '', ()=>edOp('fit'), !!fit && !locked);
+      add('Zoom to the clip', 'F', edZoomToSelection);
+      sep();
+      add('Delete and close the gap', 'Mayús+Supr', edRippleDelete, !locked);
+    }else if(it.kind==='segment'){
+      add('Split at the playhead', 'Ctrl+K', ()=>edOp('split'), inside && !locked);
+      add('Add clip marker', 'M', edAddMarker, inside);
+      sep();
+      add('Source picture one frame earlier', 'Alt+←', ()=>edOp('slip', -1), !locked);
+      add('Source picture one frame later', 'Alt+→', ()=>edOp('slip', 1), !locked);
+      add('Zoom to the segment', 'F', edZoomToSelection);
+      sep();
+      add('Delete and close the gap', 'Mayús+Supr', edRippleDelete, !locked);
+      add('Delete', 'Supr', ()=>edOp('remove'), !locked);
+    }else{   // a gap
+      if(it.track==='audio'){
+        add('Put the source audio here', '', ()=>edOp('fill'), !locked);
+        add('Gain…', 'G', edFocusGain, !locked);
+        sep();
+      }
+      add('Close the gap', 'Mayús+Supr', edRippleDelete, !locked);
+      add('Zoom to the gap', 'F', edZoomToSelection);
+    }
+  }
+  const menu=document.createElement('div'); menu.id='ed-ctx';
+  for(const x of items){
+    if(!x){ const d=document.createElement('div'); d.className='sep'; menu.appendChild(d); continue; }
+    const d=document.createElement('div'); d.className='it'+(x.ok?'':' off');
+    const l=document.createElement('span'); l.textContent=x.label; const k=document.createElement('span'); k.className='k'; k.textContent=x.key||'';
+    d.append(l, k);
+    if(x.ok) d.addEventListener('mousedown', e=>{ e.preventDefault(); e.stopPropagation(); edCloseMenu(); x.fn(); edDraw(); });
+    menu.appendChild(d);
+  }
+  document.body.appendChild(menu);
+  const w=menu.offsetWidth, h=menu.offsetHeight;
+  menu.style.left=Math.min(ev.clientX, window.innerWidth-w-4)+'px';
+  menu.style.top=Math.max(4, Math.min(ev.clientY, window.innerHeight-h-4))+'px';
+}
+document.addEventListener('mousedown', e=>{ if(!e.target.closest || !e.target.closest('#ed-ctx')) edCloseMenu(); }, true);
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && $('ed-ctx')){ edCloseMenu(); e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+document.addEventListener('keyup', e=>{ if(e.key.toLowerCase()==='k') ED.kHeld=false; });
+window.addEventListener('blur', ()=>{ ED.kHeld=false; edCloseMenu(); });
 function edZoomToSelection(){
-  const r = ED.sel && ED.sel.kind==='marker' ? [edMarkerT(ED.sel)-2, edMarkerT(ED.sel)+2] : edSelRange(); if(!r) return;
+  const r = ED.sel && ED.sel.kind==='marker' ? [edMarkerT(ED.sel)-2, edMarkerT(ED.sel)+2] : ED.sel ? edSelRange() : edInOutRange(); if(!r) return;
   const D=ED.data, pad=Math.max((r[1]-r[0])*0.05, 0.5), span=Math.min(D.duration, Math.max(r[1]-r[0]+2*pad, edWidth()/40/D.fps));
   ED.a=Math.max(0, Math.min(D.duration-span, (r[0]+r[1])/2-span/2)); ED.b=ED.a+span; edDraw();
 }
@@ -1379,13 +1532,13 @@ function edTools(){
   if(!s || !ED.model){ h=`<span class="ed-hint">${esc(T('Click a segment, an audio clip or a gap to edit it; drag their edges to move them.'))}</span>`; }
   else if(s.kind==='segment'){
     h=`<span class="ed-group"><span class="ed-label">${esc(T('Picture offset'))}</span>${b('slip:-1','−1 '+T('fr'),'The source picture one frame earlier (Alt+←)')}${b('slip:1','+1 '+T('fr'),'The source picture one frame later (Alt+→)')}</span>`
-      +`<span class="ed-group">${b('split',T('Split'),'Splits the segment at the playhead (S)')}${b('remove',T('Delete'),'Removes the segment: there, no source picture (Delete)')}</span>`;
+      +`<span class="ed-group">${b('split',T('Split'),'Splits the segment at the playhead (Ctrl+K)')}${b('remove',T('Delete'),'Removes the segment: there, no source picture (Delete)')}</span>`;
   }else if(s.kind==='clip'){
     const f=1/ED.data.fps;
     h=`<span class="ed-group"><span class="ed-label">${esc(T('Audio offset'))}</span>${b('shift:'+(-f),'−1 '+T('fr'),'Alt+←')}${b('shift:-0.01','−10 ms')}${b('shift:-0.001','−1 ms')}${b('shift:0.001','+1 ms')}${b('shift:0.01','+10 ms')}${b('shift:'+f,'+1 '+T('fr'),'Alt+→')}</span>`
       +edGainControls('Gain', D_gain())
       +edFadeControls()
-      +`<span class="ed-group">${b('split',T('Split'),'Splits the clip at the playhead (S)')}${b('remove',T('Use the target audio'),'Removes the clip: there, the target audio plays (Delete)')}</span>`;
+      +`<span class="ed-group">${b('split',T('Split'),'Splits the clip at the playhead (Ctrl+K)')}${b('remove',T('Use the target audio'),'Removes the clip: there, the target audio plays (Delete)')}</span>`;
     let txt='';
     if(m && m.obj===s.obj){
       if(m.pending) txt=T('Measuring the waveform…');
@@ -1512,7 +1665,17 @@ document.addEventListener('keydown', e=>{
   else if(!ctrl && !e.altKey && /^[1-5]$/.test(e.key)){ const mode=['side','pip','wipe','overlay','diff'][+e.key-1]; ED.mode=mode; edView(); edCmd({cmd:'view', mode, alpha:ED.alpha}); }
   else if(!ctrl && k==='f') edZoomToSelection();
   else if(k==='tab') edNextItem(e.shiftKey?-1:1);
+  else if(e.shiftKey && (k==='delete' || k==='backspace')) edRippleDelete();
   else if(k==='delete' || k==='backspace') edOp('remove');
+  else if(!ctrl && k==='l'){ if(ED.kHeld) edStep(1); else{ edStopRev(); ED.loop=0; if(!ED.playing) edCmd({cmd:'play', t:ED.pos}); } }
+  else if(!ctrl && k==='k'){ ED.kHeld=true; edStopRev(); ED.loop=0; edCmd({cmd:'pause'}); }
+  else if(!ctrl && k==='j'){ if(ED.kHeld) edStep(-1); else edStartRev(); }
+  else if(!ctrl && k==='i'){ if(e.shiftKey){ if(ED.inP!=null) edSeek(ED.inP); } else edSetInOut('in'); }
+  else if(!ctrl && k==='o'){ if(e.shiftKey){ if(ED.outP!=null) edSeek(ED.outP); } else edSetInOut('out'); }
+  else if(ctrl && e.shiftKey && k==='x'){ ED.inP=ED.outP=null; ED.loop=0; edDraw(); }
+  else if(!ctrl && k==='q') edRippleTrim('start');
+  else if(!ctrl && k==='w') edRippleTrim('end');
+  else if(!ctrl && k==='g') edFocusGain();
   else if(e.altKey && (k==='arrowleft' || k==='arrowright') && ED.sel){
     const d=k==='arrowleft'?-1:1;
     if(ED.sel.kind==='segment') edOp('slip', d); else if(ED.sel.kind==='clip') edOp('shift', d/ED.data.fps);
