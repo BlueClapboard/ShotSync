@@ -365,5 +365,6 @@
  "subtitles to save as separate files with --subs-output, separated by commas, like --mkv-subs. Without it: all of them. Empty (\"\"): none": "subtítulos que se guardan como ficheros aparte con --subs-output, separados por comas, como en --mkv-subs. Sin la opción: todos. Vacío (\"\"): ninguno",
  "  no subtitles were chosen": "  no se ha elegido ningún subtítulo",
  "  level lowered in {0} ranges so that the audio does not clip:": "  nivel bajado en {0} tramos para que el audio no sature:",
- "    {0} -> {1}  {2:+.1f} dB -> {3:+.1f} dB": "    {0} -> {1}  {2:+.1f} dB -> {3:+.1f} dB"
+ "    {0} -> {1}  {2:+.1f} dB -> {3:+.1f} dB": "    {0} -> {1}  {2:+.1f} dB -> {3:+.1f} dB",
+ "Clip marker of the editor": "Marcador de clip del editor"
 }

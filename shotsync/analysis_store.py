@@ -276,6 +276,15 @@ def load_analysis(path: Path, args: argparse.Namespace):
         )
     state.run.splices[:] = d.get("splices", [])
     state.run.markers[:] = d.get("markers", [])
+    # the markers of the clips, at their time in the target (picture: at a source frame; audio: s = t - A)
+    fps_t, ratio = float(d["target"]["fps"]), float(d.get("ratio", 1.0))
+    state.run.clip_markers[:] = [
+        {"kind": "video", "t": (ratio * float(m["a"]) + float(x["offset_frames"])) / fps_t, "text": m.get("text", "")}
+        for x in d.get("segments", []) for m in x.get("markers", [])
+    ] + [
+        {"kind": "audio", "t": float(m["s"]) + float(x["A"]), "text": m.get("text", "")}
+        for x in d.get("audio", []) for m in x.get("markers", [])
+    ]  # fmt: skip
     state.run.gap_gains[:] = d.get("gap_gains", [])
     log.info(
         _t("  source {0:.3f} fps, target {1:.3f} fps; {2} video segments, {3} audio clips").format(

@@ -185,6 +185,19 @@ def export_project(
             else f"<comments><clipcommenta>{_xml_escape(nm)}</clipcommenta></comments>"
         )
 
+    def clip_marks(kind, start, end, src):
+        """The editor's markers of the clips that fall in this clip item, at their frame in its media."""
+        out = ""
+        for m in state.run.clip_markers:
+            f = F(m["t"])
+            if m["kind"] == kind and start <= f < end:
+                out += (
+                    f"<marker><name>{_xml_escape(m.get('text') or _t('Marker'))}</name>"
+                    f"<comment>{_xml_escape(_t('Clip marker of the editor'))}</comment>"
+                    f"<in>{src + f - start}</in><out>-1</out></marker>"
+                )
+        return out
+
     def add_audio(
         fid,
         path: Path,
@@ -236,7 +249,8 @@ def export_project(
                     f"{ticks(exact[0] if exact else None, end - start)}"
                     f"{file_entry(fid, path, dur_frames, rate, audio_media(channels))}"
                     f"<sourcetrack><mediatype>audio</mediatype><trackindex>{k + 1}</trackindex></sourcetrack>"
-                    f"{level(g)}{links}{label(color)}{comment_entry(nm, path)}</clipitem>"
+                    f"{level(g)}{links}{label(color)}{comment_entry(nm, path)}"
+                    f"{clip_marks('audio', start, end, src) if fid == 'f_ant' and k == 0 else ''}</clipitem>"
                 )
         for k in range(used):
             if is_51:
@@ -566,7 +580,7 @@ def export_project(
             f"<in>{src}</in><out>{src + end - start}</out>{ticks(t_in, end - start)}<alphatype>none</alphatype>"
             f"<pixelaspectratio>{par_}</pixelaspectratio><anamorphic>{'TRUE' if anamorphic else 'FALSE'}</anamorphic>"
             f"{file_entry(fid, path, file_dur, rate_f, video_media(inf, rate_f))}{effects}{links}"
-            f"{label(color)}{comment_entry(nm, path)}</clipitem>"
+            f"{label(color)}{comment_entry(nm, path)}{clip_marks('video', start, end, src) if fid == 'f_origen' else ''}</clipitem>"
         )
 
     rate_orig = rate_of(src_media_fps)

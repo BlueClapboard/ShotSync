@@ -19,6 +19,7 @@ class RunState:
     target: Path | None = None  # target video: its '<target>.shotsync' folder keeps what is computed (see video.reader.cache_file)
     splices: list = field(default_factory=list)  # source audio joins moved to a quiet point
     markers: list = field(default_factory=list)  # the user's markers (editor): {t, text, color}
+    clip_markers: list = field(default_factory=list)  # markers of the editor's clips: {kind: video/audio, t, text}
     gap_gains: list = field(default_factory=list)  # level over the automatic one in a target audio range (editor): {t, gain_db}
     measure_audio: dict = field(default_factory=dict)  # source and target audio at 8 kHz used to measure
     target_gain_db: float | None = None  # overall target audio gain measured while building the audio

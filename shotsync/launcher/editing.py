@@ -157,6 +157,7 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
         t.interleaved = [tuple(v) for v in x.get("non_matching_shots", [])]
         t.different_length = [tuple(v) for v in x.get("different_length_shots", [])]
         t.edited = bool(x.get("edited"))
+        t.markers = [dict(m) for m in x.get("markers", []) if t.a0 <= int(m.get("a", -1)) <= t.a1]  # the clip's markers
         segs.append(t)
     diffs = differences(segs, _Frames(int(d["source"]["frames"])), _Frames(int(d["target"]["frames"])), ratio)
     d = dict(d)
@@ -169,6 +170,7 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
             non_matching_shots=[list(v) for v in t.interleaved],
             different_length_shots=[list(v) for v in t.different_length],
             **({"edited": True} if t.edited else {}),
+            **({"markers": t.markers} if t.markers else {}),
         )
         for t in segs
         if t.a1 >= t.a0
@@ -190,6 +192,9 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
             c[k] = g[k] if isinstance(g[k], (int, float)) else float(g[k])
         if g.get("edited"):
             c["edited"] = True
+        marks = [dict(m) for m in g.get("markers", []) if c["start"] - 1e-9 <= float(m.get("s", 0)) + c["A"] < c["end"]]
+        if marks:  # the markers of the clip (at a time of its source audio: s = t - A)
+            c["markers"] = marks
         c["source_start"] = (c["start"] - c["A"]) / speed
         c["source_end"] = (c["end"] - c["A"]) / speed
         clips.append(c)
