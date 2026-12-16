@@ -103,6 +103,7 @@ const ES={
  "{0} embedded (text) · chosen in each output": "{0} internos (texto) · se eligen en cada salida",
  "embedded ones · chosen in each output": "internos · se eligen en cada salida",
  "Subtitles to include": "Subtítulos que se incluyen",
+ "Level of each channel of the audio being played (click: clear the clip lights)": "Nivel de cada canal del audio que suena (clic: apaga los pilotos de saturación)",
  "Subtitles to export": "Subtítulos que se exportan",
  "Track {0}": "Pista {0}",
  "File": "Fichero",

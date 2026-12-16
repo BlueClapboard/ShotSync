@@ -22,6 +22,8 @@ from .extraction import (
     output_codec_args,
 )
 
+CLIP_CEILING_DB = -1.0  # the loudest a sample may get when a level is raised (see build_audio)
+
 
 def audio_level(x_src: np.ndarray, sr: int = 8000):
     """Level (dB) of the source audio in 10 ms frames, to look for silences."""
@@ -510,6 +512,39 @@ def build_audio(
         if out is None:
             x = dst_audio = None  # release the memory-mapped files before the folder is deleted
             return _unmatched_report(report_rows, mix, args)
+
+        # no clipping: a range whose level would take its loudest sample over -1 dBFS (the target audio
+        # raised to match the source, or a level set in the editor) gets its level lowered just enough, the
+        # whole range at once (its sound is not changed, only its level); it is never lowered below its
+        # original level
+        ceiling_peak = 10 ** (CLIP_CEILING_DB / 20) * 2**31
+        lowered = []
+        for i, (start, end, A) in enumerate(blocks):
+            g = settings.get(i, 1.0) if A is None else gains[i]
+            if g <= 1.0:
+                continue
+            peak = 0.0
+            for t0 in range(start, end, 60 * sr):
+                t1 = min(end, t0 + 60 * sr)
+                data = read_target(t0, t1) if A is None else read_source(t0, t1, A)
+                if len(data):
+                    peak = max(peak, float(np.abs(data).max()))
+            if peak * g <= ceiling_peak:
+                continue
+            g_new = max(ceiling_peak / peak, 1.0)
+            if A is None:
+                settings[i] = g_new
+                report_rows = [(a, b, 20 * np.log10(g_new) if abs(a - start / sr) < 1e-9 else gg, c)
+                               for a, b, gg, c in report_rows]  # fmt: skip
+            else:
+                gains[i] = g_new
+            lowered.append((start / sr, end / sr, 20 * np.log10(g), 20 * np.log10(g_new)))
+        if lowered:
+            log.info(_t("  level lowered in {0} ranges so that the audio does not clip:").format(len(lowered)))
+            for a, b, g0, g1 in lowered[:30]:
+                log.info(_t("    {0} -> {1}  {2:+.1f} dB -> {3:+.1f} dB").format(timecode(a), timecode(b), g0, g1))
+            if len(lowered) > 30:
+                log.info(_t("    ... and {0} more").format(len(lowered) - 30))
         enc = subprocess.Popen(
             ["ffmpeg", "-v", "error", "-y", "-f", "s32le", "-ar", str(sr), "-ac", str(channels), "-i", "-"]
             + (["-channel_layout", layout] if layout else [])

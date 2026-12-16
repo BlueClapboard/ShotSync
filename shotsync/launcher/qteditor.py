@@ -517,4 +517,5 @@ class EditorPlayer(Player):
 
     def status(self) -> dict:
         a, inside = source_frame(self.d, self.pos)
-        return {"playing": not self.paused, "pos": self.pos, "src_t": int(round(a)) / self.src_fps, "inside": inside}
+        return {"playing": not self.paused, "pos": self.pos, "src_t": int(round(a)) / self.src_fps, "inside": inside,
+                "levels": self.levels(), "channels": self.channels}  # fmt: skip

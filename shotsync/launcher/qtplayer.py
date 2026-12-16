@@ -23,7 +23,10 @@ import queue
 import subprocess
 import tempfile
 import threading
+from collections import deque
 from pathlib import Path
+
+import numpy as np
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
@@ -35,6 +38,7 @@ from . import player as graphs
 SR = 48000
 BYTES_PER_SECOND = SR * 2 * 2  # 16-bit stereo
 CHUNK = BYTES_PER_SECOND // 25
+METER_BLOCK = SR // 50  # the level meters: the loudest point of every 20 ms of each channel
 HIDDEN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW: no console window for ffmpeg on Windows
 
 # the colours of the page (launcher/static/style.css)
@@ -267,6 +271,25 @@ class Player(QWidget):
         self.shown = self.dropped = 0
         self.pos = 0.0
         self.src_frames = None  # the editor's viewer also shows the source (its own queue)
+        # the film plays in the layout of the source audio (all its channels, for the level meters) and is
+        # mixed down to the two of the sound card here
+        try:
+            self.layout, self.channels = graphs.source_layout(d, source)
+        except (OSError, ValueError, KeyError, IndexError):
+            self.layout, self.channels = "stereo", ["L", "R"]
+        self.mix = graphs.stereo_matrix(self.channels)
+        self.meter, self.written = deque(), 0
+        # the loudest sample of the ranges that play raised over their original level (so that they are
+        # lowered just enough not to clip, like the export): read in the background, ready in a moment
+        self.peaks = {}
+
+        def read_peaks():
+            try:
+                self.peaks = graphs.raised_peaks(d, source, target)
+            except (OSError, ValueError, KeyError, IndexError):
+                pass
+
+        threading.Thread(target=read_peaks, daemon=True).start()
 
     # --- the two ffmpeg processes
 
@@ -281,6 +304,8 @@ class Player(QWidget):
         if self.sink is not None:
             self.sink.stop()
             self.sink = None
+        self.meter.clear()
+        self.written = 0
         for q in (self.frames, self.audio, self.src_frames):
             if q is None:
                 continue
@@ -309,7 +334,8 @@ class Player(QWidget):
             self.show_still(t)
             return
         gen = self.gen
-        graph, self.graph_end = graphs.build_graph(self.d, self.source, self.target, t, self.keep_pitch, self.silent_gaps)
+        graph, self.graph_end = graphs.build_graph(self.d, self.source, self.target, t, self.keep_pitch, self.silent_gaps,
+                                                   self.layout, self.peaks)  # fmt: skip
         lines = [x for x in graph.split(";\n") if not x.startswith("movie=")]  # the picture is decoded apart
         fd, gpath = tempfile.mkstemp(prefix="shotsync_preview_", suffix=".txt")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -322,7 +348,7 @@ class Player(QWidget):
         )  # fmt: skip
         sound = subprocess.Popen(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-graph_file", gpath, "-i", "preview",
-             "-f", "s16le", "-ac", "2", "-ar", str(SR), "pipe:1"],
+             "-f", "s16le", "-ar", str(SR), "pipe:1"],
             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             cwd=tempfile.gettempdir(), creationflags=HIDDEN,
         )  # fmt: skip
@@ -353,19 +379,40 @@ class Player(QWidget):
             k += 1
 
     def _read_audio(self, p, gen, gpath):
+        n = len(self.channels)
         try:
             while gen == self.gen:
-                data = p.stdout.read(CHUNK)
-                if not data:
+                data = p.stdout.read(CHUNK // 4 * 2 * n)  # the same time as a stereo chunk, in all the channels
+                if len(data) < 2 * n:
                     break
+                x = np.frombuffer(data[: len(data) // (2 * n) * 2 * n], np.int16).reshape(-1, n)
+                # the loudest point of each channel in every 20 ms, for the level meters
+                k = len(x) // METER_BLOCK * METER_BLOCK
+                peaks = np.abs(x[:k].reshape(-1, METER_BLOCK, n)).max(axis=1) if k else np.abs(x).max(axis=0)[None]
+                stereo = x if n == 2 and not self.mix[0, 1] else (x.astype(np.float32) @ self.mix)
+                data = np.clip(np.rint(stereo), -32768, 32767).astype(np.int16).tobytes()
                 while gen == self.gen:
                     try:
-                        self.audio.put((gen, data), timeout=0.2)
+                        self.audio.put((gen, data, peaks), timeout=0.2)
                         break
                     except queue.Full:
                         continue
         finally:
             Path(gpath).unlink(missing_ok=True)
+
+    def levels(self):
+        """The level of each channel at what is being heard now (dBFS, the loudest point of the last 60 ms), or
+        None when it does not play."""
+        if self.paused or self.sink is None:
+            return None
+        played = (self.now() - self.t0) * SR
+        while self.meter and self.meter[0][0] + METER_BLOCK < played - 0.06 * SR:
+            self.meter.popleft()
+        now = [p for s, p in self.meter if s <= played]
+        if not now:
+            return [-90.0] * len(self.channels)
+        peak = np.max(now, axis=0) / 32768.0
+        return [round(float(20 * np.log10(max(v, 3.2e-5))), 1) for v in peak]
 
     # --- clock and picture (called by the window's timer)
 
@@ -405,10 +452,14 @@ class Player(QWidget):
         if self.sink is not None and not self.paused:
             free = self.sink.bytesFree()
             while free >= CHUNK and not self.audio.empty():
-                g, chunk = self.audio.get_nowait()
+                g, chunk, peaks = self.audio.get_nowait()
                 if g == self.gen:
                     self.dev.write(QByteArray(chunk))
                     free -= len(chunk)
+                    for p in peaks:  # each block of the meters, with the sample where it starts
+                        self.meter.append((self.written, p))
+                        self.written += METER_BLOCK
+                    self.written += len(chunk) // 4 - len(peaks) * METER_BLOCK
             clock = self.now() - self.t0
             frame, skipped = self._latest(self.frames, self.gen, clock, self.fps)
             self.dropped += skipped

@@ -35,7 +35,8 @@ def _probe(path: str) -> dict:
     key = (str(p), p.stat().st_mtime)
     if key not in _PROBES:
         r = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=start_time:stream=index,codec_type,sample_rate",
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=start_time:stream=index,codec_type,sample_rate,channels,channel_layout",
              "-of", "json", str(p)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
         )  # fmt: skip
@@ -45,6 +46,8 @@ def _probe(path: str) -> dict:
             "start": float(d.get("format", {}).get("start_time") or 0),
             "video": [s["index"] for s in streams if s.get("codec_type") == "video"],
             "audio": [(s["index"], int(s.get("sample_rate") or SR)) for s in streams if s.get("codec_type") == "audio"],
+            "layouts": [(int(s.get("channels") or 2), s.get("channel_layout") or "")
+                        for s in streams if s.get("codec_type") == "audio"],
         }  # fmt: skip
     return _PROBES[key]
 
@@ -102,9 +105,118 @@ def _blocks(d: dict, total: float) -> list:
     return out
 
 
-def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, silent_gaps: bool) -> tuple:
-    """The lavfi graph that plays the synced film from target time t. Returns (graph, end): end is where the
-    graph stops when the film needs more pieces than MAX_PIECES (None: until the end of the film)."""
+CLIP_CEILING = 10 ** (-1.0 / 20)  # the loudest a sample may get when a level is raised (like the export)
+_PEAKS = {}  # (file, mtime, stream, start, duration) -> loudest sample (0 to 1)
+
+
+def _peak(path: str, stream: int, start: float, duration: float) -> float:
+    """The loudest sample of a part of an audio stream (all its channels), read with ffmpeg."""
+    import numpy as np
+
+    p = Path(path)
+    key = (str(p), p.stat().st_mtime, stream, round(start, 3), round(duration, 3))
+    if key not in _PEAKS:
+        proc = subprocess.Popen(
+            ["ffmpeg", "-v", "error", "-ss", f"{max(start, 0):.3f}", "-t", f"{duration:.3f}", "-i", str(p),
+             "-map", f"0:{stream}", "-f", "f32le", "pipe:1"],
+            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )  # fmt: skip
+        peak = 0.0
+        while True:
+            data = proc.stdout.read(1 << 22)
+            if not data:
+                break
+            x = np.frombuffer(data[: len(data) // 4 * 4], np.float32)
+            if len(x):
+                peak = max(peak, float(np.abs(x).max()))
+        proc.wait()
+        _PEAKS[key] = peak
+    return _PEAKS[key]
+
+
+def raised_peaks(d: dict, source: str, target: str) -> dict:
+    """The loudest sample of each range of the synced audio that plays above its original level (the target
+    audio raised to match the source, or a level set in the editor): {(start, end): peak}. With it the
+    preview lowers those levels just enough not to clip, like the export."""
+    total = d["target"]["frames"] / float(d["target"]["fps"])
+    speed = float(d.get("audio_speed") or d.get("speed") or 1.0)
+    options = d.get("options", {})
+    info_s, info_t = _probe(source), _probe(target)
+    track_s = min(int(options.get("source_track") or 0), len(info_s["audio"]) - 1)
+    track_t = min(int(options.get("target_track") or 0), len(info_t["audio"]) - 1)
+    gain = float(d.get("target_gain") or 1.0)
+    out = {}
+    for a, b, A, g_db in _blocks(d, total):
+        vol = 10 ** (g_db / 20)
+        if A is None and track_t >= 0 and gain * vol > 1.0:
+            out[(a, b)] = _peak(target, info_t["audio"][track_t][0], a, b - a)
+        elif A is not None and track_s >= 0 and vol > 1.0:
+            out[(a, b)] = _peak(source, info_s["audio"][track_s][0], (a - A) / speed, (b - a) / speed)
+    return out
+
+
+def _no_clip(factor: float, peak) -> float:
+    """A level raised over the original, lowered just enough for its loudest sample to stay at -1 dBFS
+    (never below the original level)."""
+    if peak is None or factor <= 1.0 or peak * factor <= CLIP_CEILING:
+        return factor
+    return max(CLIP_CEILING / peak, 1.0)
+
+
+# the channels of the usual layouts, in ffmpeg's order (the names shown under the level meters)
+LAYOUTS = {
+    "mono": ["C"], "stereo": ["L", "R"], "2.1": ["L", "R", "LFE"], "3.0": ["L", "R", "C"],
+    "3.1": ["L", "R", "C", "LFE"], "4.0": ["L", "R", "C", "Cs"], "quad": ["L", "R", "Ls", "Rs"],
+    "quad(side)": ["L", "R", "Ls", "Rs"], "4.1": ["L", "R", "C", "LFE", "Cs"], "5.0": ["L", "R", "C", "Ls", "Rs"],
+    "5.0(side)": ["L", "R", "C", "Ls", "Rs"], "5.1": ["L", "R", "C", "LFE", "Ls", "Rs"],
+    "5.1(side)": ["L", "R", "C", "LFE", "Ls", "Rs"], "6.1": ["L", "R", "C", "LFE", "Cs", "Ls", "Rs"],
+    "7.1": ["L", "R", "C", "LFE", "Lb", "Rb", "Ls", "Rs"],
+}  # fmt: skip
+DEFAULT_LAYOUT = {1: "mono", 2: "stereo", 3: "2.1", 4: "quad", 5: "5.0", 6: "5.1", 7: "6.1", 8: "7.1"}
+
+
+def source_layout(d: dict, source: str) -> tuple:
+    """The channel layout of the source audio track (the one of the final audio): (ffmpeg name, channel
+    names)."""
+    info = _probe(source)
+    track = min(int(d.get("options", {}).get("source_track") or 0), len(info["layouts"]) - 1)
+    if track < 0:
+        return "stereo", LAYOUTS["stereo"]
+    n, name = info["layouts"][track]
+    name = name.replace(" ", "")
+    if name not in LAYOUTS or len(LAYOUTS[name]) != n:
+        name = DEFAULT_LAYOUT.get(n, f"{n}c")
+    return name, LAYOUTS.get(name, [str(k + 1) for k in range(n)])
+
+
+def stereo_matrix(names: list):
+    """How each channel goes into the two of the sound card, like ffmpeg's downmix: the left ones to the left
+    (the front one whole, the others at -3 dB), the centre ones to both at -3 dB, no LFE; each side scaled so
+    that it cannot clip."""
+    import numpy as np
+
+    m = np.zeros((len(names), 2), np.float32)
+    for k, c in enumerate(names):
+        if c.isdigit():  # a layout without names: the odd channels to the left, the even ones to the right
+            side = "L" if int(c) % 2 else "R"
+            c = side if int(c) <= 2 else side + "s"
+        if c == "LFE":
+            continue
+        if c in ("C", "Cs"):
+            m[k] = (1.0, 1.0) if len(names) == 1 else (0.7071, 0.7071)
+        elif c.startswith("L"):
+            m[k, 0] = 1.0 if c == "L" else 0.7071
+        elif c.startswith("R"):
+            m[k, 1] = 1.0 if c == "R" else 0.7071
+    s = m.sum(axis=0)
+    return m / np.where(s > 0, s, 1)
+
+
+def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, silent_gaps: bool,
+                layout: str = "stereo", peaks: dict | None = None) -> tuple:  # fmt: skip
+    """The lavfi graph that plays the synced film from target time t, in the channel layout given. Returns
+    (graph, end): end is where the graph stops when the film needs more pieces than MAX_PIECES (None: until
+    the end of the film)."""
     total = d["target"]["frames"] / float(d["target"]["fps"])
     speed = float(d.get("audio_speed") or d.get("speed") or 1.0)
     options = d.get("options", {})
@@ -116,7 +228,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
     idx_s, sr_s = info_s["audio"][track_s]
     src, tgt = _escape(source), _escape(target)
     gain = float(d.get("target_gain") or 1.0)
-    fmt = f"aresample={SR},aformat=sample_fmts=fltp:sample_rates={SR}:channel_layouts=stereo"
+    fmt = f"aresample={SR},aformat=sample_fmts=fltp:sample_rates={SR}:channel_layouts={layout}"
     if abs(speed - 1) < 1e-6:
         tempo = ""
     elif keep_pitch:
@@ -134,10 +246,15 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
         lines.append(f"{body}apad,atrim=end_sample={n},asetpts=PTS-STARTPTS{label}")
 
     def silence(a, b):
-        piece(a, b, f"anullsrc=r={SR}:cl=stereo,aformat=sample_fmts=fltp,")
+        piece(a, b, f"anullsrc=r={SR}:cl={layout},aformat=sample_fmts=fltp,")
 
     for a, b, A, g_db in _blocks(d, total):
         vol = 10 ** (g_db / 20)
+        peak = (peaks or {}).get((a, b))  # a range raised over its original level: not above -1 dBFS
+        if A is None:
+            vol = _no_clip(gain * vol, peak) / gain
+        else:
+            vol = _no_clip(vol, peak)
         if b <= t:
             continue
         a = max(a, t)
@@ -164,7 +281,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
         piece(a, b, f"amovie={src}:s={idx_s}:sp={max(s0 - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
                     f"atrim=start={info_s['start'] + s0:.6f}:duration={(b - a) / speed + 0.5:.6f},"
                     f"asetpts=PTS-{info_s['start'] + s0:.6f}/TB,{TIMING},{tempo}{fmt},"
-                    + (f"volume={vol:.6f}," if g_db else ""))  # fmt: skip
+                    + (f"volume={vol:.6f}," if abs(vol - 1) > 1e-9 else ""))  # fmt: skip
     lines.append(f"{''.join(labels)}concat=n={len(labels)}:v=0:a=1[out1]")
     video = (f"movie={tgt}:s={info_t['video'][0]}:sp={max(t - 3, 0):.3f}:format_opts=analyzeduration=5000000,"
              f"trim=start={info_t['start'] + t:.6f}" + (f":end={info_t['start'] + end:.6f}" if end else "")

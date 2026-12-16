@@ -446,8 +446,54 @@ function edPoll(){
     $('ed-play').textContent = j.playing ? '❚❚' : '▶';
     if(j.playing || Math.abs(j.pos-ED.pos)>0.5/ED.data.fps){ ED.pos=j.pos; edKeepInView(); edDraw(); }
     edTimes(j.src_t, j.inside);
-  }, 100);
+    edMeters(j.levels, j.channels);
+  }, 50);
 }
+
+// the level meters on the right of the timeline: one per channel of the audio being played (the layout of
+// the source audio), from -60 to 0 dBFS, green / yellow from -12 / red from -3, the highest point of the last
+// 1.5 s and a light that stays on when it reached 0 dB (a click clears it)
+const MET={names:[], lv:[], hold:[], holdT:[], clip:[], t:0};
+const MET_W=14, MET_GAP=3, MET_SCALE=26, MET_MIN=-60;
+function edMeters(levels, names){
+  const now=performance.now(), dt=MET.t ? (now-MET.t)/1000 : 0; MET.t=now;
+  if(names && names.join()!==MET.names.join()){ MET.names=names; MET.lv=names.map(()=>MET_MIN); MET.hold=names.map(()=>MET_MIN); MET.holdT=names.map(()=>0); MET.clip=names.map(()=>false); }
+  MET.names.forEach((_,k)=>{
+    const v=levels ? Math.max(MET_MIN, levels[k]) : MET_MIN;
+    MET.lv[k]=Math.max(v, MET.lv[k]-30*dt);   // it rises at once and falls at 30 dB per second
+    if(v>=MET.hold[k] || now-MET.holdT[k]>1500){ MET.hold[k]=v; MET.holdT[k]=now; }
+    if(levels && levels[k]>=-0.1) MET.clip[k]=true;
+  });
+  edDrawMeters();
+}
+function edDrawMeters(){
+  const c=$('ed-meters'); if(!c || !ED.on) return;
+  const n=MET.names.length, rows=edRows(), dpr=window.devicePixelRatio||1;
+  const W=n ? n*(MET_W+MET_GAP)+MET_SCALE : 0, H=rows.height;
+  if(c.width!==Math.round(W*dpr) || c.height!==Math.round(H*dpr)){ c.width=Math.round(W*dpr); c.height=Math.round(H*dpr); c.style.width=W+'px'; c.style.height=H+'px'; }
+  if(!n) return;
+  const g=c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  const top=ED_RULER+12, bottom=H-16, y=db=>bottom-(Math.max(MET_MIN,Math.min(0,db))-MET_MIN)/-MET_MIN*(bottom-top);
+  g.font='10px "Segoe UI", system-ui, sans-serif'; g.textBaseline='middle';
+  MET.names.forEach((name,k)=>{
+    const x=k*(MET_W+MET_GAP);
+    g.fillStyle=MET.clip[k]?'#ef5a52':'#2a2e35'; g.fillRect(x, ED_RULER+2, MET_W, 6);   // the clip light
+    g.fillStyle='#0e1013'; g.fillRect(x, top, MET_W, bottom-top);
+    const lv=MET.lv[k];
+    for(const [a,b,col] of [[MET_MIN,-12,'#3fb56b'],[-12,-3,'#e8c93a'],[-3,0,'#ef5a52']]){
+      if(lv<=a) break;
+      g.fillStyle=col; g.fillRect(x, y(Math.min(lv,b)), MET_W, y(a)-y(Math.min(lv,b)));
+    }
+    const h=MET.hold[k];
+    if(h>MET_MIN){ g.fillStyle=h>-3?'#ef5a52':h>-12?'#e8c93a':'#3fb56b'; g.fillRect(x, Math.round(y(h))-1, MET_W, 2); }
+    g.fillStyle='#9aa1ad'; g.textAlign='center'; g.fillText(name, x+MET_W/2, H-7);
+  });
+  g.textAlign='left'; g.fillStyle='#9aa1ad';
+  const sx=n*(MET_W+MET_GAP)+1;
+  for(const db of [0,-6,-12,-18,-24,-36,-48,-60]){ g.fillText(String(db), sx, y(db)); }
+  g.fillText('dB', sx, H-7);
+}
+$('ed-meters').addEventListener('click', ()=>{ MET.clip=MET.names.map(()=>false); edDrawMeters(); });
 // the cuts of the timeline: edges of the segments and of the audio clips
 function edCuts(){
   const D=ED.data, c=new Set();

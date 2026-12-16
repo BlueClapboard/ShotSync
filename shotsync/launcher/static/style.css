@@ -159,6 +159,9 @@ aside#export{flex:none;width:340px;min-height:0;padding:16px 20px 20px;display:f
 .ed-swatch.sel{border-color:#fff}
 #editor-view{flex:0 0 auto;overflow:hidden;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 12px 4px}
 #ed-canvas{display:block;width:100%;cursor:default}
+.ed-main{display:flex;gap:8px;align-items:flex-start}
+.ed-main #ed-canvas{flex:1;min-width:0;width:auto}
+#ed-meters{display:block;flex:none;cursor:pointer}
 .ed-legend{padding:8px 0 6px 112px}
 .sw.hatch{background:repeating-linear-gradient(135deg,#25382d 0 3px,#4d6457 3px 4px)}
 .sw.edited{background:var(--srcaudio);border-top:3px solid #f2f2f2;box-sizing:border-box}

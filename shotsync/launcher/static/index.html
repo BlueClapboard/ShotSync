@@ -173,7 +173,7 @@
     <span id="ed-help" data-tt="Space: play / pause · ←/→: 1 frame · Shift+←/→: 1 s · ↑/↓: previous / next cut · Home/End · +/−: zoom · S: split at the playhead · C: cut tool · V: normal tool · Delete: delete · Alt+←/→: offset of the selection · M: marker · , / .: previous / next marker · 1–5: views · F: zoom to the selection · Tab: next item · Ctrl+Z / Ctrl+Y: undo / redo · Ctrl+S: save · Esc: back">?</span>
     <button id="ed-play" class="primary" data-tt="Play / pause (space)">▶</button>
   </div>
-  <div id="editor-view"><canvas id="ed-canvas"></canvas>
+  <div id="editor-view"><div class="ed-main"><canvas id="ed-canvas"></canvas><canvas id="ed-meters" data-tt="Level of each channel of the audio being played (click: clear the clip lights)"></canvas></div>
     <div class="legend ed-legend">
       <span><i class="sw ok"></i><span data-t="Synced / validated by the waveform"></span></span>
       <span><i class="sw srcaudio"></i><span data-t="Source audio not validated"></span></span>
