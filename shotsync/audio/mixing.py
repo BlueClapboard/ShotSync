@@ -559,21 +559,23 @@ def build_audio(
             f_dst if (blocks[i][2] is None or blocks[i + 1][2] is None) else f_short
             for i in range(len(blocks) - 1)
         ] + [0]
-        # the crossfades set in the editor: the fade out of the clip on the left goes before the cut (inside
-        # that clip) and the fade in of the one on the right after it (inside that one); with both, the
-        # crossfade covers the two. The cut moves to where the crossfade starts (the clip on the right plays
-        # from there, at its own offset), so a crossfade always starts at a cut.
-        for i in range(len(blocks) - 1):
+        # the fades set in the editor: each one inside its own clip, to silence (fade out, ending at the cut)
+        # or from silence (fade in, starting at the cut), constant power; at that cut no crossfade, and the
+        # other side, if it has no fade, a very short one (10 ms) so that it does not click
+        anti = int(0.010 * sr)
+        env = [[0, 0] for _ in blocks]  # per block: samples of fade in, of fade out
+        for i in range(len(blocks)):
+            fi = getattr(clip_of[i], "fade_in", None) if clip_of[i] is not None else None
             fo = getattr(clip_of[i], "fade_out", None) if clip_of[i] is not None else None
-            fi = getattr(clip_of[i + 1], "fade_in", None) if clip_of[i + 1] is not None else None
-            if fo is None and fi is None:
-                continue
-            n_out = min(int(float(fo or 0) / 1000 * sr), blocks[i][1] - blocks[i][0] - 1)
-            n_in = int(float(fi or 0) / 1000 * sr)
-            if blocks[i][1] == blocks[i + 1][0] and n_out > 0:
-                blocks[i][1] -= n_out
-                blocks[i + 1][0] -= n_out
-            fades[i] = max(0, n_out) + n_in
+            if fi:
+                env[i][0] = int(float(fi) / 1000 * sr)
+            if fo:
+                env[i][1] = int(float(fo) / 1000 * sr)
+        for i in range(len(blocks) - 1):
+            if env[i][1] or env[i + 1][0]:
+                fades[i] = 0
+                env[i][1] = env[i][1] or anti
+                env[i + 1][0] = env[i + 1][0] or anti
         CHUNK = sr * 30
         slope = None
         import time
@@ -592,6 +594,18 @@ def build_audio(
                     data = matched_target(i, t0, t1 + extra)
                 else:
                     data = read_source(t0, t1 + extra, A) * gains[i]
+                n_in, n_out = env[i]
+                if n_in or n_out:
+                    data = np.asarray(data, dtype=np.float64)
+                    pos = np.arange(t0, t0 + len(data)) - start  # samples from the start of the block
+                    if n_in and pos[0] < n_in:
+                        k = min(len(data), n_in - pos[0])
+                        data[:k] *= np.sin(pos[:k] / n_in * np.pi / 2)[:, None]
+                    if n_out:
+                        left = end - np.arange(t0, t0 + len(data))  # samples to the end of the block
+                        m = (left <= n_out) & (left > 0)
+                        data[m] *= np.sin(left[m] / n_out * np.pi / 2)[:, None]
+                        data[left <= 0] = 0.0
                 if slope is not None and t0 == start and fade_in:
                     n = min(fade_in, len(data), len(slope))
                     # constant power (as Premiere): the one that goes out by the cosine, the one that comes in by the

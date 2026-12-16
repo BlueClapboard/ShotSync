@@ -226,20 +226,23 @@ def export_project(
         bodies = [[] for _ in range(used)]
         result = []
         for j, (start, end, src, nm, g, *exact) in enumerate(chunks, 1):
-            if transitions and transitions[j - 1]:  # a crossfade set in the editor, around this cut
-                fo_ms, fi_ms = transitions[j - 1]
-                n_out = min(int(round(fo_ms / 1000 * fps)), start)
-                n_in = min(int(round(fi_ms / 1000 * fps)), end - start)
-                if n_out + n_in == 0:
-                    n_in = 1
-                align = "start" if not n_out else "end" if not n_in else "center"
+            fade_in = fade_out = 0
+            if transitions and transitions[j - 1]:  # the fades set in the editor: to / from silence
+                fi_ms, fo_ms = transitions[j - 1]
+                fade_in = min(int(round((fi_ms or 0) / 1000 * fps)), end - start)
+                fade_out = min(int(round((fo_ms or 0) / 1000 * fps)), end - start)
+
+            def fade(a, b, align):
                 for k in range(used):
                     bodies[k].append(
-                        f"<transitionitem>{rate}<start>{start - n_out}</start><end>{start + n_in}</end>"
+                        f"<transitionitem>{rate}<start>{a}</start><end>{b}</end>"
                         f"<alignment>{align}</alignment><effect><name>Cross Fade (+3dB)</name>"
                         "<effectid>KGAudioTransCrossFade3dB</effectid><effectcategory>audiotransition</effectcategory>"
                         "<effecttype>transition</effecttype><mediatype>audio</mediatype></effect></transitionitem>"
                     )
+
+            if fade_in:
+                fade(start, start + fade_in, "start-black")
             idc = ids[j - 1] if ids else [new_id() for _ in range(used)]
             members = [(idc[k], first_track + k, j) for k in range(used)]
             result.append(members)
@@ -257,6 +260,8 @@ def export_project(
                     f"{level(g)}{links}{label(color)}{comment_entry(nm, path)}"
                     f"{clip_marks('audio', start, end, src) if fid == 'f_ant' and k == 0 else ''}</clipitem>"
                 )
+            if fade_out:
+                fade(end - fade_out, end, "end-black")
         for k in range(used):
             if is_51:
                 attrs = (
@@ -299,7 +304,7 @@ def export_project(
         else:
             merged.append(AudioSegment(sg.start, sg.end, sg.A, gain_db=g_db, fade_in=sg.fade_in, fade_out=sg.fade_out))
     clip_gain = {}  # sequence frame where each source clip starts -> its level (dB)
-    clip_fades = {}  # sequence frame where each source clip starts -> its crossfades set in the editor (ms)
+    clip_fades = {}  # sequence frame where each source clip starts -> its fades set in the editor (ms)
 
     # plan blocks in frames
     blocks, pos = [], 0
@@ -489,12 +494,8 @@ def export_project(
         TARGET,
     )
     # A2: the source audio by segments, linked to its video
-    # crossfades set in the editor between two source clips that touch: an audio transition at that cut
-    # (the fade out of the clip on the left goes before the cut, the fade in of the one on the right after it)
-    transitions = [None]
-    for j in range(1, len(chunks)):
-        fo, fi = chunk_fades[j - 1][1] or 0, chunk_fades[j][0] or 0
-        transitions.append((fo, fi) if (fo or fi) and chunks[j - 1][1] == chunks[j][0] else None)
+    # the fades set in the editor: each one inside its own clip, to or from silence (fade in, fade out)
+    transitions = [(fi, fo) if (fi or fo) else None for fi, fo in chunk_fades]
     src_members = add_audio(
         "f_ant", source_audio_file, source_audio_frames, c_src, chunks, SOURCE, ids=src_ids, extra=src_links,
         transitions=transitions,

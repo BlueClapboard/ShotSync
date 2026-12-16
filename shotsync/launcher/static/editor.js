@@ -356,32 +356,34 @@ function edSourceAudio(g, r){
   edCrossfades(g, r, clips);
   if(!w){ g.fillStyle='#9aa1ad'; g.fillText(T('No saved audio to draw the waveform (analyse again).'), ED_LABEL+10, r.y+r.h-10); }
 }
-// the crossfades of A1, as they sound (the export and the player): at each cut, a box with the curve of the
-// clip that goes out (cosine) and of the one that comes in (sine), constant power as in Premiere. The ones set
-// in the editor: the fade out before the cut, the fade in after it; the usual ones start at the cut (10 ms
-// between source clips, 80 ms with the target audio) and are drawn fainter.
+// the fades of A1, as they sound (the export and the player), constant power as in Premiere: the ones set in
+// the editor inside their clip, to silence (fade out, orange) or from silence (fade in, blue); the usual short
+// crossfades (10 ms between source clips, 80 ms with the target audio) at the other cuts, fainter
 function edCrossfades(g, r, clips){
-  const D=ED.data, cuts=[], f=1e-3;
+  const D=ED.data, f=1e-3, boxes=[];
+  const fadesOf=i=>D.audio_fades[i]||[];
   for(let k=0;k<clips.length;k++){
-    const [[a,b,,A],i]=clips[k], prev=clips[k-1], next=clips[k+1];
-    const fades=D.audio_fades[i]||[];
-    if(prev && Math.abs(prev[0][1]-a)<f){
-      const pf=D.audio_fades[prev[1]]||[], same=Math.abs(prev[0][3]-A)<1e-6 && D.audio_gain[prev[1]]===D.audio_gain[i];
-      if(!same || pf[1]!=null || fades[0]!=null) cuts.push([a, pf[1], fades[0], false]);
-    }else if(a>0.02) cuts.push([a, null, fades[0], true]);
-    if(!(next && Math.abs(next[0][0]-b)<f) && D.duration-b>0.02) cuts.push([b, fades[1], null, true]);
+    const [[a,b,,A],i]=clips[k], prev=clips[k-1], next=clips[k+1], [fi,fo]=fadesOf(i);
+    if(fi) boxes.push([a, Math.min(b, a+fi/1000), 'in']);
+    if(fo) boxes.push([Math.max(a, b-fo/1000), b, 'out']);
+    // the usual crossfade at the start of the clip (with the clip before, or with the target audio)
+    const touching=prev && Math.abs(prev[0][1]-a)<f;
+    if(touching){
+      const same=Math.abs(prev[0][3]-A)<1e-6 && D.audio_gain[prev[1]]===D.audio_gain[i];
+      if(!same && !fadesOf(prev[1])[1] && !fi) boxes.push([a, a+0.01, 'x']);
+    }else if(a>0.02 && !fi) boxes.push([a, a+0.08, 'x']);
+    if(!(next && Math.abs(next[0][0]-b)<f) && D.duration-b>0.02 && !fo) boxes.push([b, b+0.08, 'x']);
   }
-  for(const [t, fo, fi, target] of cuts){
-    const user=fo!=null || fi!=null;
-    const t0=user ? t-(fo||0)/1000 : t, t1=user ? t+(fi||0)/1000 : t+(target?0.08:0.01);
+  const y0=r.y+ED_STRIP+1, h=r.h-ED_STRIP-3;
+  for(const [t0, t1, kind] of boxes){
     if(t1<ED.a || t0>ED.b) continue;
     let x0=edX(t0), x1=edX(t1); if(x1-x0<3){ const m=(x0+x1)/2; x0=m-1.5; x1=m+1.5; }
-    const y0=r.y+ED_STRIP+1, h=r.h-ED_STRIP-3;
-    g.fillStyle=user?'rgba(20,20,28,.55)':'rgba(20,20,28,.35)'; g.fillRect(x0, y0, x1-x0, h);
+    const user=kind!=='x';
+    g.fillStyle=user?'rgba(20,20,28,.5)':'rgba(20,20,28,.35)'; g.fillRect(x0, y0, x1-x0, h);
     g.strokeStyle=user?'rgba(255,255,255,.85)':'rgba(255,255,255,.45)'; g.lineWidth=1; g.strokeRect(Math.round(x0)+0.5, y0+0.5, Math.max(Math.round(x1-x0)-1,1), h-1);
     if(x1-x0<8) continue;
     g.lineWidth=1.3;
-    for(const out of [true, false]){
+    for(const out of kind==='x' ? [true, false] : [kind==='out']){
       g.strokeStyle=out?'rgba(255,190,120,.95)':'rgba(140,220,255,.95)'; g.beginPath();
       for(let x=x0; x<=x1; x++){ const k=(x-x0)/(x1-x0)*Math.PI/2, v=out?Math.cos(k):Math.sin(k), y=y0+h-2-v*(h-4); if(x===x0) g.moveTo(x,y); else g.lineTo(x,y); }
       g.stroke();
@@ -1512,7 +1514,7 @@ function edOp(name, ...args){
 // --- the tools of the selection (under the pictures) and the waveform check of an audio clip
 function edTools(){
   const s=ED.sel, m=ED.match;
-  const sig=JSON.stringify([s&&s.kind, s&&s.track, s&&s.a, edSelIndex(), s&&s.kind==='marker'?[ED.model.markers.indexOf(s.obj), edMarkerT(s), s.obj.color, !!s.clip]:null, m&&m.obj===(s&&s.obj)?[m.pending, m.res]:null, LANG]);
+  const sig=JSON.stringify([s&&s.kind, s&&s.track, s&&s.a, edSelIndex(), s&&s.kind==='clip'&&ED.data?[ED.data.audio_fades[edSelIndex()], ED.data.audio_gain[edSelIndex()]]:null, s&&s.kind==='marker'?[ED.model.markers.indexOf(s.obj), edMarkerT(s), s.obj.color, !!s.clip]:null, m&&m.obj===(s&&s.obj)?[m.pending, m.res]:null, LANG]);
   if(sig===ED.tools) return;
   ED.tools=sig;
   const el=$('ed-tools'), b=(op,label,tip)=>`<button data-op="${op}" title="${esc(T(tip||''))}">${esc(label)}</button>`;
@@ -1561,9 +1563,11 @@ function edTools(){
   el.innerHTML=h;
   const gi=$('ed-gain');
   if(gi) gi.addEventListener('change', ()=>{ const v=parseFloat(String(gi.value).replace(',','.')); if(!isNaN(v)) edOp('gainset', v); });
+  if(gi) gi.addEventListener('keydown', e=>{ if(e.key==='Enter' || e.key==='Escape'){ gi.blur(); e.preventDefault(); e.stopPropagation(); } });
   for(const side of ['in','out']){
     const f=$('ed-fade-'+side);
     if(f) f.addEventListener('change', ()=>{ const t=String(f.value).trim(); const v=t===''?null:parseFloat(t.replace(',','.')); if(v===null || !isNaN(v)) edOp('fade', side, v); });
+    if(f) f.addEventListener('keydown', e=>{ if(e.key==='Enter' || e.key==='Escape'){ f.blur(); e.preventDefault(); e.stopPropagation(); } });
   }
 }
 // the level controls of a clip (gain) or of a target audio range (correction of the automatic level)

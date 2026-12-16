@@ -108,26 +108,25 @@ def _blocks(d: dict, total: float) -> list:
     return out
 
 
-CROSSFADE, TARGET_FADE = 0.010, 0.080  # the usual crossfades of the export (s): between source clips, with the target audio
+CROSSFADE, TARGET_FADE, ANTI_CLICK = 0.010, 0.080, 0.010  # (s) the usual crossfades of the export: between
+# source clips, with the target audio; the short fade of a clip next to one with a fade set in the editor
 
 
-def _crossfades(blocks: list) -> list:
-    """Where each crossfade goes, like the export: per block, how long its crossfade with the next one is (s).
-    The fade out set in the editor goes before the cut and the fade in after it: the cut moves back to where
-    the crossfade starts (changes the blocks)."""
+def _crossfades(blocks: list) -> tuple:
+    """Like the export: per block, how long its crossfade with the next one is (s), and its fade in and fade
+    out (s). A fade set in the editor stays inside its clip, to or from silence; at that cut there is no
+    crossfade, and the other side, if it has no fade, gets a very short one so that it does not click."""
+    env = [[float(x[4] or 0) / 1000, float(x[5] or 0) / 1000] for x in blocks]
     out = []
     for i in range(len(blocks) - 1):
         L, R = blocks[i], blocks[i + 1]
-        fo, fi = L[5], R[4]
-        if fo is None and fi is None:
+        if env[i][1] or env[i + 1][0]:
+            out.append(0.0)
+            env[i][1] = env[i][1] or ANTI_CLICK
+            env[i + 1][0] = env[i + 1][0] or ANTI_CLICK
+        else:
             out.append(TARGET_FADE if L[2] is None or R[2] is None else CROSSFADE)
-            continue
-        n_out = min(float(fo or 0) / 1000, max(0.0, L[1] - L[0] - 0.01))
-        if n_out > 0:
-            L[1] -= n_out
-            R[0] -= n_out
-        out.append(n_out + float(fi or 0) / 1000)
-    return out + [0.0]
+    return out + [0.0], env
 
 
 CLIP_CEILING = 10 ** (-1.0 / 20)  # the loudest a sample may get when a level is raised (like the export)
@@ -266,21 +265,37 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
 
     xin = []  # per piece: the samples of its crossfade with the one before (0: a cut)
 
-    def piece(a, b, body, ext=0.0, xf=0):
-        # exact sample counts: no drift between the pieces; ext: what it goes on after b, for the crossfade
+    def piece(a, b, body, ext=0.0, xf=0, fin=0.0, fout=0.0, a0=None):
+        a0 = a if a0 is None else a0
+        # exact sample counts: no drift between the pieces; ext: what it goes on after b, for the crossfade;
+        # fin / fout: its fades to or from silence (s)
         n = int(round(b * SR)) - int(round(a * SR)) + int(round(ext * SR))
         label = f"[p{len(labels)}]"
         labels.append(label)
         xin.append(min(xf, int(round(b * SR)) - int(round(a * SR))))  # not longer than this piece
-        lines.append(f"{body}apad,atrim=end_sample={n},asetpts=PTS-STARTPTS{label}")
+        fades = ""
+        # the fades as in the whole block (start a0): if the playback starts inside one, it goes on from there
+        if fin > 0 and a - a0 < fin:
+            if a - a0 < 1e-6:
+                fades += f",afade=t=in:st=0:d={min(fin, b - a):.6f}:curve=qsin"
+            else:  # g = sin(time since the start of the block / fin · π/2)
+                fades += f",volume='min(1,sin((t+{a - a0:.6f})/{fin:.6f}*PI/2))':eval=frame"
+        if fout > 0:
+            d = min(fout, b - a0)
+            if b - a >= d - 1e-6:
+                fades += f",afade=t=out:st={b - a - d:.6f}:d={d:.6f}:curve=qsin"
+            else:  # g = sin(time to the end of the block / fout · π/2)
+                fades += f",volume='max(0,sin(({b - a:.6f}-t)/{d:.6f}*PI/2))':eval=frame"
+        lines.append(f"{body}apad,atrim=end_sample={n},asetpts=PTS-STARTPTS{fades}{label}")
 
     def silence(a, b, ext=0.0, xf=0):
         piece(a, b, f"anullsrc=r={SR}:cl={layout},aformat=sample_fmts=fltp,", ext, xf)
 
     blocks = _blocks(d, total)
     keys = [(x[0], x[1]) for x in blocks]  # (the peaks are kept by the ranges before the crossfades move them)
-    fades = _crossfades(blocks)
+    fades, env = _crossfades(blocks)
     for k, (a, b, A, g_db, _fi, _fo) in enumerate(blocks):
+        fin, fout = env[k]
         vol = 10 ** (g_db / 20)
         peak = (peaks or {}).get(keys[k])  # a range raised over its original level: not above -1 dBFS
         ext = fades[k]  # the crossfade with the next block: this one goes on under it
@@ -291,7 +306,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
             vol = _no_clip(vol, peak)
         if b <= t:
             continue
-        a = max(a, t)
+        a0, a = a, max(a, t)
         if len(labels) >= MAX_PIECES:
             end = a
             break
@@ -303,7 +318,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
                 piece(a, b, f"amovie={tgt}:s={idx_t}:sp={max(a - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
                             f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + ext + 0.5:.6f},"
                             f"asetpts=PTS-{info_t['start'] + a:.6f}/TB,{TIMING},"
-                            f"{fmt},volume={gain * vol:.6f},", ext, xf)  # fmt: skip
+                            f"{fmt},volume={gain * vol:.6f},", ext, xf, fin, fout, a0)  # fmt: skip
             continue
         if mute[0]:  # the source audio muted (the editor's M or S)
             silence(a, b, ext, xf)
@@ -318,7 +333,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
         piece(a, b, f"amovie={src}:s={idx_s}:sp={max(s0 - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
                     f"atrim=start={info_s['start'] + s0:.6f}:duration={(b - a + ext) / speed + 0.5:.6f},"
                     f"asetpts=PTS-{info_s['start'] + s0:.6f}/TB,{TIMING},{tempo}{fmt},"
-                    + (f"volume={vol:.6f}," if abs(vol - 1) > 1e-9 else ""), ext, xf)  # fmt: skip
+                    + (f"volume={vol:.6f}," if abs(vol - 1) > 1e-9 else ""), ext, xf, fin, fout, a0)  # fmt: skip
     # the pieces one after the other; where there is a crossfade, the one before (which goes on under it) goes
     # out by the cosine and the next one comes in by the sine (constant power, as Premiere and the export)
     cur = labels[0]
