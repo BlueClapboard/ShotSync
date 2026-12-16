@@ -213,11 +213,17 @@ function edWave(g, r, wave, t0, t1, map, color, gain_db){
 }
 function edSourceAudio(g, r){
   const D=ED.data, w=ED.wave.source;
-  // where the source audio does not reach: the target audio plays
+  // where the source audio does not reach: the target audio plays, with its waveform (and the level set
+  // over the automatic one in that range)
+  const wt=ED.wave.target;
+  const targetPart=(p0,p1)=>{
+    g.fillStyle=ED_COLORS.targetaudio; g.fillRect(edX(p0), r.y, edX(p1)-edX(p0), r.h);
+    if(wt && ED.model) edWave(g, r, wt, Math.max(p0,ED.a), Math.min(p1,ED.b), t=>t, 'rgba(205,224,245,.75)', edGapGain({a:p0, b:p1}));
+  };
   let pos=0;
   const clips=D.audio.map((c,i)=>[c,i]).sort((x,y)=>x[0][0]-y[0][0]);
   for(const [[a,b,m,A],i] of clips){
-    if(a-pos>0.02 && !(a<ED.a || pos>ED.b)){ g.fillStyle=ED_COLORS.targetaudio; g.fillRect(edX(pos), r.y, edX(a)-edX(pos), r.h); }
+    if(a-pos>0.02 && !(a<ED.a || pos>ED.b)) targetPart(pos, a);
     pos=Math.max(pos,b);
     if(b<ED.a || a>ED.b) continue;
     // each piece of the clip with its own colour: green what the waveform or the picture validated, dark green what not
@@ -239,7 +245,7 @@ function edSourceAudio(g, r){
     if(w){ const k=D.audio_speed/(w.speed||D.audio_speed); edWave(g, r, w, Math.max(a,ED.a), Math.min(b,ED.b), t=>(t-A)*k, 'rgba(230,240,235,.72)', D.audio_gain[i]); }
     g.fillStyle='rgba(0,0,0,.45)'; g.fillRect(x0, r.y, 1, r.h);   // the edges of each clip
   }
-  if(D.duration-pos>0.02 && pos<ED.b){ g.fillStyle=ED_COLORS.targetaudio; g.fillRect(edX(pos), r.y, edX(D.duration)-edX(pos), r.h); }
+  if(D.duration-pos>0.02 && pos<ED.b) targetPart(pos, D.duration);
   if(!w){ g.fillStyle='#9aa1ad'; g.fillText(T('No saved audio to draw the waveform (analyse again).'), ED_LABEL+10, r.y+r.h-10); }
 }
 function edTargetAudio(g, r){
