@@ -173,7 +173,7 @@ class EditorHost(QObject):
             self.player.set_view(c.get("mode", "side"), float(c.get("alpha", 0.5)))
         elif k == "model":  # the editor's changes, played before they are saved: a new player at the same point
             old = self.player
-            d = {**old.d, "segments": c["segments"], "audio": c["audio"]}
+            d = {**old.d, "segments": c["segments"], "audio": c["audio"], "gap_gains": c.get("gap_gains", old.d.get("gap_gains", []))}
             pos, paused, view = old.pos, old.paused, (old.picture.mode, old.picture.alpha)
             pip = (old.picture.pip_w, old.picture.pip_dx, old.picture.pip_dy, old.picture.wipe)
             geo = old.geometry()

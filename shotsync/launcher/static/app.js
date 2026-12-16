@@ -345,6 +345,13 @@ function renderTimeline(){
     for(const [a,b,off] of MODEL.segments) pic+=bar('ok',a,b,`${tc(a)} – ${tc(b)} · ${T('offset')} ${off.toFixed(3)} s`);
     for(const [a,b,kind] of MODEL.differences) pic+=bar('diff',a,Math.max(b,a+0.04),`${tc(a)} – ${tc(Math.max(b,a+0.04))} · ${T(DIFF_KINDS[kind]||kind)}`);
     for(const [a,b,m] of MODEL.audio) if(m==='unverified') pic+=bar('unverified',a,b,`${tc(a)} – ${tc(b)} · ${T('Picture not confirmed')}`);
+    // the markers put in the editor, over both lanes
+    const v=view();
+    for(const [t,text,color] of (MODEL.markers||[])){
+      if(t<v.a || t>v.b) continue;
+      const mk=`<div class="bar marker" style="left:${xOf(t)}%;background:${esc(color||'#f2c94c')}" title="${esc(`${tc(t)} · ${text||T('Marker')}`)}"></div>`;
+      pic+=mk; aud+=mk;
+    }
     if(MODEL.audioFinal || MODEL.audio.length){
       let pos=0; const parts=[];
       for(const [a,b,m,A] of [...MODEL.audio].sort((x,y)=>x[0]-y[0])){
@@ -432,7 +439,7 @@ async function loadSavedModel(){
   try{
     const j=await (await fetch(`/api/analysis_data?path=${encodeURIComponent(analysisPathValue())}&target=${encodeURIComponent(V.target||'')}`)).json();
     resetModel();
-    if(j.ok){ MODEL.fps=j.fps; MODEL.source_fps=j.source_fps; MODEL.duration=j.duration; MODEL.segments=j.segments; MODEL.differences=j.differences; MODEL.audio=j.audio; MODEL.audioFinal=true; }
+    if(j.ok){ MODEL.fps=j.fps; MODEL.source_fps=j.source_fps; MODEL.duration=j.duration; MODEL.segments=j.segments; MODEL.differences=j.differences; MODEL.audio=j.audio; MODEL.markers=j.markers||[]; MODEL.audioFinal=true; }
     if(typeof editorData==='function') editorData(j);
   }catch(e){ resetModel(); if(typeof editorData==='function') editorData(null); }
   renderTimeline();

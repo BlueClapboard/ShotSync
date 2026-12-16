@@ -75,26 +75,30 @@ def _escape(path: str) -> str:
 
 
 def _blocks(d: dict, total: float) -> list:
-    """The plan of the synced audio over the whole target, like the export: [start, end, A] with A the
-    offset of the source audio (None: no source audio)."""
-    clips = [(g["start"], g["end"], g["A"]) for g in d.get("audio", [])]
+    """The plan of the synced audio over the whole target, like the export: [start, end, A, gain dB] with A
+    the offset of the source audio (None: no source audio) and the level set in the editor (for a target
+    audio range, the correction over the automatic level)."""
+    clips = [(g["start"], g["end"], g["A"], float(g.get("gain_db") or 0.0)) for g in d.get("audio", [])]
     if not clips:  # an analysis without audio: the picture offset of each segment
-        clips = [(s["target_start"], s["target_end"], s["offset_seconds"]) for s in d.get("segments", [])]
+        clips = [(s["target_start"], s["target_end"], s["offset_seconds"], 0.0) for s in d.get("segments", [])]
     out, pos = [], 0.0
-    for a, b, A in sorted(clips):
+    for a, b, A, g in sorted(clips):
         a, b = max(a, pos), min(b, total)
         if b <= a:
             continue
         if a > pos + 1e-6:
-            out.append([pos, a, None])
+            out.append([pos, a, None, 0.0])
         last = out[-1] if out else None
-        if last and last[2] is not None and abs(last[2] - A) < 1e-6 and abs(last[1] - a) < 1e-6:
+        if last and last[2] is not None and abs(last[2] - A) < 1e-6 and abs(last[1] - a) < 1e-6 and last[3] == g:
             last[1] = b
         else:
-            out.append([a, b, A])
+            out.append([a, b, A, g])
         pos = b
     if total > pos + 1e-6:
-        out.append([pos, total, None])
+        out.append([pos, total, None, 0.0])
+    for x in out:  # the editor's corrections of the target audio ranges
+        if x[2] is None:
+            x[3] = sum(float(e["gain_db"]) for e in d.get("gap_gains", []) if x[0] <= float(e["t"]) < x[1])
     return out
 
 
@@ -132,7 +136,8 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
     def silence(a, b):
         piece(a, b, f"anullsrc=r={SR}:cl=stereo,aformat=sample_fmts=fltp,")
 
-    for a, b, A in _blocks(d, total):
+    for a, b, A, g_db in _blocks(d, total):
+        vol = 10 ** (g_db / 20)
         if b <= t:
             continue
         a = max(a, t)
@@ -147,7 +152,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
                 piece(a, b, f"amovie={tgt}:s={idx_t}:sp={max(a - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
                             f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + 0.5:.6f},"
                             f"asetpts=PTS-{info_t['start'] + a:.6f}/TB,{TIMING},"
-                            f"{fmt},volume={gain:.6f},")  # fmt: skip
+                            f"{fmt},volume={gain * vol:.6f},")  # fmt: skip
             continue
         s0 = (a - A) / speed  # source time at target time a
         if s0 < 0:  # before the start of the source: silence
@@ -158,7 +163,8 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
                 continue
         piece(a, b, f"amovie={src}:s={idx_s}:sp={max(s0 - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
                     f"atrim=start={info_s['start'] + s0:.6f}:duration={(b - a) / speed + 0.5:.6f},"
-                    f"asetpts=PTS-{info_s['start'] + s0:.6f}/TB,{TIMING},{tempo}{fmt},")  # fmt: skip
+                    f"asetpts=PTS-{info_s['start'] + s0:.6f}/TB,{TIMING},{tempo}{fmt},"
+                    + (f"volume={vol:.6f}," if g_db else ""))  # fmt: skip
     lines.append(f"{''.join(labels)}concat=n={len(labels)}:v=0:a=1[out1]")
     video = (f"movie={tgt}:s={info_t['video'][0]}:sp={max(t - 3, 0):.3f}:format_opts=analyzeduration=5000000,"
              f"trim=start={info_t['start'] + t:.6f}" + (f":end={info_t['start'] + end:.6f}" if end else "")

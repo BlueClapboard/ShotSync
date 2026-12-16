@@ -145,7 +145,7 @@ def export_project(
             "<effectcategory>audiolevels</effectcategory><effecttype>audiolevels</effecttype>"
             '<mediatype>audio</mediatype><parameter authoringApp="PremierePro"><parameterid>level</parameterid>'
             "<name>Level</name><valuemin>0</valuemin><valuemax>3.98109</valuemax>"
-            f"<value>{10 ** (g_db / 20):.6f}</value></parameter></effect></filter>"
+            f"<value>{10 ** (min(g_db, 12.0) / 20):.6f}</value></parameter></effect></filter>"
         )
 
     audio_tracks = []
@@ -196,6 +196,7 @@ def export_project(
         max_channels=None,
         ids=None,
         extra=None,
+        transitions=None,
     ):
         """Tracks of an audio file. A stereo file goes on two tracks joined as 'Stereo' (left and right
         channels linked); with more channels, one mono track per channel, also linked. ranges: (start,
@@ -212,6 +213,15 @@ def export_project(
         bodies = [[] for _ in range(used)]
         result = []
         for j, (start, end, src, nm, g, *exact) in enumerate(chunks, 1):
+            if transitions and transitions[j - 1]:  # a crossfade set in the editor, from this cut on
+                n_tr = max(1, min(int(round(transitions[j - 1] / 1000 * fps)), end - start))
+                for k in range(used):
+                    bodies[k].append(
+                        f"<transitionitem>{rate}<start>{start}</start><end>{start + n_tr}</end>"
+                        "<alignment>start</alignment><effect><name>Cross Fade (+3dB)</name>"
+                        "<effectid>KGAudioTransCrossFade3dB</effectid><effectcategory>audiotransition</effectcategory>"
+                        "<effecttype>transition</effecttype><mediatype>audio</mediatype></effect></transitionitem>"
+                    )
             idc = ids[j - 1] if ids else [new_id() for _ in range(used)]
             members = [(idc[k], first_track + k, j) for k in range(used)]
             result.append(members)
@@ -257,10 +267,20 @@ def export_project(
     # continuity, which play continuously)
     merged = []
     for sg in sorted(segs, key=lambda g: g.start):
-        if merged and abs(sg.start - merged[-1].end) < 1e-6 and abs(sg.A - merged[-1].A) <= 1e-6:
-            merged[-1] = AudioSegment(merged[-1].start, sg.end, merged[-1].A)
+        g_db = float(getattr(sg, "gain_db", 0.0) or 0.0)  # the level set in the editor
+        if (
+            merged
+            and abs(sg.start - merged[-1].end) < 1e-6
+            and abs(sg.A - merged[-1].A) <= 1e-6
+            and merged[-1].gain_db == g_db
+        ):
+            merged[-1] = AudioSegment(
+                merged[-1].start, sg.end, merged[-1].A, gain_db=g_db, fade_in=merged[-1].fade_in, fade_out=sg.fade_out
+            )
         else:
-            merged.append(AudioSegment(sg.start, sg.end, sg.A))
+            merged.append(AudioSegment(sg.start, sg.end, sg.A, gain_db=g_db, fade_in=sg.fade_in, fade_out=sg.fade_out))
+    clip_gain = {}  # sequence frame where each source clip starts -> its level (dB)
+    clip_fades = {}  # sequence frame where each source clip starts -> its crossfades set in the editor (ms)
 
     # plan blocks in frames
     blocks, pos = [], 0
@@ -274,6 +294,8 @@ def export_project(
         if i0 > pos:
             blocks.append((pos, i0, None))
         blocks.append((i0, i1, sg.A))
+        clip_gain[i0] = sg.gain_db
+        clip_fades[i0] = (sg.fade_in, sg.fade_out)
         pos = i1
     if pos < total:
         blocks.append((pos, total, None))
@@ -344,10 +366,11 @@ def export_project(
         segment_span[c["segment"]] = (min(a_, c["n0"]), max(b_, c["n1"]))
 
     # source audio, each range with its delay
-    chunks = []
+    chunks, chunk_fades = [], []
     for i0, i1, A in blocks:
         if A is None:
             continue
+        i0_block = i0
         src = i0 - F(A)
         if i0 / fps - A < 0:
             # the source audio has not started yet: the clip starts on the first frame where it is already
@@ -356,7 +379,9 @@ def export_project(
             src = 0
         if i1 > i0:
             # exact in point in the source audio (to the ms, not rounded to frames): t_source = t_target - A
-            chunks.append((i0, i1, src, A, None, i0 / fps - A))
+            g_clip = clip_gain.get(i0_block, 0.0)
+            chunk_fades.append(clip_fades.get(i0_block, (None, None)))
+            chunks.append((i0, i1, src, A, g_clip if g_clip else None, i0 / fps - A))
     # each source audio range with the video segment it overlaps most (and each segment with only one)
     pairing = {}
     for j, (i0, i1, *_r) in enumerate(chunks):
@@ -421,6 +446,10 @@ def export_project(
         )
         g_target = 6.0
 
+    def gap_db(i0, i1):
+        """Level over the automatic one set in the editor for the target audio range [i0, i1) (frames)."""
+        return sum(float(e["gain_db"]) for e in state.run.gap_gains if i0 <= float(e["t"]) * fps < i1)
+
     def audio_kind(n):
         return {1: _t("mono (1 track)"), 2: _t("stereo (2 tracks)"), 6: _t("5.1 (6 tracks)")}.get(
             n, _t("{0} channels (one mono track per channel)").format(n)
@@ -441,9 +470,15 @@ def export_project(
         TARGET,
     )
     # A2: the source audio by segments, linked to its video
+    # crossfades set in the editor between two source clips that touch: an audio transition at that cut
+    transitions = [None]
+    for j in range(1, len(chunks)):
+        ms = [v for v in (chunk_fades[j - 1][1], chunk_fades[j][0]) if v]
+        transitions.append(max(ms) if ms and chunks[j - 1][1] == chunks[j][0] else None)
     src_members = add_audio(
-        "f_ant", source_audio_file, source_audio_frames, c_src, chunks, SOURCE, ids=src_ids, extra=src_links
-    )
+        "f_ant", source_audio_file, source_audio_frames, c_src, chunks, SOURCE, ids=src_ids, extra=src_links,
+        transitions=transitions,
+    )  # fmt: skip
     for j, k in pairing.items():
         for c in shots_of.get(k, []):
             c["audio"] = src_members[j]
@@ -460,7 +495,7 @@ def export_project(
                     i1,
                     i0,
                     _t("Target · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps),
-                    g_target,
+                    min(6.0, g_target + gap_db(i0, i1)),
                 )
                 for n, (i0, i1) in enumerate(((a, b) for a, b, A in blocks if A is None), 1)
             ],
@@ -672,6 +707,8 @@ def export_project(
                     ),
                 )
             )
+    for m in state.run.markers:  # the user's markers (editor)
+        marks.append((F(float(m["t"])), m.get("text") or _t("Marker"), _t("Marker of the editor")))
     marks.sort()
     xml_markers = "".join(
         f"<marker><name>{_xml_escape(n)}</name><comment>{_xml_escape(c)}</comment>"
@@ -735,7 +772,7 @@ def export_project(
             for c in source_clips
         ],
         source_audio_clips=[
-            dict(n0=i0, n1=i1, src=src, t_in=t_in, name=nm, seg=pairing.get(j))
+            dict(n0=i0, n1=i1, src=src, t_in=t_in, name=nm, seg=pairing.get(j), gain=g or 0.0)
             for j, (i0, i1, src, nm, g, t_in) in enumerate(chunks)
         ],
         target_gap_clips=[dict(n0=i0, n1=i1, src=i0, t_in=i0 / fps, name=nm) for i0, i1, nm in gaps],

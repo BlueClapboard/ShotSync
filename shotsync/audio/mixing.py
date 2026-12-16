@@ -369,16 +369,27 @@ def build_audio(
         # blocks covering the whole target
         total = int(round(len(target) / target.fps * sr))
         blocks, pos = [], 0
+        gains, clip_of = [], []  # level of each block (set in the editor) and its clip
         for s in segs:
             i0, i1 = max(int(round(s.start * sr)), pos), min(int(round(s.end * sr)), total)
             if i1 <= i0:
                 continue
             if i0 > pos:
                 blocks.append([pos, i0, None])
+                gains.append(1.0)
+                clip_of.append(None)
             blocks.append([i0, i1, s.A])
+            gains.append(10 ** (float(getattr(s, "gain_db", 0.0) or 0.0) / 20))
+            clip_of.append(s)
             pos = i1
         if total > pos:
             blocks.append([pos, total, None])
+            gains.append(1.0)
+            clip_of.append(None)
+
+        def gap_override(start, end):
+            """Level over the automatic one set in the editor for the target audio range [start, end)."""
+            return sum(float(e["gain_db"]) for e in state.run.gap_gains if start <= float(e["t"]) * sr < end)
 
         # reference loudness: INTEGRATED loudness (like a LUFS meter) of the source audio versus the target
         # audio over all the common material. The integrated value is used rather than the frame-by-frame
@@ -458,7 +469,7 @@ def build_audio(
                 c0, c1 = (max(b0, b1 - CONTEXT), b1) if side == "left" else (b0, min(b1, b0 + CONTEXT))
                 if c1 - c0 < sr:
                     continue
-                x_src_, xv_ = read_source(c0, c1, Aj), read_target(c0, c1)
+                x_src_, xv_ = read_source(c0, c1, Aj) * gains[j], read_target(c0, c1)
                 src_mc.append(x_src_ / 2**31)
                 dst_mc.append(xv_ / 2**31)
             g_db = g_overall
@@ -484,6 +495,7 @@ def build_audio(
                     if excess > 0:
                         g_db -= excess
                         limited.add(i)
+            g_db += gap_override(start, end)  # the editor's correction goes over everything else
             settings[i] = 10 ** (g_db / 20)
             report_rows.append((start / sr, end / sr, g_db, i in limited))  # (start, end, gain, limited)
         if n_gaps and cover_gaps:
@@ -512,6 +524,19 @@ def build_audio(
             f_dst if (blocks[i][2] is None or blocks[i + 1][2] is None) else f_short
             for i in range(len(blocks) - 1)
         ] + [0]
+        # the crossfades set in the editor: the end of the clip on the left or the start of the one on the
+        # right (the longer one if both have one)
+        for i in range(len(blocks) - 1):
+            set_ms = [
+                v
+                for v in (
+                    getattr(clip_of[i], "fade_out", None) if clip_of[i] is not None else None,
+                    getattr(clip_of[i + 1], "fade_in", None) if clip_of[i + 1] is not None else None,
+                )
+                if v is not None
+            ]
+            if set_ms:
+                fades[i] = int(max(set_ms) / 1000 * sr)
         CHUNK = sr * 30
         slope = None
         import time
@@ -529,7 +554,7 @@ def build_audio(
                 if A is None:
                     data = matched_target(i, t0, t1 + extra)
                 else:
-                    data = read_source(t0, t1 + extra, A)
+                    data = read_source(t0, t1 + extra, A) * gains[i]
                 if slope is not None and t0 == start and fade_in:
                     n = min(fade_in, len(data), len(slope))
                     up = (0.5 - 0.5 * np.cos(np.linspace(0, np.pi, n)))[:, None]  # soft fade

@@ -17,6 +17,8 @@ class RunState:
     speed: float = 1.0  # speed factor from source to target
     temp_dir: Path | None = None  # temporary folder of this run
     splices: list = field(default_factory=list)  # source audio joins moved to a quiet point
+    markers: list = field(default_factory=list)  # the user's markers (editor): {t, text, color}
+    gap_gains: list = field(default_factory=list)  # level over the automatic one in a target audio range (editor): {t, gain_db}
     measure_audio: dict = field(default_factory=dict)  # source and target audio at 8 kHz used to measure
     target_gain_db: float | None = None  # overall target audio gain measured while building the audio
     soft_pulldown: set = field(default_factory=set)  # 29.97 videos that are 23.976 with flag-based telecine

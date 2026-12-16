@@ -361,11 +361,15 @@ def analysis_model(path: str, target: str) -> dict:
                 for t in d["segments"]
             ],  # fmt: skip
             "audio": [
-                {k: g[k] for k in ("start", "end", "A", "measured", "method", "confidence", "visual", "edited", "cut") if k in g}
+                {k: g[k] for k in ("start", "end", "A", "measured", "method", "confidence", "visual", "edited", "cut",
+                                   "gain_db", "fade_in", "fade_out") if k in g}  # fmt: skip
                 for g in d["audio"]
             ],
             "edited": d.get("edited"),
+            "markers": d.get("markers", []),
+            "gap_gains": d.get("gap_gains", []),
         },
+        "markers": [[m["t"], m.get("text", ""), m.get("color", "")] for m in d.get("markers", [])],
     }
 
 
@@ -656,7 +660,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json({"ok": False, "error": "The analysis cannot be saved now."})
                 else:
                     try:
-                        self._json(save_edits(found["path"], body["segments"], body["audio"], body.get("source", "")))
+                        self._json(save_edits(found["path"], body["segments"], body["audio"], body.get("source", ""),
+                                              body.get("markers"), body.get("gap_gains")))  # fmt: skip
                     except (OSError, ValueError, KeyError) as e:
                         self._json({"ok": False, "error": str(e)})
             elif u.path == "/api/cancel":

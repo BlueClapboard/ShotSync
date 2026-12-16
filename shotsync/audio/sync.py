@@ -191,6 +191,9 @@ class AudioSegment:
     method: str = ""  # how it was found: synced segment, inherited offset, audio search
     confidence: float = 0.0  # median reliability of the windows that validate it
     visual: bool = False  # overlaps (at least partly) a synced segment
+    gain_db: float = 0.0  # level set in the editor (dB)
+    fade_in: float = None  # crossfade at its start set in the editor (ms); None: the usual one
+    fade_out: float = None  # crossfade at its end set in the editor (ms); None: the usual one
 
 
 def unverified_gaps(segments: list, fps: float):

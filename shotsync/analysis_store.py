@@ -72,6 +72,10 @@ def save_analysis(
 ) -> Path:
     """Saves the analysis next to the target video, to generate outputs later without analysing again. Returns the path, or None if it could not be saved."""
     json_path = analysis_path(args)
+    try:  # the markers put in the editor stay when the films are analysed again
+        markers = json.loads(Path(json_path).read_text(encoding="utf-8")).get("markers", [])
+    except (OSError, ValueError, AttributeError):
+        markers = []
     data = dict(
         format="shotsync.analysis",
         version=ANALYSIS_VERSION,
@@ -117,6 +121,7 @@ def save_analysis(
         ],
         differences=diffs,
         splices=list(state.run.splices),
+        markers=markers,
     )
     try:
         json_path.write_text(
@@ -198,9 +203,14 @@ def load_analysis(path: Path, args: argparse.Namespace):
                 method=x.get("method", ""),
                 confidence=float(x.get("confidence", 0)),
                 visual=bool(x.get("visual")),
+                gain_db=float(x.get("gain_db") or 0.0),
+                fade_in=None if x.get("fade_in") is None else float(x["fade_in"]),
+                fade_out=None if x.get("fade_out") is None else float(x["fade_out"]),
             )
         )
     state.run.splices[:] = d.get("splices", [])
+    state.run.markers[:] = d.get("markers", [])
+    state.run.gap_gains[:] = d.get("gap_gains", [])
     log.info(
         _t("  source {0:.3f} fps, target {1:.3f} fps; {2} video segments, {3} audio clips").format(
             source.fps, target.fps, len(segments), len(segs)
