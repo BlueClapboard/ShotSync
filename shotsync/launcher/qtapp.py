@@ -124,6 +124,7 @@ class EditorHost(QObject):
     def __init__(self, view: QWebEngineView, preview: PreviewWindow):
         super().__init__()
         self.view, self.preview, self.player, self.key = view, preview, None, None
+        self.tracks = {}  # the eye and the mute of the editor's tracks (kept when the player is made again)
         self.timer = QTimer(self)
         self.timer.timeout.connect(lambda: self.player and self.player.advance())
 
@@ -143,6 +144,8 @@ class EditorHost(QObject):
                 self.player = EditorPlayer(d, c["source"], c["target"], c["keep_pitch"], c["silent_gaps"], c["lang"], self.view)
                 self.key = key
             self.player.set_view(c.get("mode", "side"), float(c.get("alpha", 0.5)))
+            self.tracks = c.get("tracks") or self.tracks
+            self.player.set_tracks(self.tracks)
             self.place(c.get("rect"))
             self.player.show()
             self.player.raise_()
@@ -172,6 +175,9 @@ class EditorHost(QObject):
             self.player.step(int(c["k"]))
         elif k == "view":
             self.player.set_view(c.get("mode", "side"), float(c.get("alpha", 0.5)))
+        elif k == "tracks":  # the eye and the mute of the editor's tracks
+            self.tracks = c
+            self.player.set_tracks(c)
         elif k == "model":  # the editor's changes, played before they are saved: a new player at the same point
             old = self.player
             d = {**old.d, "segments": c["segments"], "audio": c["audio"], "gap_gains": c.get("gap_gains", old.d.get("gap_gains", []))}
@@ -184,6 +190,8 @@ class EditorHost(QObject):
             self.player = EditorPlayer(d, old.source, old.target, old.keep_pitch, old.silent_gaps, self.key[-1], self.view)
             self.key = (json.dumps(d, sort_keys=True),) + self.key[1:]
             self.player.set_view(*view)
+            self.player.mute = old.mute
+            self.player.set_tracks(self.tracks)
             p = self.player.picture
             p.pip_w, p.pip_dx, p.pip_dy, p.wipe = pip
             self.player.setGeometry(geo)

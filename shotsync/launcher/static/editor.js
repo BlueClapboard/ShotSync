@@ -11,8 +11,17 @@ const edSvgCursor=(svg, x, y, fallback)=>`url("data:image/svg+xml,${encodeURICom
 const ED_CUT_CURSOR=edSvgCursor(`<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><svg x='7' y='2' width='18' height='18' viewBox='0 0 24 24'>${ED_BLADE}</svg></svg>`, 16, 21, 'crosshair');
 const ED_TRIM_CURSOR=edSvgCursor(`<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><g transform='translate(16 16) scale(.62) translate(-16 -16)' fill='none' stroke-linecap='round' stroke-linejoin='round'><path stroke='#111' stroke-width='5' d='M14 8v16M18 8v16M11 16H4m0 0 3-3m-3 3 3 3M21 16h7m0 0-3-3m3 3-3 3'/><path stroke='#fff' stroke-width='2.4' d='M14 8v16M18 8v16M11 16H4m0 0 3-3m-3 3 3 3M21 16h7m0 0-3-3m3 3-3 3'/></g></svg>`, 16, 16, 'ew-resize');
 const ED_MARKER_COLORS=['#f2c94c','#e46a6a','#5fc48a','#5aa2ff','#c084fc','#f0f0f0'];
-const ED_LABEL=112, ED_RULER=22, ED_GAP=6;
-const ED_TRACKS=[['frames','Frames',62],['picture','Picture',34],['source','Source audio',96],['target','Target audio',96]];
+// the timeline, as in Premiere: the tools on the left; then the headers of the tracks (lock, name, eye or
+// mute / solo) and the tracks: the Sync bar under the ruler, V2 the source picture (its segments), V1 the
+// target, A1 the source audio (its clips, and the target audio where there is none), A2 the target audio
+const ED_LABEL=168, ED_RULER=26, ED_GAP=2, ED_STRIP=14;
+const ED_TRACKS=[['sync','Sync',24],['picture','Source',44],['frames','Target',60],['source','Source',92],['target','Target',80]];
+const ED_HEAD={picture:{id:'V2', v:true}, frames:{id:'V1', v:true, fixed:true}, source:{id:'A1'}, target:{id:'A2', fixed:true}};
+const ED_CLIP={src:['#7f77c6','#5f57a8'], dst:['#56569a','#42427e'], audio:['#3f8a4e','#2f6e3c'], audioDim:['#2f6a3c','#2f6e3c'], target:['#4c7fb5','#3a6798']};
+ED.trk={picture:{lock:false, eye:true}, frames:{lock:true, eye:true}, source:{lock:false, mute:false, solo:false}, target:{lock:true, mute:false, solo:false}};
+ED.snap=true;
+try{ const t=JSON.parse(localStorage.getItem('shotsync_ed_tracks')||'null'); if(t) for(const k in ED.trk) Object.assign(ED.trk[k], t[k]||{}, ED_HEAD[k].fixed?{lock:true}:{});
+  ED.snap=localStorage.getItem('shotsync_ed_snap')!=='0'; }catch(e){}
 const ED_COLORS={ok:'#3b7a57', srcaudio:'#2a4a3a', targetaudio:'#2c5d8f', unverified:'#ef5a52', diff:'#f0c93a', segA:'#5d6fa8', segB:'#4a5a8c'};
 
 function edCanvas(){ return $('ed-canvas'); }
@@ -20,7 +29,7 @@ function edWidth(){ return edCanvas().clientWidth - ED_LABEL - 8; }
 function edX(t){ return ED_LABEL + (t-ED.a)/(ED.b-ED.a)*edWidth(); }
 function edT(x){ return ED.a + (x-ED_LABEL)/edWidth()*(ED.b-ED.a); }
 function edRows(){
-  let y=ED_RULER+4; const rows={};
+  let y=ED_RULER+2; const rows={};
   for(const [k,label,h] of ED_TRACKS){ rows[k]={y,h,label}; y+=h+ED_GAP; }
   rows.height=y; return rows;
 }
@@ -61,14 +70,18 @@ function edDraw(){
   if(c.width!==Math.round(W*dpr) || c.height!==Math.round(H*dpr)){ c.width=Math.round(W*dpr); c.height=Math.round(H*dpr); c.style.height=H+'px'; }
   const g=c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
   g.font='11px "Segoe UI", system-ui, sans-serif'; g.textBaseline='middle';
+  g.fillStyle='#1b1b1b'; g.fillRect(0,0,W,H);
   for(const [k] of ED_TRACKS){
-    const r=rows[k]; g.fillStyle='#9aa1ad'; g.fillText(T(r.label), 0, r.y+r.h/2);
-    edRound(g, ED_LABEL, r.y, W-ED_LABEL-8, r.h, 6); g.fillStyle='#262b33'; g.fill();
+    const r=rows[k];
+    g.fillStyle=k==='sync'?'#181818':'#202020'; g.fillRect(ED_LABEL, r.y, W-ED_LABEL-8, r.h);
+    g.fillStyle='#111'; g.fillRect(0, r.y+r.h, W, ED_GAP);
+    edHeader(g, k, r);
   }
   const D=ED.data;
-  if(!D){ g.fillStyle='#9aa1ad'; g.fillText(T('Open an analysis to see it here.'), ED_LABEL+12, rows.picture.y+rows.picture.h/2); return; }
+  if(!D){ g.fillStyle='#9aa1ad'; g.fillText(T('Open an analysis to see it here.'), ED_LABEL+12, rows.picture.y+rows.picture.h/2); edZoombar(); return; }
   edRuler(g, W);
   g.save(); g.beginPath(); g.rect(ED_LABEL, 0, W-ED_LABEL-8, H); g.clip();
+  edSyncRow(g, rows.sync);
   edFrames(g, rows.frames);
   edPicture(g, rows.picture);
   edSourceAudio(g, rows.source);
@@ -78,7 +91,109 @@ function edDraw(){
   g.restore();
   edLines(g, rows);
   edMarkers(g, rows, W);
+  edPlayhead(g, rows);
   edInfo();
+  edZoombar();
+}
+
+// --- the headers of the tracks: lock, name, and the eye (video) or M / S (audio); a click changes them
+const ED_ICON={
+  eye:new Path2D('M1.5 8s2.4-4.3 6.5-4.3S14.5 8 14.5 8s-2.4 4.3-6.5 4.3S1.5 8 1.5 8z'),
+  slash:new Path2D('M2.5 13.5 13.5 2.5'),
+  lockBody:new Path2D('M4.8 7h6.4c.7 0 1.3.6 1.3 1.3v4c0 .7-.6 1.3-1.3 1.3H4.8c-.7 0-1.3-.6-1.3-1.3v-4c0-.7.6-1.3 1.3-1.3z'),
+  shackle:new Path2D('M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7'),
+  shackleOpen:new Path2D('M5.5 7V4.4a2.5 2.5 0 0 1 5 0'),
+};
+function edIcon(g, x, y, draw){ g.save(); g.translate(x, y); g.lineWidth=1.3; g.lineCap='round'; g.lineJoin='round'; draw(); g.restore(); }
+function edHeaderZones(k){   // where each control of a header is (x from, x to)
+  const h=ED_HEAD[k]; if(!h) return {};
+  return h.v ? {lock:[4,24], eye:[ED_LABEL-32,ED_LABEL-10]} : {lock:[4,24], mute:[ED_LABEL-56,ED_LABEL-35], solo:[ED_LABEL-32,ED_LABEL-10]};
+}
+function edHeader(g, k, r){
+  g.fillStyle='#232323'; g.fillRect(0, r.y, ED_LABEL-4, r.h);
+  const cy=r.y+r.h/2;
+  g.font='11px "Segoe UI", system-ui, sans-serif'; g.textBaseline='middle';
+  if(k==='sync'){ g.fillStyle='#8a8a8a'; g.fillText(T('Sync'), 32, cy); return; }
+  const h=ED_HEAD[k], st=ED.trk[k], col=h.fixed?'#7a7a7a':'#cfcfcf';
+  edIcon(g, 6, cy-8, ()=>{   // the lock
+    g.strokeStyle=col; g.fillStyle=col;
+    if(st.lock){ g.fill(ED_ICON.lockBody); g.stroke(ED_ICON.shackle); } else { g.stroke(ED_ICON.lockBody); g.stroke(ED_ICON.shackleOpen); }
+  });
+  edRound(g, 30, cy-9, 26, 18, 3); g.fillStyle=h.fixed?'#3a4f66':'#2d8ceb'; g.fill();
+  g.fillStyle='#fff'; g.textAlign='center'; g.fillText(h.id, 43, cy+0.5); g.textAlign='left';
+  const z=edHeaderZones(k), room=(h.v ? z.eye[0] : z.mute[0]) - 66;
+  let name=T(ED_TRACKS.find(x=>x[0]===k)[1]);
+  while(name.length>1 && g.measureText(name).width>room) name=name.slice(0,-2)+'…';
+  g.fillStyle='#d6d6d6'; g.fillText(name, 62, cy);
+  if(h.v){
+    edIcon(g, z.eye[0]+3, cy-8, ()=>{ g.strokeStyle=st.eye?'#cfcfcf':'#6a6a6a'; g.stroke(ED_ICON.eye); g.fillStyle=g.strokeStyle; g.beginPath(); g.arc(8,8,2,0,7); g.fill(); if(!st.eye){ g.strokeStyle='#cfcfcf'; g.stroke(ED_ICON.slash); } });
+  }else{
+    for(const [key,letter,on] of [['mute','M','#2fb06a'],['solo','S','#e8c93a']]){
+      const [x0,x1]=z[key]; edRound(g, x0, cy-8, x1-x0, 16, 3);
+      if(st[key]){ g.fillStyle=on; g.fill(); } else { g.strokeStyle='#5a5a5a'; g.lineWidth=1; g.stroke(); }
+      g.fillStyle=st[key]?'#111':'#cfcfcf'; g.textAlign='center'; g.fillText(letter, (x0+x1)/2, cy+0.5); g.textAlign='left';
+    }
+  }
+}
+function edHeaderAt(x, y){
+  if(x>=ED_LABEL-4) return null;
+  const rows=edRows();
+  for(const k in ED_HEAD){ const r=rows[k]; if(y>=r.y && y<r.y+r.h){
+    for(const [what,[x0,x1]] of Object.entries(edHeaderZones(k))) if(x>=x0 && x<=x1) return {k, what};
+    return {k, what:null}; } }
+  return null;
+}
+function edHeaderClick(k, what){
+  const st=ED.trk[k];
+  if(what==='lock'){ if(ED_HEAD[k].fixed){ toast(T('The target cannot be changed: its track is always locked.')); return; } st.lock=!st.lock; if(st.lock && ED.sel && edSelTrack()===k) ED.sel=null; }
+  else if(what) st[what]=!st[what];
+  else return;
+  try{ localStorage.setItem('shotsync_ed_tracks', JSON.stringify(ED.trk)); }catch(e){}
+  edTrackCmd(); edDraw();
+}
+// what the viewer shows and plays: the eyes of V2 / V1, and M / S of A1 / A2 (a solo silences the other one)
+function edTrackState(){
+  const s=ED.trk.source, t=ED.trk.target;
+  return {show_src:ED.trk.picture.eye, show_dst:ED.trk.frames.eye,
+    mute_src: s.mute || (t.solo && !s.solo), mute_tgt: t.mute || (s.solo && !t.solo)};
+}
+function edTrackCmd(){ edCmd({cmd:'tracks', ...edTrackState()}); }
+function edSelTrack(){ const s=ED.sel; if(!s) return null; return s.kind==='segment' || (s.kind==='gap' && s.track==='picture') ? 'picture' : s.kind==='marker' ? null : 'source'; }
+function edLocked(k){ return !!(k && ED.trk[k] && ED.trk[k].lock); }
+
+// --- the Sync bar between the ruler and the tracks: the picture (synced, edit differences, not confirmed)
+// and the audio (source audio validated or not, target audio), as in the main window
+function edSyncRow(g, r){
+  const D=ED.data, on=(a,b)=>!(b<ED.a || a>ED.b), lane1={y:r.y+3, h:8}, lane2={y:r.y+13, h:8};
+  const fill=(a,b,col,l)=>{ if(!on(a,b)) return; const x0=Math.round(edX(a)), x1=Math.max(Math.round(edX(b)), x0+1); g.fillStyle=col; g.fillRect(x0, l.y, x1-x0, l.h); };
+  for(const [a,b] of D.segments) fill(a,b,ED_COLORS.ok,lane1);
+  for(const [a,b] of D.differences) fill(a,Math.max(b,a+0.04),ED_COLORS.diff,lane1);
+  for(const [a,b] of edUnverified()) fill(a,b,ED_COLORS.unverified,lane1);
+  let pos=0;
+  const clips=D.audio.map((c,i)=>[c,i]).sort((x,y)=>x[0][0]-y[0][0]);
+  for(const [[a,b],i] of clips){
+    if(a-pos>0.02) fill(pos,a,ED_COLORS.targetaudio,lane2);
+    for(const f of ED.groups[i].frags) fill(f.start,f.end,f.measured==='unverified'?ED_COLORS.srcaudio:ED_COLORS.ok,lane2);
+    pos=Math.max(pos,b);
+  }
+  if(D.duration-pos>0.02) fill(pos,D.duration,ED_COLORS.targetaudio,lane2);
+}
+// a clip as Premiere draws it: a box with a darker strip on top with its name; returns where its content goes
+function edClip(g, a, b, r, colors, label){
+  const x0=edX(a), x1=edX(b), w=Math.max(x1-x0,1), y=r.y+1.5, h=r.h-3;
+  g.save();
+  edRound(g, x0+0.5, y, w-1, h, 3); g.fillStyle=colors[0]; g.fill(); g.clip();
+  g.fillStyle=colors[1]; g.fillRect(x0, y, w, ED_STRIP);
+  if(label && w>24){ g.font='10px "Segoe UI", system-ui, sans-serif'; g.fillStyle='#ffffff'; g.fillText(label, Math.max(x0, ED_LABEL)+5, y+ED_STRIP/2+0.5); }
+  g.restore();
+  edRound(g, x0+0.5, y, w-1, h, 3); g.strokeStyle='rgba(0,0,0,.6)'; g.lineWidth=1; g.stroke();
+  return {y:y+ED_STRIP, h:h-ED_STRIP, x0, x1};
+}
+function edPlayhead(g, rows){
+  const t=ED.pos; if(t==null || t<ED.a || t>ED.b) return;
+  const x=Math.round(edX(t))+0.5;
+  g.fillStyle='#2d8ceb'; g.fillRect(x-0.75, ED_RULER, 1.5, rows.height-ED_RULER);
+  g.beginPath(); g.moveTo(x-6, ED_RULER-11); g.lineTo(x+6, ED_RULER-11); g.lineTo(x+6, ED_RULER-5); g.lineTo(x, ED_RULER); g.lineTo(x-6, ED_RULER-5); g.closePath(); g.fill();
 }
 function edRound(g,x,y,w,h,r){ g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
 
@@ -87,7 +202,8 @@ function edRuler(g, W){
   // a round step that leaves at least ~90 px between labels; below a second, in frames
   const steps=[1/fps,2/fps,5/fps,10/fps,0.5,1,2,5,10,15,30,60,120,300,600,900,1800,3600];
   const step=steps.find(s=>s*pxPerS>=90) || 3600;
-  g.fillStyle='#7d8492'; g.strokeStyle='#3a404a'; g.lineWidth=1;
+  g.fillStyle='#1d1d1d'; g.fillRect(ED_LABEL, 0, W-ED_LABEL-8, ED_RULER);
+  g.fillStyle='#9a9a9a'; g.strokeStyle='#4a4a4a'; g.lineWidth=1;
   const first=Math.ceil(ED.a/step)*step;
   for(let t=first; t<=ED.b+1e-9; t+=step){
     const x=Math.round(edX(t))+0.5;
@@ -123,14 +239,16 @@ function edTilePump(){
   }
 }
 function edFrames(g, r){
-  const D=ED.data, h=r.h-4, w=Math.round(h*16/9), fps=D.fps;
+  const D=ED.data, fps=D.fps, name=(V.target||D.target_path||'').split(/[\\/]/).pop();
+  const c=edClip(g, 0, D.duration, r, ED_CLIP.dst, name);
+  const h=c.h-3, w=Math.round(h*16/9);
   const count=Math.ceil(edWidth()/w)+1, want=[];
   for(let i=0;i<count;i++){
     const x=ED_LABEL+i*w, t=Math.floor(edT(x)*fps)/fps;
     if(t>D.duration) break;
     const key=t.toFixed(3), tile=edTile(key, t);
     want.push(key);
-    if(tile.state==='ok') g.drawImage(tile.img, x+1, r.y+2, w-2, h);
+    if(tile.state==='ok') g.drawImage(tile.img, x+1, c.y+1, w-2, h);
   }
   ED.tileWant=want;
   edTilePump();
@@ -141,38 +259,19 @@ function edFrames(g, r){
 function edUnverified(){ return ED.model ? ED.model.audio.filter(g=>g.measured==='unverified').map(g=>[g.start,g.end]) : []; }
 function edPicture(g, r){
   const D=ED.data, on=(a,b)=>!(b<ED.a || a>ED.b);
-  D.segments.forEach(([a,b],i)=>{
-    if(!on(a,b)) return;
-    const x0=edX(a), x1=edX(b);
-    g.fillStyle=ED_COLORS.ok; g.fillRect(x0, r.y, Math.max(x1-x0,1), r.h);
-  });
-  // the differences and the ranges not confirmed: as long as they last (at least one whole pixel, on whole
-  // pixels so that they do not mix with the green), over the lines between segments; where one of them is
-  // on the boundary between two segments, that line is not drawn (the mark already shows the change)
-  const marks=[];
-  for(const [a,b] of D.differences) marks.push([a, Math.max(b,a+0.04), ED_COLORS.diff]);
-  for(const [a,b] of edUnverified()) marks.push([a, b, ED_COLORS.unverified]);
-  const px=t=>Math.round(edX(t)), spans=marks.filter(([a,b])=>on(a,b)).map(([a,b,c])=>{ const x0=px(a); return [x0, Math.max(px(b), x0+1), c]; });
-  D.segments.forEach(([a,b],i)=>{
-    if(!on(a,b)) return;
-    const x=px(a); if(spans.some(([x0,x1])=>x>=x0-1 && x<=x1)) return;
-    g.fillStyle='rgba(0,0,0,.55)'; g.fillRect(x, r.y, 1, r.h);
-  });
-  for(const [x0,x1,c] of spans){ g.fillStyle=c; g.fillRect(x0, r.y, x1-x0, r.h); }
   D.segments.forEach(([a,b,off],i)=>{
     if(!on(a,b)) return;
-    const x0=edX(a), x1=edX(b);
-    if(D.segments_edited[i]){ g.fillStyle='#f2f2f2'; g.fillRect(x0, r.y, Math.max(x1-x0,1), 3); }
     // its number and how far its audio is from its picture (the source audio clip that covers most of it);
     // the picture offset itself in its tooltip and when it is selected
     let best=null, most=0;
     for(const [ca,cb,,A] of D.audio){ const o=Math.min(b,cb)-Math.max(a,ca); if(o>most){ most=o; best=A; } }
     const d=best==null ? null : (best-off)*1000;
-    const full=d==null ? `${i+1}` : `${i+1} · ${T('audio')} ${Math.abs(d)<0.05 ? '0 ms' : `${d>0?'+':'−'}${Math.abs(d).toFixed(1)} ms`}`;
-    const label=x1-x0>g.measureText(full).width+10 ? full : `${i+1}`;
-    if(x1-x0>g.measureText(label).width+10){ g.fillStyle='#ffffff'; g.fillText(label, Math.max(x0, ED_LABEL)+6, r.y+r.h/2); }
+    const label=d==null ? `${i+1}` : `${i+1} · ${T('audio')} ${Math.abs(d)<0.05 ? '0 ms' : `${d>0?'+':'−'}${Math.abs(d).toFixed(1)} ms`}`;
+    const c=edClip(g, a, b, r, ED_CLIP.src, label);
+    if(D.segments_edited[i]){ g.fillStyle='#f2f2f2'; g.fillRect(c.x0+1, r.y+1.5, Math.max(c.x1-c.x0-2,1), 2); }
   });
 }
+
 // the text of the Sync view for what is under the mouse
 function edHoverText(x, y){
   const rows=edRows(), D=ED.data, t=edT(x); if(!D || x<ED_LABEL) return '';
@@ -217,8 +316,9 @@ function edSourceAudio(g, r){
   // over the automatic one in that range)
   const wt=ED.wave.target;
   const targetPart=(p0,p1)=>{
-    g.fillStyle=ED_COLORS.targetaudio; g.fillRect(edX(p0), r.y, edX(p1)-edX(p0), r.h);
-    if(wt && ED.model) edWave(g, r, wt, Math.max(p0,ED.a), Math.min(p1,ED.b), t=>t, 'rgba(205,224,245,.75)', edGapGain({a:p0, b:p1}));
+    const gg=ED.model ? edGapGain({a:p0, b:p1}) : 0;
+    const c=edClip(g, p0, p1, r, ED_CLIP.target, T('Target audio')+(gg?` · ${gg>0?'+':''}${gg} dB`:''));
+    if(wt && ED.model) edWave(g, c, wt, Math.max(p0,ED.a), Math.min(p1,ED.b), t=>t, 'rgba(205,224,245,.75)', gg);
   };
   let pos=0;
   const clips=D.audio.map((c,i)=>[c,i]).sort((x,y)=>x[0][0]-y[0][0]);
@@ -226,32 +326,35 @@ function edSourceAudio(g, r){
     if(a-pos>0.02 && !(a<ED.a || pos>ED.b)) targetPart(pos, a);
     pos=Math.max(pos,b);
     if(b<ED.a || a>ED.b) continue;
-    // each piece of the clip with its own colour: green what the waveform or the picture validated, dark green what not
-    const x0=edX(a), x1=edX(b);
+    // the clip, with its number and level; inside, each piece with its own colour: green what the waveform or
+    // the picture validated, dark green what not
+    const gain=D.audio_gain[i];
+    const c=edClip(g, a, b, r, ED_CLIP.audio, `${T('Clip')} ${i+1}`+(gain?` · ${gain>0?'+':''}${gain} dB`:''));
+    const x0=c.x0, x1=c.x1, cr={y:c.y, h:c.h};
     for(const f of ED.groups[i].frags){
+      if(f.measured!=='unverified') continue;
       const q0=edX(f.start), q1=edX(f.end); if(q1<ED_LABEL || q0>ED_LABEL+edWidth()) continue;
-      g.fillStyle = f.measured==='unverified' ? ED_COLORS.srcaudio : ED_COLORS.ok;
-      g.fillRect(q0, r.y, Math.max(q1-q0,1), r.h);
-      if(f.measured==='unverified'){ g.fillStyle='rgba(184,74,74,.55)'; g.fillRect(q0, r.y, Math.max(q1-q0,1), 4); }
+      g.fillStyle=ED_COLORS.srcaudio; g.fillRect(q0, c.y, Math.max(q1-q0,1), c.h-1);
+      g.fillStyle='rgba(239,90,82,.7)'; g.fillRect(q0, c.y, Math.max(q1-q0,1), 3);
     }
-    if(D.audio_edited[i]){ g.fillStyle='#f2f2f2'; g.fillRect(x0, r.y, Math.max(x1-x0,1), 3); }
+    if(D.audio_edited[i]){ g.fillStyle='#f2f2f2'; g.fillRect(x0+1, r.y+1.5, Math.max(x1-x0-2,1), 2); }
     // the crossfades set in the editor: a triangle from the cut
     const [fi, fo]=D.audio_fades[i]||[];
     g.fillStyle='rgba(255,255,255,.35)';
-    if(fi!=null){ const w=Math.max(6, edX(a+fi/1000)-x0); g.beginPath(); g.moveTo(x0, r.y+r.h); g.lineTo(x0, r.y); g.lineTo(x0+w, r.y); g.closePath(); g.fill(); }
+    if(fi!=null){ const w=Math.max(6, edX(a+fi/1000)-x0); g.beginPath(); g.moveTo(x0, c.y+c.h); g.lineTo(x0, c.y); g.lineTo(x0+w, c.y); g.closePath(); g.fill(); }
     if(fo!=null){ const w=Math.max(6, edX(b+fo/1000)-x1);
-      g.beginPath(); g.moveTo(x1, r.y+r.h); g.lineTo(x1, r.y); g.lineTo(x1+w, r.y); g.closePath(); g.fill(); }
+      g.beginPath(); g.moveTo(x1, c.y+c.h); g.lineTo(x1, c.y); g.lineTo(x1+w, c.y); g.closePath(); g.fill(); }
     // the source audio of this clip: target time t is source time (t - A), in the timeline of its audio
-    if(w){ const k=D.audio_speed/(w.speed||D.audio_speed); edWave(g, r, w, Math.max(a,ED.a), Math.min(b,ED.b), t=>(t-A)*k, 'rgba(230,240,235,.72)', D.audio_gain[i]); }
-    g.fillStyle='rgba(0,0,0,.45)'; g.fillRect(x0, r.y, 1, r.h);   // the edges of each clip
+    if(w){ const k=D.audio_speed/(w.speed||D.audio_speed); edWave(g, cr, w, Math.max(a,ED.a), Math.min(b,ED.b), t=>(t-A)*k, 'rgba(230,240,235,.72)', gain); }
   }
   if(D.duration-pos>0.02 && pos<ED.b) targetPart(pos, D.duration);
   if(!w){ g.fillStyle='#9aa1ad'; g.fillText(T('No saved audio to draw the waveform (analyse again).'), ED_LABEL+10, r.y+r.h-10); }
 }
 function edTargetAudio(g, r){
-  const w=ED.wave.target;
-  if(!w){ g.fillStyle='#9aa1ad'; g.fillText(T('No saved audio to draw the waveform (analyse again).'), ED_LABEL+10, r.y+r.h/2); return; }
-  edWave(g, r, w, ED.a, ED.b, t=>t, '#7fa9d6');
+  const D=ED.data, w=ED.wave.target, name=(V.target||D.target_path||'').split(/[\\/]/).pop();
+  const c=edClip(g, 0, D.duration, r, ED_CLIP.target, name);
+  if(!w){ g.fillStyle='#d6e2ef'; g.fillText(T('No saved audio to draw the waveform (analyse again).'), ED_LABEL+10, c.y+c.h/2); return; }
+  edWave(g, c, w, ED.a, ED.b, t=>t, 'rgba(210,228,248,.8)');
 }
 
 function edItemAt(x, y){
@@ -298,7 +401,6 @@ function edLines(g, rows){
   }
   const line=(t,color,w)=>{ if(t==null || t<ED.a || t>ED.b) return; const x=Math.round(edX(t))+0.5; g.fillStyle=color; g.fillRect(x-w/2, top, w, bottom-top); };
   if(!ED.cutAt) line(ED.hover, 'rgba(255,255,255,.55)', 1);
-  line(ED.pos, '#f2c94c', 2);
 }
 function edInfo(){
   const el=$('ed-info'), D=ED.data;
@@ -331,6 +433,52 @@ function edZoom(f, around){
 function edPan(dt){
   const D=ED.data, span=ED.b-ED.a; let a=Math.max(0, Math.min(D.duration-span, ED.a+dt)); ED.a=a; ED.b=a+span; edDraw();
 }
+// the playhead follows the mouse on the ruler (the viewer is asked for the picture at most every 80 ms)
+let ED_SCRUB_T=0;
+function edScrub(x){
+  ED.pos=edFrame(Math.max(0, Math.min(ED.data.duration, edT(x)))); edDraw(); edTimes();
+  const now=performance.now(); if(now-ED_SCRUB_T>80){ ED_SCRUB_T=now; edCmd({cmd:'seek', t:ED.pos}); }
+}
+// a time typed in the timecode field: h:mm:ss:ff (or fewer parts), or digits only as Premiere (1000 = 10 s)
+function edParseTc(text){
+  const D=ED.data, fps=Math.round(D.fps); text=String(text).trim(); if(!text) return null;
+  let parts;
+  if(/^\d+$/.test(text)){ const p=text.padStart(8,'0'); parts=[p.slice(0,-6), p.slice(-6,-4), p.slice(-4,-2), p.slice(-2)]; }
+  else parts=text.split(/[:;.,]/);
+  const n=parts.map(Number); if(n.some(x=>!isFinite(x))) return null;
+  while(n.length<4) n.unshift(0);
+  const [h,m,sec,f]=n.slice(-4);   // timecode as the ruler counts it (the nominal frame rate per second)
+  return Math.min(D.duration, (((h*60+m)*60+sec)*fps + f)/D.fps);
+}
+function edToggleSnap(){ ED.snap=!ED.snap; try{ localStorage.setItem('shotsync_ed_snap', ED.snap?'1':'0'); }catch(e){} edSnapButton(); toast(T(ED.snap?'Snap on':'Snap off')); }
+function edSnapButton(){ const b=$('ed-snap'); if(b) b.classList.toggle('sel', ED.snap); }
+// the zoom bar under the tracks: the part of the film shown; drag it to move, drag its ends to zoom
+function edZoombar(){
+  const D=ED.data, th=$('ed-zthumb'); if(!th) return;
+  if(!D){ th.style.left='0'; th.style.width='100%'; return; }
+  th.style.left=(ED.a/D.duration*100)+'%'; th.style.width=Math.max(0.5,(ED.b-ED.a)/D.duration*100)+'%';
+}
+function edZoombarSetup(){
+  const bar=$('ed-zoombar'), th=$('ed-zthumb');
+  let drag=null;
+  bar.addEventListener('mousedown', e=>{
+    if(!ED.data || e.button!==0) return;
+    const r=bar.getBoundingClientRect(), D=ED.data, t=(e.clientX-r.left)/r.width*D.duration;
+    const side=e.target.classList.contains('zh') ? (e.target.classList.contains('l')?'l':'r') : (e.target===th?'m':null);
+    if(!side){ const span=ED.b-ED.a; ED.a=Math.max(0,Math.min(D.duration-span, t-span/2)); ED.b=ED.a+span; edDraw(); return; }   // a click outside: it goes there
+    drag={side, x:e.clientX, a:ED.a, b:ED.b, w:r.width}; e.preventDefault();
+  });
+  window.addEventListener('mousemove', e=>{
+    if(!drag || !ED.data) return;
+    const D=ED.data, dt=(e.clientX-drag.x)/drag.w*D.duration, min=Math.max(edWidth()/40/D.fps, 0.5);
+    if(drag.side==='m'){ const span=drag.b-drag.a; ED.a=Math.max(0,Math.min(D.duration-span, drag.a+dt)); ED.b=ED.a+span; }
+    else if(drag.side==='l') ED.a=Math.max(0, Math.min(drag.b-min, drag.a+dt));
+    else ED.b=Math.min(D.duration, Math.max(drag.a+min, drag.b+dt));
+    edDraw();
+  });
+  window.addEventListener('mouseup', ()=>{ drag=null; });
+  bar.addEventListener('dblclick', ()=>{ if(ED.data){ ED.a=0; ED.b=ED.data.duration; edDraw(); } });
+}
 function edSetup(){
   const c=edCanvas();
   c.addEventListener('wheel', e=>{
@@ -340,10 +488,17 @@ function edSetup(){
   }, {passive:false});
   c.addEventListener('mousedown', e=>{
     if(!ED.data || e.button!==0) return;
+    const hd=edHeaderAt(e.offsetX, e.offsetY);
+    if(hd){ edHeaderClick(hd.k, hd.what); return; }
+    if(e.offsetX<ED_LABEL) return;
     const mk=edMarkerAt(e.offsetX, e.offsetY);
     if(mk){ ED.drag={x:e.offsetX, a:ED.a, moved:false, marker:mk, before:edSnapshot()}; return; }
+    // the ruler and the Sync bar: the playhead goes where the mouse is, and follows it while dragging
+    if(e.offsetY<edRows().picture.y){ ED.drag={x:e.offsetX, a:ED.a, moved:true, scrub:true}; edScrub(e.offsetX); return; }
+    if(ED.tool==='hand' || ED.tool==='zoom'){ ED.drag={x:e.offsetX, a:ED.a, moved:false, tool:ED.tool}; return; }
     if(ED.tool==='cut'){ ED.drag={x:e.offsetX, a:ED.a, moved:false, cut:true}; return; }
-    const edge=edEdgeAt(e.offsetX, e.offsetY);
+    let edge=edEdgeAt(e.offsetX, e.offsetY);
+    if(edge && edLocked(edge.track==='picture'?'picture':'source')) edge=null;
     ED.drag={x:e.offsetX, a:ED.a, moved:false, edge, before: edge ? edSnapshot() : null};
   });
   window.addEventListener('mousemove', e=>{
@@ -351,7 +506,9 @@ function edSetup(){
     const rect=c.getBoundingClientRect(), x=e.clientX-rect.left, y=e.clientY-rect.top;
     if(ED.drag){
       const dx=x-ED.drag.x; if(Math.abs(dx)>3) ED.drag.moved=true;
-      if(ED.drag.moved && ED.drag.marker){ ED.drag.marker.t=Math.max(0, Math.min(ED.data.duration, edSnap(edT(x), {obj:null}))); edDraw(); c.style.cursor='ew-resize'; }
+      if(ED.drag.scrub){ edScrub(x); }
+      else if(ED.drag.tool==='zoom'){}
+      else if(ED.drag.moved && ED.drag.marker){ ED.drag.marker.t=Math.max(0, Math.min(ED.data.duration, edSnap(edT(x), {obj:null}))); edDraw(); c.style.cursor='ew-resize'; }
       else if(ED.drag.moved && ED.drag.edge){ edMoveEdge(ED.drag.edge, edSnap(edT(x), ED.drag.edge)); c.style.cursor=ED_TRIM_CURSOR; }
       else if(ED.drag.moved){ const span=ED.b-ED.a; let a=ED.drag.a-dx/edWidth()*span; a=Math.max(0,Math.min(ED.data.duration-span,a)); ED.a=a; ED.b=a+span; c.style.cursor='grabbing'; }
     }
@@ -365,6 +522,9 @@ function edSetup(){
   window.addEventListener('mouseup', e=>{
     if(!ED.drag) return;
     const d=ED.drag; ED.drag=null; edCursor();
+    if(d.scrub){ edSeek(ED.pos); return; }
+    if(d.tool==='zoom'){ if(!d.moved){ const rect=c.getBoundingClientRect(); edZoom(e.altKey?2:0.5, edT(e.clientX-rect.left)); } return; }
+    if(d.tool==='hand') return;
     if(d.marker){
       if(d.moved){ if(JSON.stringify(d.before)!==JSON.stringify(edSnapshot())){ ED.undo.push(d.before); ED.redo=[]; edChanged(); } }
       else{ ED.sel={kind:'marker', obj:d.marker}; edSeek(d.marker.t); }
@@ -373,6 +533,7 @@ function edSetup(){
     if(d.cut){
       if(d.moved) return;
       const rect=c.getBoundingClientRect(), x=e.clientX-rect.left, y=e.clientY-rect.top, tg=edCutTarget(x,y);
+      if(tg && edLocked(tg.kind==='segment'?'picture':'source')){ toast(T('The track is locked.')); return; }
       if(tg) edDo(()=>{ ED.sel={kind:tg.kind, obj:tg.obj}; const r=edSplitAt(tg.kind, tg.obj, tg.t); return r; });
       return;
     }
@@ -393,10 +554,17 @@ function edSetup(){
     if(ED.tool==='cut') return;
     if(ED.data && e.offsetX>=ED_LABEL){ const t=edFrame(edT(e.offsetX)); ED.pos=t; edCmd({cmd:'play', t}); } });
   c.addEventListener('mouseleave', ()=>{ ED.hover=null; ED.mouse=null; ED.cutAt=null; ED.edge=null; edDraw(); });
-  $('ed-zoom-in').onclick=()=>edZoom(0.5);
-  $('ed-zoom-out').onclick=()=>edZoom(2);
-  $('ed-zoom-all').onclick=()=>{ if(ED.data){ ED.a=0; ED.b=ED.data.duration; edDraw(); } };
-  $('ed-zoom-frames').onclick=()=>{ if(ED.data){ edZoom(1e-9, ED.pos); } };
+  edZoombarSetup();
+  const tcIn=$('ed-tc');
+  tcIn.addEventListener('focus', ()=>setTimeout(()=>tcIn.select(), 0));
+  tcIn.addEventListener('keydown', e=>{
+    if(e.key==='Enter'){ const t=edParseTc(tcIn.value); if(t!=null) edSeek(t); tcIn.blur(); e.preventDefault(); }
+    else if(e.key==='Escape'){ tcIn.blur(); e.preventDefault(); }
+    e.stopPropagation();
+  });
+  tcIn.addEventListener('blur', ()=>edTimes());
+  $('ed-snap').onclick=()=>{ edToggleSnap(); $('ed-snap').blur(); };
+  edSnapButton();
   window.addEventListener('resize', edDraw);
 }
 
@@ -423,6 +591,7 @@ function edKeepInView(){
 function edStageRect(){ const r=$('ed-stage').getBoundingClientRect(); return [r.left+1, r.top+1, r.width-2, r.height-2]; }
 function edTimes(src_t, inside){
   $('ed-dst-t').textContent=tc(ED.pos);
+  const tcIn=$('ed-tc'); if(tcIn && document.activeElement!==tcIn) tcIn.value=tc(ED.pos);
   if(src_t!==undefined){
     $('ed-src-t').textContent = src_t>=0 ? tc(src_t, MODEL.source_fps) : '–';
     $('ed-note').textContent = inside===false ? T('This part of the target is not synced with the source. The source picture is only a guide.') : '';
@@ -510,7 +679,7 @@ function openEditor(){
   ED.pos=edFrame(MARK ?? PLAYHEAD ?? ED.pos ?? 0);
   edView(); edKeepInView(); edDraw(); edTimes();
   requestAnimationFrame(()=>edCmd({cmd:'open', source:V.source, target:V.target, analysis:analysisPathValue(), pitch:V.pitch||'keep',
-    silent_gaps:!!V.silent_gaps, lang:LANG, t:ED.pos, mode:ED.mode, alpha:ED.alpha, rect:edStageRect()}));
+    silent_gaps:!!V.silent_gaps, lang:LANG, t:ED.pos, mode:ED.mode, alpha:ED.alpha, rect:edStageRect(), tracks:edTrackState()}));
   edPoll();
 }
 function closeEditor(){
@@ -631,6 +800,7 @@ function edEdgeAt(x, y){
 }
 function edSnap(t, edge){
   const D=ED.data, near=8;
+  if(!ED.snap) return Math.round(t*D.fps)/D.fps;
   const cands=[ED.pos];
   D.segments.forEach(([a,b],i)=>{ if(ED.model.segments[i]!==edge.obj){ cands.push(a,b); } });
   D.audio.forEach(([a,b],i)=>{ if(!ED.groups[i].frags.includes(edge.obj)){ cands.push(a,b); } });
@@ -778,9 +948,14 @@ function edCursor(){
   const c=edCanvas(), m=ED.mouse;
   if(!m || !ED.data){ c.style.cursor='default'; return; }
   const inside=edInside(m.x, m.y);
-  ED.edge = inside && ED.tool!=='cut' ? edEdgeAt(m.x, m.y) : null;
-  ED.cutAt = inside && ED.tool==='cut' ? edCutTarget(m.x, m.y) : null;
-  c.style.cursor = edMarkerAt(m.x, m.y) ? 'pointer' : ED.edge ? ED_TRIM_CURSOR : ED.tool==='cut' && inside ? ED_CUT_CURSOR : 'default';
+  const tracks=inside && m.y>=edRows().picture.y;
+  ED.edge = tracks && ED.tool==='select' ? edEdgeAt(m.x, m.y) : null;
+  if(ED.edge && edLocked(ED.edge.track==='picture'?'picture':'source')) ED.edge=null;
+  ED.cutAt = tracks && ED.tool==='cut' ? edCutTarget(m.x, m.y) : null;
+  if(ED.cutAt && edLocked(ED.cutAt.kind==='segment'?'picture':'source')) ED.cutAt=null;
+  const hd=edHeaderAt(m.x, m.y);
+  c.style.cursor = hd && hd.what ? 'pointer' : edMarkerAt(m.x, m.y) ? 'pointer' : !tracks ? 'default'
+    : ED.edge ? ED_TRIM_CURSOR : ED.tool==='cut' ? ED_CUT_CURSOR : ED.tool==='hand' ? (ED.drag?'grabbing':'grab') : ED.tool==='zoom' ? 'zoom-in' : 'default';
 }
 // next or previous item of the same track (Tab / Shift+Tab)
 function edNextItem(dir){
@@ -861,6 +1036,7 @@ const ED_OPS={
 };
 function edOp(name, ...args){
   if(!ED.sel || !ED.model) return;
+  if(edLocked(edSelTrack())){ toast(T('The track is locked.')); return; }
   if(name==='slip' || name==='shift'){ edDo(ED_OPS[name](...args)); return; }
   if(name==='fit'){ const f=ED_OPS.fit(); if(f) edDo(f); return; }
   if(name==='remove' && ED.sel.kind==='gap') return;
@@ -1012,9 +1188,13 @@ document.addEventListener('keydown', e=>{
   else if(ctrl && k==='s') edSave();
   else if(ctrl && (e.key==='+' || e.key==='=')) edOp('gain', 1);
   else if(ctrl && e.key==='-') edOp('gain', -1);
-  else if(!ctrl && k==='s') edOp('split');
+  else if(ctrl && k==='k') edOp('split');
+  else if(!ctrl && k==='s') edToggleSnap();
   else if(!ctrl && k==='c') edSetTool('cut');
   else if(!ctrl && k==='v') edSetTool('select');
+  else if(!ctrl && k==='h') edSetTool('hand');
+  else if(!ctrl && k==='z') edSetTool('zoom');
+  else if(!ctrl && e.key==='\\'){ ED.a=0; ED.b=ED.data.duration; edDraw(); }
   else if(!ctrl && k==='m') edAddMarker();
   else if(!ctrl && e.key===',') edGoMarker(-1);
   else if(!ctrl && e.key==='.') edGoMarker(1);

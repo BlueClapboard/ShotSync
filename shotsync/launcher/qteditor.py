@@ -155,6 +155,7 @@ class CompareView(QWidget):
         self.target = self.source = None
         self.src_rect = None
         self.mode, self.alpha, self.wipe = "side", 0.5, 0.5
+        self.show_src = self.show_dst = True  # the eye of the source (V2) and target (V1) tracks
         self.pip_w, self.pip_dx, self.pip_dy = 0.32, 16.0, 16.0  # width (part of the picture), from the corner
         self.drag = None
         self.setMouseTracking(True)
@@ -216,6 +217,13 @@ class CompareView(QWidget):
         if self.target is None:
             p.setPen(QColor("#9aa1ad"))
             p.drawText(self.rect(), Qt.AlignCenter, loading)
+            return
+        if not (self.show_src and self.show_dst):  # one of the two hidden: the other one alone, whole
+            img, label = (self.source, src_label) if self.show_src else (self.target, dst_label) if self.show_dst else (None, "")
+            if img is not None:
+                r = self._fit(img.width(), img.height(), QRectF(self.rect()))
+                p.drawImage(r, img)
+                self._chip(p, label, r.x() + 8, r.y() + 8)
             return
         if self.mode == "side":
             half = (self.width() - 12) / 2
@@ -508,6 +516,17 @@ class EditorPlayer(Player):
         self.picture.show_source(src)
 
     # --- for the page
+
+    def set_tracks(self, t: dict) -> None:
+        """The eye and the mute of the tracks: which pictures are shown, which audio is heard (a change of the
+        audio plays again from where it is)."""
+        self.picture.show_src, self.picture.show_dst = bool(t.get("show_src", True)), bool(t.get("show_dst", True))
+        self.picture.update()
+        mute = (bool(t.get("mute_src")), bool(t.get("mute_tgt")))
+        if mute != self.mute:
+            self.mute = mute
+            if not self.paused:
+                self.start(self.now())
 
     def set_view(self, mode: str, alpha: float) -> None:
         if mode in MODES:

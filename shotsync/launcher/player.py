@@ -213,7 +213,7 @@ def stereo_matrix(names: list):
 
 
 def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, silent_gaps: bool,
-                layout: str = "stereo", peaks: dict | None = None) -> tuple:  # fmt: skip
+                layout: str = "stereo", peaks: dict | None = None, mute: tuple = (False, False)) -> tuple:  # fmt: skip
     """The lavfi graph that plays the synced film from target time t, in the channel layout given. Returns
     (graph, end): end is where the graph stops when the film needs more pieces than MAX_PIECES (None: until
     the end of the film)."""
@@ -262,7 +262,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
             end = a
             break
         if A is None:
-            if silent_gaps or not info_t["audio"]:
+            if silent_gaps or not info_t["audio"] or mute[1]:
                 silence(a, b)
             else:
                 idx_t = info_t["audio"][max(track_t, 0)][0]
@@ -270,6 +270,9 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
                             f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + 0.5:.6f},"
                             f"asetpts=PTS-{info_t['start'] + a:.6f}/TB,{TIMING},"
                             f"{fmt},volume={gain * vol:.6f},")  # fmt: skip
+            continue
+        if mute[0]:  # the source audio muted (the editor's M or S)
+            silence(a, b)
             continue
         s0 = (a - A) / speed  # source time at target time a
         if s0 < 0:  # before the start of the source: silence

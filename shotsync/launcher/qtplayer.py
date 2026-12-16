@@ -279,6 +279,7 @@ class Player(QWidget):
             self.layout, self.channels = "stereo", ["L", "R"]
         self.mix = graphs.stereo_matrix(self.channels)
         self.meter, self.written = deque(), 0
+        self.mute = (False, False)  # the source audio, the target audio (the editor's M and S)
         # the loudest sample of the ranges that play raised over their original level (so that they are
         # lowered just enough not to clip, like the export): read in the background, ready in a moment
         self.peaks = {}
@@ -335,7 +336,7 @@ class Player(QWidget):
             return
         gen = self.gen
         graph, self.graph_end = graphs.build_graph(self.d, self.source, self.target, t, self.keep_pitch, self.silent_gaps,
-                                                   self.layout, self.peaks)  # fmt: skip
+                                                   self.layout, self.peaks, self.mute)  # fmt: skip
         lines = [x for x in graph.split(";\n") if not x.startswith("movie=")]  # the picture is decoded apart
         fd, gpath = tempfile.mkstemp(prefix="shotsync_preview_", suffix=".txt")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
