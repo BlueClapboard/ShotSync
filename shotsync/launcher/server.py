@@ -338,8 +338,10 @@ def analysis_model(path: str, target: str) -> dict:
         "duration": d["target"]["frames"] / fps,
         "segments": [[t["target_start"], t["target_end"], t["offset_seconds"]] for t in d["segments"]],
         "differences": [
-            [x["n0"] / fps, (x["n0"] + max(x["frames_dst"], 0)) / fps, x["kind"]] for x in d["differences"]
+            [x["n0"] / fps, (x["n0"] + max(x["frames_dst"], 0)) / fps, x["kind"], max(x["frames_src"], 0)]
+            for x in d["differences"]
         ],
+        "splices": [[e["t"], e["D"], bool(e["silence"])] for e in d.get("splices", [])],
         "audio": [[g["start"], g["end"], g["measured"], g["A"]] for g in d["audio"]],
         # for the editor: more about each segment and audio clip, and what its waveforms need
         "segments_info": [

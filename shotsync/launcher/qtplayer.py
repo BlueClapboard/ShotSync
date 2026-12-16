@@ -58,7 +58,7 @@ TEXTS_ES = {
     "Extra in the source": "Sobra en el origen",
     "Repeated frames in the source": "Fotogramas repetidos en el origen",
     "Replaced": "Sustituido",
-    "Picture not confirmed": "Imagen sin confirmar",
+    "Range not confirmed": "Tramo sin confirmar",
     "Source audio, validated by the waveform": "Audio del origen, validado por forma de onda",
     "Source audio, not validated by the waveform": "Audio del origen, sin validar por forma de onda",
     "Target audio": "Audio del destino",
@@ -90,7 +90,7 @@ def sync_lanes(d: dict, T) -> tuple:
     for a, b, k in diffs:
         b = max(b, a + 0.04)
         pic.append((a, b, "diff", f"{tc(a)} – {tc(b)} · {T(DIFF_KINDS.get(k, k))}"))
-    pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Picture not confirmed')}") for a, b, m, _ in audio if m == "unverified"]
+    pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Range not confirmed')}") for a, b, m, _ in audio if m == "unverified"]
 
     def validated(a, b):  # a clip in a segment whose audio the waveform validated (validatedClip in app.js)
         mid = (a + b) / 2

@@ -344,7 +344,7 @@ function renderTimeline(){
     if(MODEL.live && MODEL.phase==='video' && MODEL.open!=null && MODEL.cursor>MODEL.open) pic+=bar('provisional',MODEL.open,MODEL.cursor,`${tc(MODEL.open)} – ${tc(MODEL.cursor)} · ${T('provisional')}`);
     for(const [a,b,off] of MODEL.segments) pic+=bar('ok',a,b,`${tc(a)} – ${tc(b)} · ${T('offset')} ${off.toFixed(3)} s`);
     for(const [a,b,kind] of MODEL.differences) pic+=bar('diff',a,Math.max(b,a+0.04),`${tc(a)} – ${tc(Math.max(b,a+0.04))} · ${T(DIFF_KINDS[kind]||kind)}`);
-    for(const [a,b,m] of MODEL.audio) if(m==='unverified') pic+=bar('unverified',a,b,`${tc(a)} – ${tc(b)} · ${T('Picture not confirmed')}`);
+    for(const [a,b,m] of MODEL.audio) if(m==='unverified') pic+=bar('unverified',a,b,`${tc(a)} – ${tc(b)} · ${T('Range not confirmed')}`);
     // the markers put in the editor, over both lanes
     const v=view();
     for(const [t,text,color] of (MODEL.markers||[])){
@@ -390,35 +390,62 @@ function renderTimeline(){
   let txt='';
   if(D && (MODEL.segments.length || MODEL.audio.length)){
     const covered=MODEL.audio.reduce((s,[a,b])=>s+(b-a),0);
-    const review=reviewItems().filter(x=>x.cls!=='diff').reduce((s,x)=>s+(x.b-x.a),0);
+    const review=reviewItems().items.filter(x=>x.cls!=='diff').reduce((s,x)=>s+(x.b-x.a),0);
     txt=T('{0} % with source audio · {1} differences · {2} min to review', Math.round(covered/D*100), MODEL.differences.length, (review/60).toFixed(1));
   } else if(!D) txt=T('No analysis yet');
   $('sync-summary').textContent=txt;
   renderReview();
 }
 // one audio clip per video segment: a clip that the waveform validated somewhere is validated as a whole
+// a clip in a synced segment whose audio the waveform validated somewhere (it is coloured as validated)
 function validatedClip(x){
   const m=(x.a+x.b)/2, seg=MODEL.segments.find(([s0,s1])=>s0<=m && m<=s1);
   return !!seg && MODEL.audio.some(([a,b,k])=>k==='waveform' && a<seg[1] && b>seg[0]);
 }
+// --- what to review: a range validated by the picture OR by the waveform is validated and is not listed
+let REVIEW_ALL=false;
+function waveformOver(a, b){   // source audio validated by the waveform covers all of [a, b]
+  let pos=a;
+  for(const [x0,x1,m] of [...MODEL.audio].sort((x,y)=>x[0]-y[0])){
+    if(x1<=pos+1e-3) continue;
+    if(x0>pos+1e-3 || m!=='waveform') return false;
+    pos=x1; if(pos>=b-1e-3) return true;
+  }
+  return pos>=b-1e-3;
+}
 function reviewItems(){
-  const items=[];
-  for(const [a,b,kind] of MODEL.differences) items.push({a,b,cls:'diff',type:T(DIFF_KINDS[kind]||kind),what:T('{0} s in the target',(b-a).toFixed(2))});
+  const items=[], hidden=[], fps=MODEL.fps||24, half=0.5/fps;
+  for(const [a,b,kind,fsrc] of MODEL.differences){
+    const label=T(DIFF_KINDS[kind]||kind), item={a,b,cls:'diff',type:label,what:T('{0} s in the target',(b-a).toFixed(2))};
+    const small=(kind==='missing_from_source' || kind==='extra_in_source') && fsrc!=null && Math.max(b-a, fsrc/fps)<=0.5+half;
+    // the join of the source audio there may have been moved up to half a second, to the nearest quiet point
+    const near=(MODEL.splices||[]).filter(([t])=>t>=Math.min(a,b)-0.5-1/fps && t<=Math.max(a,b)+0.5+1/fps);
+    const audible=near.some(([,,sil])=>!sil);
+    if(small && audible){ items.push({...item, cls:'audible', type:T('Audible splice'), what:T('{0}: the source audio is spliced at a point that is not silent; listen to it', label)}); continue; }
+    // a few frames more or less in the source, covered by source audio that the waveform validated
+    if(small && waveformOver(Math.min(a,b)-0.02, Math.max(a,b)+0.02)){ hidden.push(item); continue; }
+    items.push(item);
+  }
   const merged=[];
   for(const [a,b,m] of [...MODEL.audio].sort((x,y)=>x[0]-y[0])){
     if(m==='waveform') continue;
     const last=merged[merged.length-1];
     if(last && last.m===m && a-last.b<0.05) last.b=b; else merged.push({a,b,m});
   }
-  // parts with nothing in common to measure inside a validated clip are not listed
-  for(const x of merged) if(x.m==='unverified' || !validatedClip(x)) items.push({a:x.a,b:x.b,cls:x.m,type:T(x.m==='unverified'?'Picture not confirmed':'Picture only'),
-    what:T(x.m==='unverified'?'The picture could not be confirmed; same offset as around it ({0} s)':'Nothing in common to measure ({0} s)',(x.b-x.a).toFixed(1))});
-  return items.sort((x,y)=>x.a-y.a);
+  for(const x of merged){
+    if(x.m==='unverified') items.push({a:x.a,b:x.b,cls:'unverified',type:T('Range not confirmed'),
+      what:T('Neither the picture nor the audio confirm it; same offset as around it ({0} s)',(x.b-x.a).toFixed(1))});
+    else hidden.push({a:x.a,b:x.b,cls:x.m,type:T('Picture only'),what:T('Synced picture; nothing in common in the audio to measure ({0} s)',(x.b-x.a).toFixed(1))});
+  }
+  return {items:items.sort((x,y)=>x.a-y.a), hidden:hidden.sort((x,y)=>x.a-y.a)};
 }
 function renderReview(){
-  const items=MODEL.audioFinal||MODEL.segments.length ? reviewItems() : [];
-  $('review-count').textContent=items.length? T('{0} points',items.length) : '';
-  $('review-list').innerHTML=items.length? items.slice(0,300).map((x,i)=>`<div class="review-row" data-a="${x.a}" data-b="${x.b}"><span class="when">${tc(x.a)}</span><span>${esc(x.what)}</span><span class="chip ${x.cls}">${esc(x.type)}</span>
+  const r=MODEL.audioFinal||MODEL.segments.length ? reviewItems() : {items:[], hidden:[]};
+  const list = REVIEW_ALL ? [...r.items, ...r.hidden.map(x=>({...x, validated:true}))].sort((x,y)=>x.a-y.a) : r.items;
+  $('review-count').innerHTML = (r.items.length? esc(T('{0} points',r.items.length)) : '')
+    + (r.hidden.length? ` · <a href="#" id="review-all">${esc(T(REVIEW_ALL?'{0} validated ones shown · Hide':'{0} validated ones hidden · Show', r.hidden.length))}</a>` : '');
+  const ra=$('review-all'); if(ra) ra.onclick=e=>{ e.preventDefault(); REVIEW_ALL=!REVIEW_ALL; renderReview(); };
+  $('review-list').innerHTML=list.length? list.slice(0,400).map((x,i)=>`<div class="review-row${x.validated?' validated':''}" data-a="${x.a}" data-b="${x.b}"><span class="when">${tc(x.a)}</span><span>${esc(x.what)}</span><span class="chip ${x.validated?'ok':x.cls}">${esc(x.validated?T('Validated'):x.type)}</span>
     <span class="acts"><button data-see="${(x.a+x.b)/2}">${T('See')}</button><button data-hear="${x.a}">${T('Listen')}</button></span></div>`).join('')
     : `<div class="empty">${T(MODEL.duration?'Nothing to review':'The points to review will appear here after the analysis')}</div>`;
 }
@@ -439,7 +466,7 @@ async function loadSavedModel(){
   try{
     const j=await (await fetch(`/api/analysis_data?path=${encodeURIComponent(analysisPathValue())}&target=${encodeURIComponent(V.target||'')}`)).json();
     resetModel();
-    if(j.ok){ MODEL.fps=j.fps; MODEL.source_fps=j.source_fps; MODEL.duration=j.duration; MODEL.segments=j.segments; MODEL.differences=j.differences; MODEL.audio=j.audio; MODEL.markers=j.markers||[]; MODEL.audioFinal=true; }
+    if(j.ok){ MODEL.fps=j.fps; MODEL.source_fps=j.source_fps; MODEL.duration=j.duration; MODEL.segments=j.segments; MODEL.differences=j.differences; MODEL.audio=j.audio; MODEL.markers=j.markers||[]; MODEL.splices=j.splices||[]; MODEL.audioFinal=true; }
     if(typeof editorData==='function') editorData(j);
   }catch(e){ resetModel(); if(typeof editorData==='function') editorData(null); }
   renderTimeline();

@@ -159,7 +159,7 @@ function edHoverText(x, y){
   const rows=edRows(), D=ED.data, t=edT(x); if(!D || x<ED_LABEL) return '';
   const inside=(a,b)=>a<=t && t<b;
   if(y>=rows.picture.y && y<rows.picture.y+rows.picture.h){
-    const u=edUnverified().find(([a,b])=>inside(a,b)); if(u) return `${tc(u[0])} – ${tc(u[1])} · ${T('Picture not confirmed')}`;
+    const u=edUnverified().find(([a,b])=>inside(a,b)); if(u) return `${tc(u[0])} – ${tc(u[1])} · ${T('Range not confirmed')}`;
     const df=D.differences.find(([a,b])=>inside(a,Math.max(b,a+0.04))); if(df) return `${tc(df[0])} – ${tc(Math.max(df[1],df[0]+0.04))} · ${T(DIFF_KINDS[df[2]]||df[2])}`;
     const i=D.segments.findIndex(([a,b])=>inside(a,b)); if(i>=0){ const [a,b,off]=D.segments[i]; return `${T('Segment')} ${i+1} · ${tc(a)} – ${tc(b)} · ${T('offset')} ${off.toFixed(3)} s`; }
     return T('No segment');
@@ -170,7 +170,7 @@ function edHoverText(x, y){
     if(i<0) return T('Target audio');
     const [a,b,m,A]=D.audio[i], p=(D.audio_parts[i]||[]).find(([p0,p1])=>inside(p0,p1));
     const cls=edClipClass(i);
-    return `${tc(a)} – ${tc(b)} · ${T(LBL[cls])} · ${T('offset')} ${A.toFixed(3)} s`+(p?` · ${tc(p[0])} – ${tc(p[1])}: ${T(p[2]==='unverified'?'Picture not confirmed':'Picture only')}`:'');
+    return `${tc(a)} – ${tc(b)} · ${T(LBL[cls])} · ${T('offset')} ${A.toFixed(3)} s`+(p?` · ${tc(p[0])} – ${tc(p[1])}: ${T(p[2]==='unverified'?'Range not confirmed':'Picture only')}`:'');
   }
   return '';
 }
