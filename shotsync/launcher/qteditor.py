@@ -1,0 +1,511 @@
+"""The editor's viewer: the target and the source picture compared (side by side, picture in picture,
+wipe, overlaid, difference), playing with the synced sound or paused on exact frames. Nothing is generated:
+both videos are read from the original files with ffmpeg, as in the preview window (qtplayer).
+
+It is a Qt widget placed over the editor screen of the page (qtapp.EditorHost puts it where the page says);
+it never takes the keyboard, so the keys of the editor stay in the page.
+"""
+
+from __future__ import annotations
+
+import math
+import queue
+import subprocess
+import threading
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
+from PySide6.QtWidgets import QWidget
+
+from .qtplayer import HIDDEN, Player
+
+MODES = ("side", "pip", "wipe", "overlay", "diff")
+LABELS = {"en": ("SOURCE", "TARGET", "Loading…"), "es": ("ORIGEN", "DESTINO", "Cargando…")}
+ACTIVE = {}  # active picture area of each video (without black bars), measured once per file
+
+
+def source_frame(d: dict, t: float) -> tuple:
+    """Source frame (a number, maybe fractional) for target time t, and whether t is inside a synced segment.
+    The same rule as the frames of 'Ver' (server.source_time): outside a segment, the offset of the nearest
+    earlier one."""
+    fps_t, ratio = float(d["target"]["fps"]), float(d.get("ratio", 1.0))
+    fn = t * fps_t
+    best, inside = None, False
+    for seg in d["segments"]:
+        n0, n1 = ratio * seg["a0"] + seg["offset_frames"], ratio * seg["a1"] + seg["offset_frames"]
+        if n0 - 0.5 <= fn <= n1 + 0.5:
+            best, inside = seg, True
+            break
+        if n0 <= fn or best is None:
+            best = seg
+    if best is None:
+        return fn / ratio, False
+    return (fn - best["offset_frames"]) / ratio, inside
+
+
+def _pieces(d: dict, t: float, total: float):
+    """From target time t to the end: (start, end, offset in target frames) of each part where the source
+    goes on without a jump (the offset changes at the start of each segment)."""
+    fps_t, ratio = float(d["target"]["fps"]), float(d.get("ratio", 1.0))
+    starts = sorted((ratio * s["a0"] + s["offset_frames"] - 0.5) / fps_t for s in d["segments"])
+    cuts = [x for x in starts if x > t + 1e-6] + [total]
+    a = t
+    for b in cuts:
+        if b - a > 1e-6:
+            mid = (a + b) / 2
+            off = mid * fps_t - source_frame(d, mid)[0] * ratio
+            yield a, b, off
+        a = b
+
+
+def active_area(path: str) -> tuple:
+    """Part of the picture (fractions x0, y0, x1, y1, with square pixels) that is not black bars, from nine
+    frames spread over the film: a row or column is picture when some frame lights more than a few % of it."""
+    if path in ACTIVE:
+        return ACTIVE[path]
+    w, h, peak = 192, 108, None
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                       capture_output=True, text=True, creationflags=HIDDEN, check=False)  # fmt: skip
+    try:
+        duration = float(r.stdout.strip())
+    except ValueError:
+        duration = 0.0
+    for k in range(1, 10):
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{duration * k / 10:.2f}", "-i", path, "-frames:v", "1",
+                            "-vf", f"scale={w}:{h},format=gray", "-f", "rawvideo", "pipe:1"],
+                           capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
+        if len(r.stdout) >= w * h:
+            f = np.frombuffer(r.stdout[: w * h], np.uint8).reshape(h, w)
+            peak = f if peak is None else np.maximum(peak, f)
+    box = (0.0, 0.0, 1.0, 1.0)
+    if peak is not None:
+        lit = peak > 32
+        rows = np.flatnonzero(lit.mean(axis=1) > 0.03)
+        cols = np.flatnonzero(lit.mean(axis=0) > 0.03)
+        if len(rows) > h // 4 and len(cols) > w // 4:
+            box = (cols[0] / w, rows[0] / h, (cols[-1] + 1) / w, (rows[-1] + 1) / h)
+    ACTIVE[path] = box
+    return box
+
+
+
+def _edges(a):
+    """Size of the brightness steps (edges): the same in two gradings of the same picture."""
+    gx = np.zeros_like(a); gy = np.zeros_like(a)
+    gx[:, 1:-1] = a[:, 2:] - a[:, :-2]; gy[1:-1] = a[2:] - a[:-2]
+    return np.hypot(gx, gy)
+
+def _resize(a, h, w):
+    """Nearest-pixel resize (enough to compare edges)."""
+    ys = np.clip(((np.arange(h) + 0.5) * a.shape[0] / h).astype(int), 0, a.shape[0] - 1)
+    xs = np.clip(((np.arange(w) + 0.5) * a.shape[1] / w).astype(int), 0, a.shape[1] - 1)
+    return a[ys][:, xs]
+
+def estimate_framing(pairs, scales=None):
+    """Where the source picture sits on the target frame: for pairs of the same frame (target frame in grey,
+    source picture without its bars in grey), the size and position of the source that make their edges
+    match best, the same for all the pairs (the median). Returns (match 0-1, source height in target pixels,
+    x, y of its top left corner), or None."""
+    if scales is None:
+        scales = np.exp(np.linspace(np.log(0.6), np.log(1.8), 49))
+    H, W = pairs[0][0].shape
+    total = {}
+    for T, S in pairs:
+        Te = _edges(T.astype(np.float64)); Te -= Te.mean()
+        for m in scales:
+            hs = int(round(H * m)); ws = int(round(hs * S.shape[1] / S.shape[0]))
+            if hs < 8 or ws < 8: continue
+            Se = _edges(_resize(S.astype(np.float64), hs, ws))
+            Se -= Se.mean(); n = np.linalg.norm(Se)
+            if n == 0: continue
+            Ph, Pw = H + hs, W + ws
+            ft = np.fft.rfft2(Te, (Ph, Pw)); fs = np.fft.rfft2(Se, (Ph, Pw))
+            corr = np.fft.irfft2(ft * np.conj(fs), (Ph, Pw))
+            # energy of the target under the source window at each shift
+            e = np.fft.irfft2(np.fft.rfft2(Te ** 2, (Ph, Pw)) * np.conj(np.fft.rfft2(np.ones((hs, ws)), (Ph, Pw))), (Ph, Pw))
+            # only shifts where the overlap covers at least half of the target
+            score = corr / (n * np.sqrt(np.maximum(e, 1e-9)))
+            # shift (dy,dx): source top-left at (dy,dx) in target (negative wraps)
+            dys = np.arange(Ph); dys = np.where(dys > H, dys - Ph, dys)
+            dxs = np.arange(Pw); dxs = np.where(dxs > W, dxs - Pw, dxs)
+            oy = np.clip(np.minimum(dys[:, None] + hs, H) - np.maximum(dys[:, None], 0), 0, None)
+            ox = np.clip(np.minimum(dxs[None, :] + ws, W) - np.maximum(dxs[None, :], 0), 0, None)
+            score[(oy * ox) < 0.5 * H * W] = -1
+            i = np.unravel_index(np.argmax(score), score.shape)
+            key = round(float(m), 4)
+            total.setdefault(key, []).append((score[i], int(dys[i[0]]), int(dxs[i[1]]), hs))
+    best = None
+    for m, v in total.items():
+        if len(v) < len(pairs): continue
+        sc = float(np.median([x[0] for x in v]))
+        if best is None or sc > best[0]:
+            best = (sc, v[0][3], int(np.median([x[2] for x in v])), int(np.median([x[1] for x in v])))
+    return best
+
+
+class CompareView(QWidget):
+    """Paints the two pictures in the chosen mode. The target is the whole frame; the source comes already
+    cut to its picture and sized to the target's picture (src_rect, in target pixels)."""
+
+    def __init__(self, parent, language: str):
+        super().__init__(parent)
+        self.labels = LABELS.get(language, LABELS["en"])
+        self.target = self.source = None
+        self.src_rect = None
+        self.mode, self.alpha, self.wipe = "side", 0.5, 0.5
+        self.pip_w, self.pip_dx, self.pip_dy = 0.32, 16.0, 16.0  # width (part of the picture), from the corner
+        self.drag = None
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.NoFocus)
+
+    def show_frame(self, img: QImage) -> None:
+        self.target = img
+        self.update()
+
+    def show_source(self, img: QImage) -> None:
+        self.source = img
+        self.update()
+
+    # --- geometry
+
+    def _fit(self, w: float, h: float, box: QRectF) -> QRectF:
+        k = min(box.width() / w, box.height() / h)
+        return QRectF(box.x() + (box.width() - w * k) / 2, box.y() + (box.height() - h * k) / 2, w * k, h * k)
+
+    def _target_rect(self) -> QRectF:
+        if self.target is None:
+            return QRectF(self.rect())
+        return self._fit(self.target.width(), self.target.height(), QRectF(self.rect()))
+
+    def _source_in(self, r: QRectF) -> QRectF:
+        """Where the source goes over the target drawn in r."""
+        if self.target is None or self.src_rect is None:
+            return r
+        k = r.width() / self.target.width()
+        x, y, w, h = self.src_rect
+        return QRectF(r.x() + x * k, r.y() + y * k, w * k, h * k)
+
+    def _pip_rect(self) -> QRectF:
+        r = self._target_rect()
+        s = self.source
+        aspect = (s.height() / s.width()) if s is not None and s.width() else 9 / 16
+        w = max(80.0, min(r.width() * 0.9, r.width() * self.pip_w))
+        h = w * aspect
+        return QRectF(r.right() - self.pip_dx - w, r.bottom() - self.pip_dy - h, w, h)
+
+    # --- painting
+
+    def _chip(self, p: QPainter, text: str, x: float, y: float, right: bool = False) -> None:
+        p.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
+        w = p.fontMetrics().horizontalAdvance(text) + 14
+        box = QRectF(x - w if right else x, y, w, 20)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRoundedRect(box, 5, 5)
+        p.setPen(QColor("#e6e8ec"))
+        p.drawText(box, Qt.AlignCenter, text)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#0c0e12"))
+        src_label, dst_label, loading = self.labels
+        if self.target is None:
+            p.setPen(QColor("#9aa1ad"))
+            p.drawText(self.rect(), Qt.AlignCenter, loading)
+            return
+        if self.mode == "side":
+            half = (self.width() - 12) / 2
+            left = QRectF(0, 0, half, self.height())
+            right = QRectF(half + 12, 0, half, self.height())
+            if self.source is not None:
+                r = self._fit(self.source.width(), self.source.height(), left)
+                p.drawImage(r, self.source)
+                self._chip(p, src_label, r.x() + 8, r.y() + 8)
+            r = self._fit(self.target.width(), self.target.height(), right)
+            p.drawImage(r, self.target)
+            self._chip(p, dst_label, r.x() + 8, r.y() + 8)
+            return
+        r = self._target_rect()
+        p.drawImage(r, self.target)
+        s = self._source_in(r)
+        p.setClipRect(r)  # a source bigger than the target frame (the target is a part of it) is cut to it
+        if self.mode == "pip" and self.source is not None:
+            q = self._pip_rect()
+            p.drawImage(q, self.source)
+            p.setPen(QPen(QColor("#e6e8ec"), 1.5))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(q)
+            p.setPen(Qt.NoPen)  # the handle to resize it (top left corner)
+            p.setBrush(QColor("#e6e8ec"))
+            p.drawPolygon([q.topLeft(), q.topLeft() + QPointF(14, 0), q.topLeft() + QPointF(0, 14)])
+            self._chip(p, src_label, q.x() + 8, q.bottom() - 28)
+            self._chip(p, dst_label, r.x() + 8, r.y() + 8)
+        elif self.mode == "wipe" and self.source is not None:
+            x = r.x() + r.width() * self.wipe
+            p.save()
+            p.setClipRect(QRectF(r.x(), r.y(), x - r.x(), r.height()))
+            p.fillRect(r, QColor("#000"))
+            p.drawImage(s, self.source)
+            p.restore()
+            p.setPen(QPen(QColor("#ffffff"), 2))
+            p.drawLine(QPointF(x, r.y()), QPointF(x, r.bottom()))
+            p.setBrush(QColor("#ffffff"))
+            p.drawEllipse(QPointF(x, r.center().y()), 7, 7)
+            self._chip(p, src_label, r.x() + 8, r.y() + 8)
+            self._chip(p, dst_label, r.right() - 8, r.y() + 8, right=True)
+        elif self.mode == "overlay" and self.source is not None:
+            p.setOpacity(self.alpha)
+            p.drawImage(s, self.source)
+            p.setOpacity(1)
+            self._chip(p, f"{src_label} {round(self.alpha * 100)} % · {dst_label}", r.x() + 8, r.y() + 8)
+        elif self.mode == "diff" and self.source is not None:
+            p.setCompositionMode(QPainter.CompositionMode_Difference)
+            p.drawImage(s, self.source)
+            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            self._chip(p, f"{src_label} − {dst_label}", r.x() + 8, r.y() + 8)
+
+    # --- mouse: the picture in picture moves and resizes; the wipe line moves
+
+    def _hit(self, pos):
+        if self.mode == "pip" and self.source is not None:
+            q = self._pip_rect()
+            if (pos - q.topLeft()).manhattanLength() < 22:
+                return "resize"
+            if q.contains(pos):
+                return "move"
+        if self.mode == "wipe" and self._target_rect().contains(pos):
+            return "wipe"
+        return None
+
+    def mousePressEvent(self, e):
+        pos = e.position()
+        what = self._hit(pos)
+        if what:
+            self.drag = (what, pos, self.pip_w, self.pip_dx, self.pip_dy)
+            self.mouseMoveEvent(e)
+
+    def mouseMoveEvent(self, e):
+        pos = e.position()
+        if self.drag is None:
+            what = self._hit(pos)
+            shape = {"resize": Qt.SizeFDiagCursor, "move": Qt.SizeAllCursor, "wipe": Qt.SplitHCursor}.get(what)
+            self.setCursor(shape if shape is not None else Qt.ArrowCursor)
+            return
+        what, start, w0, dx0, dy0 = self.drag
+        r = self._target_rect()
+        if what == "wipe":
+            self.wipe = min(1.0, max(0.0, (pos.x() - r.x()) / max(1.0, r.width())))
+        elif what == "move":
+            self.pip_dx = min(max(0.0, dx0 - (pos.x() - start.x())), r.width() - 80)
+            self.pip_dy = min(max(0.0, dy0 - (pos.y() - start.y())), r.height() - 45)
+        elif what == "resize":  # the bottom right corner stays where it is
+            right = r.right() - self.pip_dx
+            self.pip_w = min(0.9, max(0.12, (right - pos.x()) / max(1.0, r.width())))
+        self.update()
+
+    def mouseReleaseEvent(self, _):
+        self.drag = None
+
+
+class EditorPlayer(Player):
+    """The playback of the preview (sound, target picture, clock) plus the source picture, shown in a
+    CompareView. Paused, it shows the exact frames of both videos."""
+
+    _still = Signal(int, object, object)
+
+    def __init__(self, d: dict, source: str, target: str, keep_pitch: bool, silent_gaps: bool, language: str, parent):
+        QWidget.__init__(self, parent)
+        self._engine_init(d, source, target, keep_pitch, silent_gaps)
+        self.src_frames = queue.Queue(maxsize=48)
+        self.picture = CompareView(self, language)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.paused = True
+        self.still_req = 0
+        self._still.connect(self._show_still, Qt.QueuedConnection)
+        self.src_fps = float(d["source"]["fps"])
+        self.ratio = float(d.get("ratio", 1.0))
+        self.src_filter = None
+        threading.Thread(target=self._measure, daemon=True).start()
+
+    def resizeEvent(self, _):
+        self.picture.setGeometry(self.rect())
+
+    # --- the source, cut to its picture and sized to the target's picture
+
+    def _gray(self, path: str, t: float, vf: str, w: int, h: int):
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.3f}", "-i", path, "-map", "0:v:0", "-frames:v", "1",
+                            "-vf", vf + f",scale={w}:{h},format=gray", "-f", "rawvideo", "pipe:1"],
+                           capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
+        return np.frombuffer(r.stdout[: w * h], np.uint8).reshape(h, w) if len(r.stdout) >= w * h else None
+
+    def _framing(self, crop: str, crop_aspect: float):
+        """The source's size and position on the target frame (in 1280-wide target pixels), measured on
+        frames of the longest synced segments, or None if they do not match clearly."""
+        w, h = self._frame_size()
+        segs = sorted(self.d["segments"], key=lambda g: g["target_end"] - g["target_start"], reverse=True)[:5]
+        times = [(g["target_start"] + g["target_end"]) / 2 for g in segs]
+        best, best_th = None, None
+        for width, scales in ((192, None), (384, "fine")):
+            th = int(round(width * h / w))
+            sh = int(round(th * 1.1))
+            pairs = []
+            for t in times:
+                a = source_frame(self.d, t)[0]
+                if a < 0:
+                    continue
+                tg = self._gray(self.target, t, "scale='trunc(iw*sar/2)*2':ih", width, th)
+                sg = self._gray(self.source, a / self.src_fps, crop, max(8, int(round(sh * crop_aspect))), sh)
+                if tg is not None and sg is not None:
+                    pairs.append((tg, sg))
+            if len(pairs) < 2:
+                return None
+            if scales == "fine":
+                m0 = best[1] / best_th
+                scales = m0 * np.exp(np.linspace(-0.04, 0.04, 17))
+            found = estimate_framing(pairs, scales)
+            if found is None or found[0] < 0.25:
+                return None
+            best, best_th = found, th
+            k = w / width
+        hs = best[1] * k
+        return (best[2] * k, best[3] * k, hs * crop_aspect, hs)
+
+    def _measure(self) -> None:
+        w, h = self._frame_size()
+        sx0, sy0, sx1, sy1 = active_area(self.source)
+        tx0, ty0, tx1, ty1 = active_area(self.target)
+        crop = (f"scale='trunc(iw*sar/2)*2':ih,crop=trunc(iw*{sx1 - sx0:.4f}/2)*2:trunc(ih*{sy1 - sy0:.4f}/2)*2:"
+                f"trunc(iw*{sx0:.4f}):trunc(ih*{sy0:.4f})")  # fmt: skip
+        crop_aspect = ((sx1 - sx0) * self._aspect(self.source)) / max(1e-6, sy1 - sy0)
+        try:
+            framed = self._framing(crop, crop_aspect)
+        except Exception:  # noqa: BLE001 - only a better fit; without it, the bars rule below
+            framed = None
+        if framed is not None:
+            x, y, fw, fh = framed
+            fw, fh = max(2, int(round(fw / 2)) * 2), max(2, int(round(fh / 2)) * 2)
+            self.picture.src_rect = (x, y, fw, fh)
+            self.src_size = (fw, fh)
+            self.src_filter = f"{crop},scale={fw}:{fh},format=rgb24"
+            if self.paused:
+                self._still_async(self.paused_at)
+            return
+        tw, th = (tx1 - tx0) * w, (ty1 - ty0) * h
+        # the source picture fills the target picture; if their shapes differ more than 10 % (another framing)
+        # it keeps its own shape, centred
+        sa = ((sx1 - sx0) * self._aspect(self.source)) / max(1e-6, sy1 - sy0)
+        if abs(sa / (tw / th) - 1) > 0.10:
+            fw, fh = (tw, tw / sa) if sa > tw / th else (th * sa, th)
+        else:
+            fw, fh = tw, th
+        fw, fh = max(2, int(fw) // 2 * 2), max(2, int(fh) // 2 * 2)
+        self.picture.src_rect = (tx0 * w + (tw - fw) / 2, ty0 * h + (th - fh) / 2, fw, fh)
+        self.src_size = (fw, fh)
+        self.src_filter = (f"scale='trunc(iw*sar/2)*2':ih,crop=trunc(iw*{sx1 - sx0:.4f}/2)*2:trunc(ih*{sy1 - sy0:.4f}/2)*2:"
+                           f"trunc(iw*{sx0:.4f}):trunc(ih*{sy0:.4f}),scale={fw}:{fh},format=rgb24")  # fmt: skip
+        if self.paused:
+            self._still_async(self.paused_at)
+
+    def _aspect(self, path: str) -> float:
+        """Display width / height of a video."""
+        import json
+
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=width,height,sample_aspect_ratio", "-of", "json", path],
+                           capture_output=True, text=True, creationflags=HIDDEN, check=False)  # fmt: skip
+        s = json.loads(r.stdout or "{}").get("streams", [{}])[0]
+        sar = s.get("sample_aspect_ratio", "1:1")
+        num, den = (int(x) for x in sar.split(":")) if ":" in sar and not sar.startswith("0") else (1, 1)
+        return s.get("width", 16) * num / den / max(1, s.get("height", 9))
+
+    def _start_extra(self, t: float, gen: int) -> None:
+        if self.src_filter is not None:
+            threading.Thread(target=self._read_source, args=(t, gen), daemon=True).start()
+
+    def _read_source(self, t0: float, gen: int) -> None:
+        """The source frames from target time t0, part by part (it jumps at the start of each segment)."""
+        fw, fh = self.src_size
+        n = fw * fh * 3
+        fps_t = self.fps
+        for a, b, off in _pieces(self.d, t0, self.total):
+            if gen != self.gen:
+                return
+            first = max(0, math.ceil((a * fps_t - off) / self.ratio - 1e-6))  # first source frame of the part
+            last = math.floor((b * fps_t - off) / self.ratio - 1e-6)
+            if last < first:
+                continue
+            p = subprocess.Popen(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, (first - 0.5) / self.src_fps):.4f}",
+                 "-i", self.source, "-map", "0:v:0", "-frames:v", str(last - first + 1), "-vf", self.src_filter,
+                 "-f", "rawvideo", "pipe:1"],
+                stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
+            )  # fmt: skip
+            self.procs.append(p)
+            k = first
+            try:
+                while gen == self.gen and k <= last:
+                    data = p.stdout.read(n)
+                    if len(data) < n:
+                        break
+                    img = QImage(data, fw, fh, fw * 3, QImage.Format_RGB888).copy()
+                    pts = (k * self.ratio + off) / fps_t - t0
+                    while gen == self.gen:
+                        try:
+                            self.src_frames.put((gen, pts, img), timeout=0.2)
+                            break
+                        except queue.Full:
+                            continue
+                    k += 1
+            finally:
+                p.kill()
+
+    # --- paused: the exact frames of both videos (read apart, the last one asked wins)
+
+    def show_still(self, t: float) -> None:
+        self._still_async(t)
+
+    def _still_async(self, t: float) -> None:
+        self.still_req += 1
+        threading.Thread(target=self._grab_still, args=(self.still_req, t), daemon=True).start()
+
+    def _grab_still(self, req: int, t: float) -> None:
+        w, h = self._frame_size()
+        n = int(t * self.fps + 1e-6)  # the frame that starts at or before t (half a frame earlier: see compare_frames)
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, (n - 0.5) / self.fps):.4f}",
+                            "-i", self.target, "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgb24",
+                            "-f", "rawvideo", "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
+        tgt = QImage(r.stdout[: w * h * 3], w, h, w * 3, QImage.Format_RGB888).copy() if len(r.stdout) >= w * h * 3 else None
+        src = None
+        if self.src_filter is not None and req == self.still_req:
+            a = int(round(source_frame(self.d, n / self.fps)[0]))
+            fw, fh = self.src_size
+            if a >= 0:
+                r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss",
+                                    f"{max(0.0, (a - 0.5) / self.src_fps):.4f}", "-i", self.source, "-map", "0:v:0",
+                                    "-frames:v", "1", "-vf", self.src_filter, "-f", "rawvideo", "pipe:1"],
+                                   capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
+                if len(r.stdout) >= fw * fh * 3:
+                    src = QImage(r.stdout[: fw * fh * 3], fw, fh, fw * 3, QImage.Format_RGB888).copy()
+        self._still.emit(req, tgt, src)
+
+    def _show_still(self, req: int, tgt, src) -> None:
+        if req != self.still_req:
+            return
+        if tgt is not None:
+            self.picture.show_frame(tgt)
+        self.picture.show_source(src)
+
+    # --- for the page
+
+    def set_view(self, mode: str, alpha: float) -> None:
+        if mode in MODES:
+            self.picture.mode = mode
+        self.picture.alpha = min(1.0, max(0.0, alpha))
+        self.picture.update()
+
+    def status(self) -> dict:
+        a, inside = source_frame(self.d, self.pos)
+        return {"playing": not self.paused, "pos": self.pos, "src_t": int(round(a)) / self.src_fps, "inside": inside}

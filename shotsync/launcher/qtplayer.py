@@ -205,10 +205,7 @@ class Player(QWidget):
     def __init__(self, d: dict, source: str, target: str, keep_pitch: bool, silent_gaps: bool, language: str):
         super().__init__()
         self.T = (lambda s: TEXTS_ES.get(s, s)) if language == "es" else (lambda s: s)
-        self.d, self.source, self.target = d, source, target
-        self.keep_pitch, self.silent_gaps = keep_pitch, silent_gaps
-        self.fps = float(d["target"]["fps"])
-        self.total = d["target"]["frames"] / self.fps
+        self._engine_init(d, source, target, keep_pitch, silent_gaps)
         self.setObjectName("player")
         self.setAttribute(Qt.WA_StyledBackground)
         self.setStyleSheet(STYLE)
@@ -254,6 +251,13 @@ class Player(QWidget):
         lay.setContentsMargins(8, 8, 8, 8)
         lay.addWidget(panel)
         self.setFocusPolicy(Qt.StrongFocus)
+
+    def _engine_init(self, d: dict, source: str, target: str, keep_pitch: bool, silent_gaps: bool) -> None:
+        """What plays: the two ffmpeg processes, the queues and the clock (shared with the editor's viewer)."""
+        self.d, self.source, self.target = d, source, target
+        self.keep_pitch, self.silent_gaps = keep_pitch, silent_gaps
+        self.fps = float(d["target"]["fps"])
+        self.total = d["target"]["frames"] / self.fps
         fmt = QAudioFormat()
         fmt.setSampleRate(SR)
         fmt.setChannelCount(2)
@@ -265,6 +269,7 @@ class Player(QWidget):
         self.gen, self.paused, self.t0, self.paused_at, self.graph_end = 0, False, 0.0, 0.0, None
         self.shown = self.dropped = 0
         self.pos = 0.0
+        self.src_frames = None  # the editor's viewer also shows the source (its own queue)
 
     # --- the two ffmpeg processes
 
@@ -279,7 +284,9 @@ class Player(QWidget):
         if self.sink is not None:
             self.sink.stop()
             self.sink = None
-        for q in (self.frames, self.audio):
+        for q in (self.frames, self.audio, self.src_frames):
+            if q is None:
+                continue
             while not q.empty():
                 q.get_nowait()
 
@@ -325,9 +332,13 @@ class Player(QWidget):
         self.procs = [video, sound]
         threading.Thread(target=self._read_video, args=(video, w, h, gen), daemon=True).start()
         threading.Thread(target=self._read_audio, args=(sound, gen, gpath), daemon=True).start()
+        self._start_extra(t, gen)
         self.sink = QAudioSink(QMediaDevices.defaultAudioOutput(), self.fmt)
         self.sink.setBufferSize(BYTES_PER_SECOND // 5)
         self.dev = self.sink.start()
+
+    def _start_extra(self, t: float, gen: int) -> None:
+        """More to play from t (the editor's viewer: the source picture)."""
 
     def _read_video(self, p, w, h, gen):
         n, k = w * h * 3, 0
@@ -367,7 +378,33 @@ class Player(QWidget):
         played = self.sink.processedUSecs() / 1e6 - (self.sink.bufferSize() - self.sink.bytesFree()) / BYTES_PER_SECOND
         return self.t0 + max(0.0, played)
 
+    @staticmethod
+    def _latest(q, gen: int, clock: float, fps: float):
+        """The last frame of queue q that is due at the clock (the earlier ones are skipped), or None, and how
+        many were skipped."""
+        frame, skipped = None, 0
+        while not q.empty():
+            g, pts, img = q.queue[0]
+            if g == gen and pts > clock + 0.5 / fps:
+                break
+            q.get_nowait()
+            if g != gen:
+                continue
+            if frame is not None:
+                skipped += 1
+            frame = img
+        return frame, skipped
+
     def tick(self) -> None:
+        self.advance()
+        self.time.setText(tc(self.pos))
+        self.info.setText(self.T("{0} frames · {1} skipped").format(self.shown, self.dropped))
+        if not self.bar.dragging:
+            self.bar.set_pos(self.pos)
+        self.play_button.setText("▶" if self.paused else "❚❚")
+
+    def advance(self) -> None:
+        """Feeds the sound card and shows the frames that are due (called by the window's timer)."""
         if self.sink is not None and not self.paused:
             free = self.sink.bytesFree()
             while free >= CHUNK and not self.audio.empty():
@@ -375,30 +412,21 @@ class Player(QWidget):
                 if g == self.gen:
                     self.dev.write(QByteArray(chunk))
                     free -= len(chunk)
-            clock, frame = self.now() - self.t0, None
-            while not self.frames.empty():
-                g, pts, img = self.frames.queue[0]
-                if g == self.gen and pts > clock + 0.5 / self.fps:
-                    break
-                self.frames.get_nowait()
-                if g != self.gen:
-                    continue
-                if frame is not None:
-                    self.dropped += 1
-                frame = img
+            clock = self.now() - self.t0
+            frame, skipped = self._latest(self.frames, self.gen, clock, self.fps)
+            self.dropped += skipped
             if frame is not None:
                 self.picture.show_frame(frame)
                 self.shown += 1
+            if self.src_frames is not None:
+                frame, _ = self._latest(self.src_frames, self.gen, clock, self.fps)
+                if frame is not None:
+                    self.picture.show_source(frame)
             if self.graph_end is not None and self.now() >= self.graph_end - 0.1:
                 self.start(self.graph_end)  # the graph ends here (too many pieces): the next part of the film
             elif self.now() >= self.total - 0.05:
                 self.toggle()  # the end of the film
         self.pos = self.now()
-        self.time.setText(tc(self.pos))
-        self.info.setText(self.T("{0} frames · {1} skipped").format(self.shown, self.dropped))
-        if not self.bar.dragging:
-            self.bar.set_pos(self.pos)
-        self.play_button.setText("▶" if self.paused else "❚❚")
 
     # --- controls
 

@@ -433,7 +433,8 @@ async function loadSavedModel(){
     const j=await (await fetch(`/api/analysis_data?path=${encodeURIComponent(analysisPathValue())}&target=${encodeURIComponent(V.target||'')}`)).json();
     resetModel();
     if(j.ok){ MODEL.fps=j.fps; MODEL.source_fps=j.source_fps; MODEL.duration=j.duration; MODEL.segments=j.segments; MODEL.differences=j.differences; MODEL.audio=j.audio; MODEL.audioFinal=true; }
-  }catch(e){ resetModel(); }
+    if(typeof editorData==='function') editorData(j);
+  }catch(e){ resetModel(); if(typeof editorData==='function') editorData(null); }
   renderTimeline();
 }
 
@@ -676,6 +677,7 @@ function renderMarks(){
   placeLine($('mark'), MARK, MARK==null?'':tc(MARK));
   placeLine($('hoverline'), HOVER, HOVER==null?'':tc(HOVER));
   $('play').textContent=T('Preview');
+  if(typeof edDraw==='function') edDraw();
 }
 function renderPlayhead(){
   const on=PLAYHEAD!=null;

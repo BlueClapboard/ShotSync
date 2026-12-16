@@ -105,6 +105,7 @@
       <button id="cancel" class="danger" disabled data-t="Cancel"></button>
       <button id="analyze"></button>
     </div>
+    <button id="edit-open" data-t="Edit" data-tt="Opens the editor: the analysis on a timeline down to single frames, with the source and target frames side by side" disabled></button>
     <button id="export-run" class="primary"></button>
   </aside>
 </div>
@@ -145,7 +146,33 @@
 </div>
 
 <div id="toast"></div>
+<div id="editor-screen" hidden>
+  <header class="ed-bar">
+    <button id="ed-back" data-t="← Back"></button>
+    <span class="ed-title"><b data-t="Editor"></b> <span id="ed-name"></span></span>
+    <span id="ed-info"></span>
+    <button id="ed-save" class="primary" data-t="Save" data-tt="Saves the changes made in the editor to the analysis (a copy of the original is kept)" disabled></button>
+  </header>
+  <div class="ed-viewbar">
+    <span class="seg" id="ed-modes">
+      <button data-mode="side" data-t="Side by side"></button><button data-mode="pip" data-t="PIP" data-tt="The target picture with the source in a corner: drag it to move it, drag its top left corner to resize it"></button><button data-mode="wipe" data-t="Wipe" data-tt="Source on the left, target on the right: drag the line"></button><button data-mode="overlay" data-t="Overlaid"></button><button data-mode="diff" data-t="Difference" data-tt="What changes between the two pictures is light; what matches is black"></button>
+    </span>
+    <label id="ed-alpha-box" hidden><span data-t="Source"></span> <input type="range" id="ed-alpha" min="0" max="100" value="50"></label>
+    <span class="ed-times"><b data-t="SOURCE"></b> <span id="ed-src-t">–</span> <b data-t="TARGET"></b> <span id="ed-dst-t">–</span></span>
+  </div>
+  <div id="ed-stage"></div>
+  <p class="ed-note" id="ed-note"></p>
+  <div class="ed-toolbar">
+    <span class="zoom" data-tt="Zoom: mouse wheel over the timeline or these buttons; drag the timeline to move">
+      <button id="ed-zoom-out" data-tt="Zoom out">−</button><button id="ed-zoom-in" data-tt="Zoom in">+</button><button id="ed-zoom-frames" data-t="Frames" data-tt="Zoom in to single frames around the playhead or the marker"></button><button id="ed-zoom-all" data-t="Whole film"></button>
+    </span>
+    <span id="ed-help" data-t="Space: play / pause · ←/→: 1 frame · Shift+←/→: 1 s · ↑/↓: previous / next cut · Home/End · +/−: zoom · Esc: back"></span>
+    <button id="ed-play" class="primary" data-tt="Play / pause (space)">▶</button>
+  </div>
+  <div id="editor-view"><canvas id="ed-canvas"></canvas></div>
+</div>
 <script src="i18n.js"></script>
 <script src="app.js"></script>
+<script src="editor.js"></script>
 </body>
 </html>

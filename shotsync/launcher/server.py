@@ -341,7 +341,58 @@ def analysis_model(path: str, target: str) -> dict:
             [x["n0"] / fps, (x["n0"] + max(x["frames_dst"], 0)) / fps, x["kind"]] for x in d["differences"]
         ],
         "audio": [[g["start"], g["end"], g["measured"], g["A"]] for g in d["audio"]],
+        # for the editor: more about each segment and audio clip, and what its waveforms need
+        "segments_info": [
+            [t["offset_frames"], t.get("shots", 0), t.get("confidence", 0), t.get("frames", 0)] for t in d["segments"]
+        ],
+        "audio_info": [[g.get("confidence", 0)] for g in d["audio"]],
+        "source_path": d["source"].get("path", ""),
+        "target_path": d["target"].get("path", ""),
+        "audio_speed": float(d.get("audio_speed") or d.get("speed") or 1.0),
     }
+
+
+PEAKS = {}
+PEAKS_RATE = 100  # waveform points per second
+
+
+def waveform(path: str) -> tuple:
+    """Waveform of a video for the editor: the loudest point of every 10 ms (0-255, square root so that the
+    quiet parts are still seen), from the audio that the analysis keeps next to the video (nothing is
+    decoded or written). Returns (bytes, speed of that audio), or (b"", 0) if there is none."""
+    import numpy as np
+
+    from ..video.reader import cache_file
+
+    p = Path(path)
+    cache = cache_file(p, ".measure_audio.npz")
+    if not p.is_file() or not cache.is_file():
+        return b"", 0.0
+    key = (str(cache), cache.stat().st_mtime)
+    if key not in PEAKS:
+        with np.load(cache) as d:
+            x, sr, speed = d["x"], int(d["sr"]), float(d["speed"])
+        n = max(1, sr // PEAKS_RATE)
+        m = len(x) // n
+        peaks = np.abs(x[: m * n].reshape(m, n)).max(axis=1)
+        top = float(np.percentile(peaks, 99.9)) or 1.0
+        PEAKS.clear()  # one film at a time is enough (the two versions of the open analysis)
+        PEAKS[key] = ((np.sqrt(np.clip(peaks / top, 0, 1)) * 255).astype(np.uint8).tobytes(), speed)
+    return PEAKS[key]
+
+
+TILES = {}
+
+
+def tile(path: str, t: float, width: int) -> bytes:
+    """A frame of the video at time t for the editor's picture track (kept while the program is open)."""
+    p = Path(path)
+    key = (str(p), p.stat().st_mtime, round(t, 3), width)
+    if key not in TILES:
+        if len(TILES) > 600:
+            TILES.pop(next(iter(TILES)))
+        TILES[key] = _grab_frame(p, t, width)
+    return TILES[key]
 
 
 def _grab_frame(path: Path, t: float, width: int = 640) -> bytes:
@@ -482,6 +533,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(analysis_model(q.get("path", [""])[0], q.get("target", [""])[0]))
             elif u.path == "/api/thumb":
                 self._send(thumbnail(q["path"][0]), "image/jpeg")
+            elif u.path == "/api/waveform":
+                data, speed = waveform(q["path"][0])
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Rate", str(PEAKS_RATE))
+                self.send_header("X-Speed", repr(speed))
+                self.end_headers()
+                self.wfile.write(data)
+            elif u.path == "/api/tile":
+                self._send(tile(q["path"][0], float(q["t"][0]), int(q.get("w", ["160"])[0])), "image/jpeg")
             elif u.path == "/api/frames":
                 self._json(
                     compare_frames(
@@ -490,6 +552,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif u.path == "/api/player":
                 self._json(PREVIEW.status())
+            elif u.path == "/api/editor":
+                self._json(PREVIEW.editor_status())
             elif u.path == "/api/log":
                 since = int(q.get("since", ["0"])[0])
                 events_since = int(q.get("events_since", ["0"])[0])
@@ -555,6 +619,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(r)
             elif u.path == "/api/play_jump":
                 self._json(PREVIEW.jump(float(body.get("delta", 0))))
+            elif u.path == "/api/editor":
+                self._json(PREVIEW.editor(body, find_analysis))
             elif u.path == "/api/cancel":
                 p = JOB.get("proc")
                 if p and p.poll() is None:

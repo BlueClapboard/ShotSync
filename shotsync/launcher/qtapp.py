@@ -116,16 +116,89 @@ class PreviewWindow(QWidget):
         return self.isVisible() and self.player is not None
 
 
+class EditorHost(QObject):
+    """The editor's viewer (qteditor), placed over the editor screen of the page where the page says (in
+    page pixels). Its commands come from the page through the server (QtPreview.editor)."""
+
+    def __init__(self, view: QWebEngineView, preview: PreviewWindow):
+        super().__init__()
+        self.view, self.preview, self.player, self.key = view, preview, None, None
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(lambda: self.player and self.player.advance())
+
+    def command(self, c: dict) -> None:
+        from .qteditor import EditorPlayer
+
+        k = c.get("cmd")
+        if k == "open":
+            self.preview.close()  # one sound at a time
+            d = c["d"]
+            key = (json.dumps(d, sort_keys=True), c["source"], c["target"], c["keep_pitch"], c["silent_gaps"], c["lang"])
+            if key != self.key:
+                if self.player is not None:
+                    self.player.stop()
+                    self.player.setParent(None)
+                    self.player.deleteLater()
+                self.player = EditorPlayer(d, c["source"], c["target"], c["keep_pitch"], c["silent_gaps"], c["lang"], self.view)
+                self.key = key
+            self.player.set_view(c.get("mode", "side"), float(c.get("alpha", 0.5)))
+            self.place(c.get("rect"))
+            self.player.show()
+            self.player.raise_()
+            self.player.paused = True
+            self.player.start(float(c.get("t", 0.0)))
+            self.timer.start(4)
+            return
+        if self.player is None:
+            return
+        if k == "rect":
+            self.place(c.get("rect"))
+        elif k == "close":
+            self.timer.stop()
+            self.player.paused = True
+            self.player.stop()
+            self.player.hide()
+        elif k == "toggle":
+            self.player.toggle()
+        elif k == "play":
+            self.player.play_from(float(c["t"]))
+        elif k == "pause":
+            if not self.player.paused:
+                self.player.toggle()
+        elif k == "seek":
+            self.player.seek(float(c["t"]))
+        elif k == "step":
+            self.player.step(int(c["k"]))
+        elif k == "view":
+            self.player.set_view(c.get("mode", "side"), float(c.get("alpha", 0.5)))
+
+    def place(self, rect) -> None:
+        if not rect or self.player is None:
+            return
+        z = self.view.zoomFactor()
+        x, y, w, h = (int(round(v * z)) for v in rect)
+        self.player.setGeometry(x, y, max(10, w), max(10, h))
+        self.player.raise_()
+
+    def status(self) -> dict:
+        p = self.player
+        if p is None or not p.isVisible():
+            return {"open": False}
+        return {"open": True, **p.status()}
+
+
 class QtPreview(QObject):
     """What the launcher server calls for the preview (play, jump, status), from its own threads: the
     window itself is only touched in the window thread, through signals."""
 
     _open = Signal(dict, str, str, float, bool, bool, str)
     _jump = Signal(float)
+    _editor = Signal(dict)
 
-    def __init__(self, window: PreviewWindow):
+    def __init__(self, window: PreviewWindow, editor: EditorHost):
         super().__init__()
-        self.window = window
+        self.window, self.editor_host = window, editor
+        self._editor.connect(editor.command, Qt.QueuedConnection)
         self.lock = threading.Lock()
         self._open.connect(window.open, Qt.QueuedConnection)
         self._jump.connect(lambda delta: window.player and window.player.seek(window.player.now() + delta), Qt.QueuedConnection)
@@ -146,6 +219,26 @@ class QtPreview(QObject):
             return {"ok": False}
         self._jump.emit(float(delta))
         return {"ok": True}
+
+    def editor(self, c: dict, find_analysis=None) -> dict:
+        """A command of the editor's viewer (open, close, rect, toggle, play, pause, seek, step, view)."""
+        if c.get("cmd") == "open":
+            target = c.get("target", "")
+            found = find_analysis(c.get("analysis", ""), target) if find_analysis else {"ok": False}
+            if not found.get("ok"):
+                return {"ok": False, "error": "There is no analysis for these videos yet."}
+            d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
+            source = c.get("source", "")
+            c = {**c, "d": d,
+                 "source": source if source and Path(source).is_file() else d["source"]["path"],
+                 "target": target if target and Path(target).is_file() else d["target"]["path"],
+                 "keep_pitch": c.get("pitch", "keep") == "keep", "silent_gaps": bool(c.get("silent_gaps")),
+                 "lang": c.get("lang", "en")}  # fmt: skip
+        self._editor.emit(c)
+        return {"ok": True}
+
+    def editor_status(self) -> dict:
+        return self.editor_host.status()
 
     def status(self) -> dict:
         running = self.window.running()
@@ -187,10 +280,12 @@ def run(url: str, set_preview) -> int:
     view.setUrl(QUrl(url))
     win.setCentralWidget(view)
     preview = PreviewWindow(win)
-    set_preview(QtPreview(preview))
+    editor = EditorHost(view, preview)
+    set_preview(QtPreview(preview, editor))
     win.resize(1500, 950)
     win.showMaximized()
     code = app.exec()
-    if preview.player is not None:
-        preview.player.stop()
+    for p in (preview.player, editor.player):
+        if p is not None:
+            p.stop()
     return code
