@@ -169,18 +169,12 @@ function edHoverText(x, y){
     const i=D.audio.findIndex(([a,b])=>inside(a,b));
     if(i<0) return T('Target audio');
     const [a,b,m,A]=D.audio[i], p=(D.audio_parts[i]||[]).find(([p0,p1])=>inside(p0,p1));
-    const cls=edClipClass(i);
+    const cls=p ? 'srcaudio' : 'ok';   // each part with its own colour: what the waveform validated or not
     return `${tc(a)} – ${tc(b)} · ${T(LBL[cls])} · ${T('offset')} ${A.toFixed(3)} s`+(p?` · ${tc(p[0])} – ${tc(p[1])}: ${T(p[2]==='unverified'?'Range not confirmed':'Picture only')}`:'');
   }
   return '';
 }
 
-function edClipClass(i){
-  const D=ED.data, [a,b,m]=D.audio[i];
-  if(m==='waveform') return 'ok';
-  const mid=(a+b)/2, seg=D.segments.find(([s0,s1])=>s0<=mid && mid<=s1);
-  return seg && D.audio.some(([x0,x1,k])=>k==='waveform' && x0<seg[1] && x1>seg[0]) ? 'ok' : 'srcaudio';
-}
 // the waveform of one track between two target times, each pixel the loudest point under it
 function edWave(g, r, wave, t0, t1, map, color, gain_db){
   const k=Math.sqrt(10**((gain_db||0)/20));   // the peaks are drawn on a square-root scale
@@ -207,17 +201,13 @@ function edSourceAudio(g, r){
     if(a-pos>0.02 && !(a<ED.a || pos>ED.b)){ g.fillStyle=ED_COLORS.targetaudio; g.fillRect(edX(pos), r.y, edX(a)-edX(pos), r.h); }
     pos=Math.max(pos,b);
     if(b<ED.a || a>ED.b) continue;
-    const cls=edClipClass(i), x0=edX(a), x1=edX(b);
-    g.fillStyle=ED_COLORS[cls]; g.fillRect(x0, r.y, Math.max(x1-x0,1), r.h);
-    if(m==='unverified'){ g.fillStyle='rgba(184,74,74,.55)'; g.fillRect(x0, r.y, Math.max(x1-x0,1), 4); }
-    for(const [p0,p1,pm] of (D.audio_parts[i]||[])){   // parts of the clip that the waveform did not validate
-      const q0=edX(p0), q1=edX(p1); if(q1<ED_LABEL || q0>ED_LABEL+edWidth()) continue;
-      g.save(); g.beginPath(); g.rect(q0, r.y, Math.max(q1-q0,1), r.h); g.clip();
-      g.fillStyle='rgba(16,24,20,.45)'; g.fillRect(q0, r.y, q1-q0, r.h);
-      g.strokeStyle='rgba(255,255,255,.18)'; g.lineWidth=1;
-      for(let x=q0-r.h; x<q1; x+=7){ g.beginPath(); g.moveTo(x, r.y+r.h); g.lineTo(x+r.h, r.y); g.stroke(); }
-      g.restore();
-      if(pm==='unverified'){ g.fillStyle='rgba(184,74,74,.55)'; g.fillRect(q0, r.y, Math.max(q1-q0,1), 4); }
+    // each piece of the clip with its own colour: green what the waveform validated, dark green what not
+    const x0=edX(a), x1=edX(b);
+    for(const f of ED.groups[i].frags){
+      const q0=edX(f.start), q1=edX(f.end); if(q1<ED_LABEL || q0>ED_LABEL+edWidth()) continue;
+      g.fillStyle = f.measured==='waveform' ? ED_COLORS.ok : ED_COLORS.srcaudio;
+      g.fillRect(q0, r.y, Math.max(q1-q0,1), r.h);
+      if(f.measured==='unverified'){ g.fillStyle='rgba(184,74,74,.55)'; g.fillRect(q0, r.y, Math.max(q1-q0,1), 4); }
     }
     if(D.audio_edited[i]){ g.fillStyle='#f2f2f2'; g.fillRect(x0, r.y, Math.max(x1-x0,1), 3); }
     // the crossfades set in the editor: a triangle from the cut

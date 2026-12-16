@@ -356,7 +356,7 @@ function renderTimeline(){
       let pos=0; const parts=[];
       for(const [a,b,m,A] of [...MODEL.audio].sort((x,y)=>x[0]-y[0])){
         if(MODEL.audioFinal && a-pos>0.02) parts.push([pos,a,'targetaudio',null]);
-        const cls=((m!=='waveform' && validatedClip({a,b})) ? MEASURED.waveform : (MEASURED[m]||['ok',m]))[0];
+        const cls=(MEASURED[m]||['ok',m])[0];   // each piece with its own colour: validated by the waveform or not
         parts.push([a,b,cls,Math.round(A*1000)]);
         pos=Math.max(pos,b);
       }
@@ -397,11 +397,6 @@ function renderTimeline(){
   renderReview();
 }
 // one audio clip per video segment: a clip that the waveform validated somewhere is validated as a whole
-// a clip in a synced segment whose audio the waveform validated somewhere (it is coloured as validated)
-function validatedClip(x){
-  const m=(x.a+x.b)/2, seg=MODEL.segments.find(([s0,s1])=>s0<=m && m<=s1);
-  return !!seg && MODEL.audio.some(([a,b,k])=>k==='waveform' && a<seg[1] && b>seg[0]);
-}
 // --- what to review: a range validated by the picture OR by the waveform is validated and is not listed
 let REVIEW_ALL=false;
 function waveformOver(a, b){   // source audio validated by the waveform covers all of [a, b]
@@ -415,6 +410,8 @@ function waveformOver(a, b){   // source audio validated by the waveform covers 
 }
 function reviewItems(){
   const items=[], hidden=[], fps=MODEL.fps||24, half=0.5/fps;
+  // a duration: in frames when it is shorter than a second (0.0 s would look like nothing)
+  const dur=s=> s<1 ? T('{0} fr.', Math.max(1, Math.round(s*fps))) : `${s.toFixed(1)} s`;
   for(const [a,b,kind,fsrc] of MODEL.differences){
     const label=T(DIFF_KINDS[kind]||kind), item={a,b,cls:'diff',type:label,what:T('{0} s in the target',(b-a).toFixed(2))};
     const small=(kind==='missing_from_source' || kind==='extra_in_source') && fsrc!=null && Math.max(b-a, fsrc/fps)<=0.5+half;
@@ -434,8 +431,8 @@ function reviewItems(){
   }
   for(const x of merged){
     if(x.m==='unverified') items.push({a:x.a,b:x.b,cls:'unverified',type:T('Range not confirmed'),
-      what:T('Neither the picture nor the audio confirm it; same offset as around it ({0} s)',(x.b-x.a).toFixed(1))});
-    else hidden.push({a:x.a,b:x.b,cls:x.m,type:T('Picture only'),what:T('Synced picture; nothing in common in the audio to measure ({0} s)',(x.b-x.a).toFixed(1))});
+      what:T('Neither the picture nor the audio confirm it; same offset as around it ({0})', dur(x.b-x.a))});
+    else hidden.push({a:x.a,b:x.b,cls:x.m,type:T('Picture only'),what:T('Synced picture; nothing in common in the audio to measure ({0})', dur(x.b-x.a))});
   }
   return {items:items.sort((x,y)=>x.a-y.a), hidden:hidden.sort((x,y)=>x.a-y.a)};
 }

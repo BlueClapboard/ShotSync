@@ -92,18 +92,13 @@ def sync_lanes(d: dict, T) -> tuple:
         pic.append((a, b, "diff", f"{tc(a)} – {tc(b)} · {T(DIFF_KINDS.get(k, k))}"))
     pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Range not confirmed')}") for a, b, m, _ in audio if m == "unverified"]
 
-    def validated(a, b):  # a clip in a segment whose audio the waveform validated (validatedClip in app.js)
-        mid = (a + b) / 2
-        seg = next((x for x in segs if x[0] <= mid <= x[1]), None)
-        return seg is not None and any(m == "waveform" and x0 < seg[1] and x1 > seg[0] for x0, x1, m, _ in audio)
-
     label = {"ok": "Source audio, validated by the waveform", "srcaudio": "Source audio, not validated by the waveform",
              "targetaudio": "Target audio"}  # fmt: skip
     aud, pos = [], 0.0
     for a, b, m, A in audio:
         if a - pos > 0.02:
             aud.append((pos, a, "targetaudio", T(label["targetaudio"])))
-        cls = "ok" if (m == "waveform" or validated(a, b)) else "srcaudio"
+        cls = "ok" if m == "waveform" else "srcaudio"  # each piece with its own colour
         aud.append((a, b, cls, f"{tc(a)} – {tc(b)} · {T(label[cls])} · {T('offset')} {A:.3f} s"))
         pos = max(pos, b)
     if D - pos > 0.02:
