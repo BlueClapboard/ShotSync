@@ -183,7 +183,7 @@ const ES={
  "empty = automatic name next to the target": "vacío = nombre automático junto al destino",
  "empty = folder named after the format next to the target": "vacío = carpeta con el nombre del formato junto al destino",
  "empty = next to the target": "vacío = junto al destino",
- "empty = the one of this pair of videos (<target>.analysis.<id>.json)": "vacío = el de esta pareja de vídeos (<destino>.analysis.<código>.json)",
+ "empty = the one of this pair of videos (<target>.shotsync\\analysis.<id>.json)": "vacío = el de esta pareja de vídeos (<destino>.shotsync\\analysis.<código>.json)",
  "{0} · analysis saved {1} (source: {2})": "{0} · análisis guardado {1} (origen: {2})",
  "enable": "activar",
  "Export": "Exportar",

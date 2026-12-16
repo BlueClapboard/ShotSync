@@ -42,7 +42,7 @@ function editorData(j){
 async function edLoadWave(which){
   const path = which==='source' ? (V.source||ED.data.source_path) : (V.target||ED.data.target_path);
   try{
-    const r=await fetch('/api/waveform?path='+encodeURIComponent(path));
+    const r=await fetch('/api/waveform?path='+encodeURIComponent(path)+'&target='+encodeURIComponent(V.target||ED.data.target_path||''));
     const buf=new Uint8Array(await r.arrayBuffer());
     if(buf.length) ED.wave[which]={peaks:buf, rate:+r.headers.get('X-Rate'), speed:+r.headers.get('X-Speed')};
   }catch(e){}

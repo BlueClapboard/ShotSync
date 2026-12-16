@@ -392,16 +392,16 @@ PEAKS = {}
 PEAKS_RATE = 100  # waveform points per second
 
 
-def waveform(path: str) -> tuple:
+def waveform(path: str, target: str = "") -> tuple:
     """Waveform of a video for the editor: the loudest point of every 10 ms (0-255, square root so that the
-    quiet parts are still seen), from the audio that the analysis keeps next to the video (nothing is
+    quiet parts are still seen), from the audio that the analysis keeps in the target's work folder (nothing is
     decoded or written). Returns (bytes, speed of that audio), or (b"", 0) if there is none."""
     import numpy as np
 
     from ..video.reader import cache_file
 
     p = Path(path)
-    cache = cache_file(p, ".measure_audio.npz")
+    cache = cache_file(p, ".measure_audio.npz", Path(target) if target else p)
     if not p.is_file() or not cache.is_file():
         return b"", 0.0
     key = (str(cache), cache.stat().st_mtime)
@@ -570,7 +570,7 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/thumb":
                 self._send(thumbnail(q["path"][0]), "image/jpeg")
             elif u.path == "/api/waveform":
-                data, speed = waveform(q["path"][0])
+                data, speed = waveform(q["path"][0], q.get("target", [""])[0])
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(len(data)))

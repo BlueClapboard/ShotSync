@@ -102,9 +102,43 @@ def fps_of(path: Path) -> float:
     return meta
 
 
-def cache_file(path: Path, suffix: str) -> Path:
-    """File where something computed from a video is kept for the next analyses (next to the video)."""
-    return path.with_name(path.name + suffix)
+def work_dir(target: Path) -> Path:
+    """'<target>.shotsync': the folder next to the target video where the program keeps what it computes from
+    the two videos (signatures, audio for measuring...) and the analyses. The outputs are not kept there."""
+    target = Path(target)
+    return target.with_name(target.stem + ".shotsync")
+
+
+def _cache_name(path: Path, target: Path) -> str:
+    """Name of a video's file in the work folder: its file name (a source with the same file name as the
+    target, in another folder, gets 'source.' in front)."""
+    if path.name == target.name and path.resolve() != target.resolve():
+        return "source." + path.name
+    return path.name
+
+
+def cache_file(path: Path, suffix: str, target: Path | None = None) -> Path:
+    """File to read what was computed from a video in an earlier analysis: in the target's work folder
+    (target: by default the target video of this run), or else the old place next to the video, if there is
+    one there. Without a target: next to the video. Writing always goes to the work folder: see cache_write."""
+    path = Path(path)
+    old = path.with_name(path.name + suffix)
+    target = Path(target) if target else state.run.target
+    if target is None:
+        return old
+    new = work_dir(target) / (_cache_name(path, target) + suffix)
+    return old if not new.exists() and old.exists() else new
+
+
+def cache_write(path: Path, suffix: str, target: Path | None = None) -> Path:
+    """File to keep what was computed from a video, in the target's work folder (created if needed)."""
+    path = Path(path)
+    target = Path(target) if target else state.run.target
+    if target is None:
+        return path.with_name(path.name + suffix)
+    folder = work_dir(target)
+    folder.mkdir(exist_ok=True)
+    return folder / (_cache_name(path, target) + suffix)
 
 
 def read_video(
@@ -208,7 +242,7 @@ def read_video(
         frames = _decode_with_resume(path, cmd, size, height, fps)
     try:
         log.info(_t("  saving cache of {0}...").format(path.name))
-        np.savez(cache, fps=fps, frames=frames)
+        np.savez(cache_write(path, ".signatures.ivtc.npz" if ivtc else ".signatures.npz"), fps=fps, frames=frames)
     except OSError:
         pass
     return Video(path, fps, frames)

@@ -112,6 +112,7 @@ def _duration(seconds: float) -> str:
 def run() -> None:
     """One complete run: analysis (or a saved analysis) and the requested outputs."""
     args = build_parser().parse_args()
+    state.run.target = Path(args.target)  # what is computed from the videos is kept in '<target>.shotsync'
     # no waveform: the audio is not measured; the source audio follows the picture offset
     args.no_audio = not args.waveform_sync
     # the master is built with the highest bit depth any output requests; each output is written with its own

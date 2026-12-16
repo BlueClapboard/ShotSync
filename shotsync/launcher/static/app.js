@@ -54,7 +54,7 @@ const CHOICE_NAMES={
 };
 const DIALOGS={source:'video',target:'video',analysis:'analysis',csv:'save:.csv',snapshots:'folder',
   mkv:'save:.mkv',audio:'save:.wav',project:'folder',subs_output:'folder',mkvmerge:'exe',sub:'sub',target_sub:'sub'};
-const NAME_HINTS={analysis:'empty = the one of this pair of videos (<target>.analysis.<id>.json)',project:'empty = folder named after the format next to the target',subs_output:'empty = next to the target',mkv:'empty = <target>.synced.mkv',audio:'empty = automatic name next to the target'};
+const NAME_HINTS={analysis:'empty = the one of this pair of videos (<target>.shotsync\\analysis.<id>.json)',project:'empty = folder named after the format next to the target',subs_output:'empty = next to the target',mkv:'empty = <target>.synced.mkv',audio:'empty = automatic name next to the target'};
 const TRACKS={source_track:'source',target_track:'target'};
 const NO_BITRATE=['wav','flac'];
 const WITH_PIP=['fcp7xml','fcpxml'];   // formats that describe the picture-in-picture

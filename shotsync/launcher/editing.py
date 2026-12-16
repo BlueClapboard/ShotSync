@@ -20,12 +20,13 @@ import numpy as np
 AUDIO = {}  # audio for measuring of each video (path, mtime) -> (samples 8 kHz, speed)
 
 
-def _measure_audio(path: str):
-    """The audio the analysis keeps next to a video (8 kHz, at the speed it was measured), or None."""
+def _measure_audio(path: str, target: str):
+    """The audio the analysis keeps of a video (8 kHz, at the speed it was measured), or None. target: the
+    target video, whose work folder keeps it."""
     from ..video.reader import cache_file
 
     p = Path(path)
-    cache = cache_file(p, ".measure_audio.npz")
+    cache = cache_file(p, ".measure_audio.npz", Path(target) if target else p)
     if not p.is_file() or not cache.is_file():
         return None
     key = (str(cache), cache.stat().st_mtime)
@@ -82,7 +83,7 @@ def audio_match(d: dict, source: str, target: str, start: float, end: float, A: 
     fits the whole clip, and their lowest and highest show whether the clip keeps one offset."""
     from ..audio.measure import measure_delay
 
-    xs, xt = _measure_audio(source), _measure_audio(target)
+    xs, xt = _measure_audio(source, target), _measure_audio(target, target)
     if xs is None or xt is None:
         return {"ok": False, "error": "no_audio"}
     (x_src, sp_src), (x_dst, _) = xs, xt
@@ -197,7 +198,7 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
     # a new one gets the level of the source audio repeated or skipped there
     old = d.get("splices", [])
     level = quiet = None
-    xs = _measure_audio(source) if source else None
+    xs = _measure_audio(source, d.get("target", {}).get("path", "")) if source else None
     joins = []
     for left, right in zip(clips, clips[1:]):
         D = right["A"] - left["A"]

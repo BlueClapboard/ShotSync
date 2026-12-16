@@ -14,7 +14,7 @@ from .. import events, state
 from ..i18n import _t
 from ..log import log, progress
 from ..utils import duration
-from ..video.reader import Video, cache_file
+from ..video.reader import Video, cache_file, cache_write
 from .extraction import extract_audio
 from .measure import _measure_one, envelope, measure_delay, measure_windows
 
@@ -279,7 +279,7 @@ MEASURE_SR = 8000  # sample rate of the audio used for measuring (see audio_engi
 
 
 def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray | None:
-    """The audio for measuring kept from an earlier analysis (next to the video, like the signatures), if it
+    """The audio for measuring kept from an earlier analysis (in the target's work folder, like the signatures), if it
     is newer than the video and has the same track, sample rate and speed, and was extracted keeping the
     audio on its timestamps (an older one may be shifted, see audio.extraction._audio_filters)."""
     cache = cache_file(Path(path), ".measure_audio.npz")
@@ -300,9 +300,9 @@ def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray |
 
 
 def _save_audio(path: Path, track: int, sr: int, speed: float, x: np.ndarray) -> None:
-    """Keeps the audio for measuring next to the video for the next analyses (see _cached_audio)."""
+    """Keeps the audio for measuring in the target's work folder for the next analyses (see _cached_audio)."""
     try:
-        np.savez(cache_file(Path(path), ".measure_audio.npz"), x=x, track=track, sr=sr, speed=speed, timing=2)
+        np.savez(cache_write(Path(path), ".measure_audio.npz"), x=x, track=track, sr=sr, speed=speed, timing=2)
     except OSError:
         pass
 

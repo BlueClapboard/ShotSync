@@ -203,9 +203,10 @@ def run_checks(synthetic: Path) -> list:
                      "-metadata:s:a:0", f"language={language}", str(dst)],
                     check=True,
                 )  # fmt: skip
-            cache = synthetic / f"{name}.mkv.signatures.npz"
-            if cache.exists() and not (folder / cache.name).exists():
-                (folder / cache.name).symlink_to(cache)
+            cache = synthetic / "target.shotsync" / f"{name}.mkv.signatures.npz"
+            (folder / "target.shotsync").mkdir(exist_ok=True)
+            if cache.exists() and not (folder / "target.shotsync" / cache.name).exists():
+                (folder / "target.shotsync" / cache.name).symlink_to(cache)
         return folder
 
     real_stereo = "pan=stereo|c0=c2|c1=0.6*c2+0.4*c0,aecho=0.8:0.5:23:0.3"

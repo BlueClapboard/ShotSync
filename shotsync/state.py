@@ -16,6 +16,7 @@ class RunState:
     audio_plan: list = field(default_factory=list)  # source audio segments (or video segments without audio)
     speed: float = 1.0  # speed factor from source to target
     temp_dir: Path | None = None  # temporary folder of this run
+    target: Path | None = None  # target video: its '<target>.shotsync' folder keeps what is computed (see video.reader.cache_file)
     splices: list = field(default_factory=list)  # source audio joins moved to a quiet point
     markers: list = field(default_factory=list)  # the user's markers (editor): {t, text, color}
     gap_gains: list = field(default_factory=list)  # level over the automatic one in a target audio range (editor): {t, gain_db}

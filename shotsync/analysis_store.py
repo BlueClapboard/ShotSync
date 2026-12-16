@@ -1,4 +1,5 @@
-"""Saving and loading the analysis ('<target>.analysis.<source id>.json', next to the target video).
+"""Saving and loading the analysis ('analysis.<source id>.json' in the '<target>.shotsync' folder, next to the
+target video).
 
 The name identifies the pair of videos: the same target can be analysed against several sources, each with its
 own analysis. The id comes from the name and size of the source video (moving the films to another folder does
@@ -46,24 +47,32 @@ def source_id(source: Path) -> str:
 
 
 def analysis_path(args: argparse.Namespace) -> Path:
-    """Where the analysis of this pair of videos is saved: '<target>.analysis.<source id>.json' next to the
-    target video."""
-    target = Path(args.target)
-    return target.with_name(f"{target.stem}.analysis.{source_id(args.source)}.json")
+    """Where the analysis of this pair of videos is saved: 'analysis.<source id>.json' in the target's work
+    folder ('<target>.shotsync', see video.reader.work_dir)."""
+    from .video.reader import work_dir
+
+    return work_dir(Path(args.target)) / f"analysis.{source_id(args.source)}.json"
 
 
 def find_saved(source: Path, target: Path) -> Path | None:
     """The saved analysis of this pair of videos, or None:
-    - the one with this pair's name;
+    - the one with this pair's name, in the target's work folder (or next to the target, where it was
+      saved before there was a work folder);
     - else one of this target whose source has the same size (the source video was renamed);
     - else the old single one of the target ('<target>.analysis.json'), only if it was made with this source
       (same name and size)."""
+    from .video.reader import work_dir
+
     source, target = Path(source), Path(target)
     if not source.is_file():
         return None
-    exact = target.with_name(f"{target.stem}.analysis.{source_id(source)}.json")
-    if exact.is_file():
-        return exact
+    sid = source_id(source)
+    folder = work_dir(target)
+    exact = folder / f"analysis.{sid}.json"
+    beside = target.with_name(f"{target.stem}.analysis.{sid}.json")
+    for p in (exact, beside):
+        if p.is_file():
+            return p
     size = source.stat().st_size
 
     def saved_source(p: Path):
@@ -72,8 +81,11 @@ def find_saved(source: Path, target: Path) -> Path | None:
         except (OSError, ValueError, AttributeError):
             return {}
 
-    for p in sorted(target.parent.glob(f"{glob_escape(target.stem)}.analysis.*.json")):
-        if p.name.endswith(".original.json") or p == exact:
+    others = sorted(folder.glob("analysis.*.json")) + sorted(
+        target.parent.glob(f"{glob_escape(target.stem)}.analysis.*.json")
+    )
+    for p in others:
+        if p.name.endswith(".original.json"):
             continue
         if saved_source(p).get("size") == size:
             return p
@@ -122,7 +134,7 @@ def save_analysis(
     target_gain: float,
     analyse_audio: bool,
 ) -> Path:
-    """Saves the analysis next to the target video, to generate outputs later without analysing again. Returns the path, or None if it could not be saved."""
+    """Saves the analysis in the target's work folder, to generate outputs later without analysing again. Returns the path, or None if it could not be saved."""
     json_path = analysis_path(args)
     try:  # the markers put in the editor stay when the films are analysed again
         previous = find_saved(args.source, args.target)
@@ -177,6 +189,7 @@ def save_analysis(
         markers=markers,
     )
     try:
+        json_path.parent.mkdir(exist_ok=True)
         json_path.write_text(
             json.dumps(data, ensure_ascii=False, indent=1, default=_to_json), encoding="utf-8"
         )

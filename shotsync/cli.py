@@ -339,7 +339,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const=Path("__DEFAULT__"),
         help=_t(
-            "do not analyse: use a previously saved analysis (each analysis is saved automatically next to the target as '<target>.analysis.<id>.json', the id identifying the source video) and directly generate the audio, subtitles, MKV or project. Without a name: the one of this pair of videos"
+            "do not analyse: use a previously saved analysis (each analysis is saved automatically as 'analysis.<id>.json' in the '<target>.shotsync' folder next to the target, the id identifying the source video) and directly generate the audio, subtitles, MKV or project. Without a name: the one of this pair of videos"
         ),
     )
     p.add_argument(

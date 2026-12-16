@@ -413,9 +413,9 @@ def _clearly_different(
 
 def _detail_changes(v: Video) -> np.ndarray:
     """How much the detail signature changes from each frame to the previous one (0 where either is black).
-    It is kept next to the video, like the signatures, for the next analyses: it is used again only if it is
+    It is kept in the target's work folder, like the signatures, for the next analyses: it is used again only if it is
     newer than the video and was computed with the same frames, active area and detail settings."""
-    from .reader import cache_file
+    from .reader import cache_file, cache_write
 
     N, val = len(v), v.valid
     settings = np.array([*v.frames.shape, *v.trim, *DETAIL_SIZE, DETAIL_BLUR], np.float64)
@@ -438,7 +438,7 @@ def _detail_changes(v: Video) -> np.ndarray:
     cd[1:] = np.where(both, cd[1:], 0)
     if cache is not None:
         try:
-            np.savez(cache, cd=cd, settings=settings)
+            np.savez(cache_write(Path(path), ".detail_changes.npz"), cd=cd, settings=settings)
         except OSError:
             pass
     return cd
