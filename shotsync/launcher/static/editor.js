@@ -163,7 +163,13 @@ function edPicture(g, r){
     if(!on(a,b)) return;
     const x0=edX(a), x1=edX(b);
     if(D.segments_edited[i]){ g.fillStyle='#f2f2f2'; g.fillRect(x0, r.y, Math.max(x1-x0,1), 3); }
-    const label=`${i+1}`;   // the number only: the offset in its tooltip and when it is selected
+    // its number and how far its audio is from its picture (the source audio clip that covers most of it);
+    // the picture offset itself in its tooltip and when it is selected
+    let best=null, most=0;
+    for(const [ca,cb,,A] of D.audio){ const o=Math.min(b,cb)-Math.max(a,ca); if(o>most){ most=o; best=A; } }
+    const d=best==null ? null : (best-off)*1000;
+    const full=d==null ? `${i+1}` : `${i+1} · ${T('audio')} ${Math.abs(d)<0.05 ? '0 ms' : `${d>0?'+':'−'}${Math.abs(d).toFixed(1)} ms`}`;
+    const label=x1-x0>g.measureText(full).width+10 ? full : `${i+1}`;
     if(x1-x0>g.measureText(label).width+10){ g.fillStyle='#ffffff'; g.fillText(label, Math.max(x0, ED_LABEL)+6, r.y+r.h/2); }
   });
 }
@@ -232,15 +238,6 @@ function edSourceAudio(g, r){
     // the source audio of this clip: target time t is source time (t - A), in the timeline of its audio
     if(w){ const k=D.audio_speed/(w.speed||D.audio_speed); edWave(g, r, w, Math.max(a,ED.a), Math.min(b,ED.b), t=>(t-A)*k, 'rgba(230,240,235,.72)', D.audio_gain[i]); }
     g.fillStyle='rgba(0,0,0,.45)'; g.fillRect(x0, r.y, 1, r.h);   // the edges of each clip
-    // over each part of the clip: how far its audio is from the picture of the segment under it
-    for(const [s0,s1,off] of D.segments){
-      const p0=Math.max(a,s0,ED.a), p1=Math.min(b,s1,ED.b); if(p1<=p0) continue;
-      const d=(A-off)*1000, txt=Math.abs(d)<0.05 ? '0 ms' : `${d>0?'+':'−'}${Math.abs(d).toFixed(1)} ms`;
-      const tw=g.measureText(txt).width, q0=Math.max(edX(p0), ED_LABEL);
-      if(edX(p1)-q0<tw+14) continue;
-      g.fillStyle='rgba(21,23,27,.72)'; edRound(g, q0+4, r.y+5, tw+10, 17, 3); g.fill();
-      g.fillStyle='#ffffff'; g.fillText(txt, q0+9, r.y+13.5);
-    }
   }
   if(D.duration-pos>0.02 && pos<ED.b){ g.fillStyle=ED_COLORS.targetaudio; g.fillRect(edX(pos), r.y, edX(D.duration)-edX(pos), r.h); }
   if(!w){ g.fillStyle='#9aa1ad'; g.fillText(T('No saved audio to draw the waveform (analyse again).'), ED_LABEL+10, r.y+r.h-10); }
