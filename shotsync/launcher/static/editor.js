@@ -344,15 +344,6 @@ function edSourceAudio(g, r){
       g.fillStyle='rgba(239,90,82,.7)'; g.fillRect(q0, c.y, Math.max(q1-q0,1), 3);
     }
     if(D.audio_edited[i]){ g.fillStyle='#f2f2f2'; g.fillRect(x0+1, r.y+1.5, Math.max(x1-x0-2,1), 2); }
-    // the fades set in the editor: the part of the clip under the line from the edge is dark, as in Premiere
-    const [fi, fo]=D.audio_fades[i]||[];
-    const fadeShape=(xe, xf)=>{   // xe: the edge, xf: where the fade ends
-      if(Math.abs(xf-xe)<1) return;
-      g.fillStyle='rgba(0,0,0,.42)'; g.beginPath(); g.moveTo(xe, c.y); g.lineTo(xf, c.y); g.lineTo(xe, c.y+c.h); g.closePath(); g.fill();
-      g.strokeStyle='rgba(255,255,255,.85)'; g.lineWidth=1.2; g.beginPath(); g.moveTo(xe, c.y+c.h-1); g.lineTo(xf, c.y+1); g.stroke();
-    };
-    if(fi) fadeShape(x0, Math.min(x1, edX(a+fi/1000)));
-    if(fo) fadeShape(x1, Math.max(x0, edX(b-fo/1000)));
     if(ED.hoverClip===i || (ED.sel && ED.sel.kind==='clip' && edSelIndex()===i) || (ED.drag && ED.drag.kind==='fade' && ED.drag.i===i)){
       for(const [hx] of edFadeHandles(i)){ g.fillStyle='#d9d9d9'; g.fillRect(hx-4, c.y+2, 8, 8); g.strokeStyle='#111'; g.lineWidth=1; g.strokeRect(hx-3.5, c.y+2.5, 7, 7); }
     }
@@ -360,7 +351,40 @@ function edSourceAudio(g, r){
     if(w){ const k=D.audio_speed/(w.speed||D.audio_speed); edWave(g, cr, w, Math.max(a,ED.a), Math.min(b,ED.b), t=>(t-A)*k, 'rgba(230,240,235,.72)', gain); }
   }
   if(D.duration-pos>0.02 && pos<ED.b) targetPart(pos, D.duration);
+  edCrossfades(g, r, clips);
   if(!w){ g.fillStyle='#9aa1ad'; g.fillText(T('No saved audio to draw the waveform (analyse again).'), ED_LABEL+10, r.y+r.h-10); }
+}
+// the crossfades of A1, as they sound (the export and the player): at each cut, a box with the curve of the
+// clip that goes out (cosine) and of the one that comes in (sine), constant power as in Premiere. The ones set
+// in the editor: the fade out before the cut, the fade in after it; the usual ones start at the cut (10 ms
+// between source clips, 80 ms with the target audio) and are drawn fainter.
+function edCrossfades(g, r, clips){
+  const D=ED.data, cuts=[], f=1e-3;
+  for(let k=0;k<clips.length;k++){
+    const [[a,b,,A],i]=clips[k], prev=clips[k-1], next=clips[k+1];
+    const fades=D.audio_fades[i]||[];
+    if(prev && Math.abs(prev[0][1]-a)<f){
+      const pf=D.audio_fades[prev[1]]||[], same=Math.abs(prev[0][3]-A)<1e-6 && D.audio_gain[prev[1]]===D.audio_gain[i];
+      if(!same || pf[1]!=null || fades[0]!=null) cuts.push([a, pf[1], fades[0], false]);
+    }else if(a>0.02) cuts.push([a, null, fades[0], true]);
+    if(!(next && Math.abs(next[0][0]-b)<f) && D.duration-b>0.02) cuts.push([b, fades[1], null, true]);
+  }
+  for(const [t, fo, fi, target] of cuts){
+    const user=fo!=null || fi!=null;
+    const t0=user ? t-(fo||0)/1000 : t, t1=user ? t+(fi||0)/1000 : t+(target?0.08:0.01);
+    if(t1<ED.a || t0>ED.b) continue;
+    let x0=edX(t0), x1=edX(t1); if(x1-x0<3){ const m=(x0+x1)/2; x0=m-1.5; x1=m+1.5; }
+    const y0=r.y+ED_STRIP+1, h=r.h-ED_STRIP-3;
+    g.fillStyle=user?'rgba(20,20,28,.55)':'rgba(20,20,28,.35)'; g.fillRect(x0, y0, x1-x0, h);
+    g.strokeStyle=user?'rgba(255,255,255,.85)':'rgba(255,255,255,.45)'; g.lineWidth=1; g.strokeRect(Math.round(x0)+0.5, y0+0.5, Math.max(Math.round(x1-x0)-1,1), h-1);
+    if(x1-x0<8) continue;
+    g.lineWidth=1.3;
+    for(const out of [true, false]){
+      g.strokeStyle=out?'rgba(255,190,120,.95)':'rgba(140,220,255,.95)'; g.beginPath();
+      for(let x=x0; x<=x1; x++){ const k=(x-x0)/(x1-x0)*Math.PI/2, v=out?Math.cos(k):Math.sin(k), y=y0+h-2-v*(h-4); if(x===x0) g.moveTo(x,y); else g.lineTo(x,y); }
+      g.stroke();
+    }
+  }
 }
 function edTargetAudio(g, r){
   const D=ED.data, w=ED.wave.target, name=(V.target||D.target_path||'').split(/[\\/]/).pop();

@@ -559,19 +559,21 @@ def build_audio(
             f_dst if (blocks[i][2] is None or blocks[i + 1][2] is None) else f_short
             for i in range(len(blocks) - 1)
         ] + [0]
-        # the crossfades set in the editor: the end of the clip on the left or the start of the one on the
-        # right (the longer one if both have one)
+        # the crossfades set in the editor: the fade out of the clip on the left goes before the cut (inside
+        # that clip) and the fade in of the one on the right after it (inside that one); with both, the
+        # crossfade covers the two. The cut moves to where the crossfade starts (the clip on the right plays
+        # from there, at its own offset), so a crossfade always starts at a cut.
         for i in range(len(blocks) - 1):
-            set_ms = [
-                v
-                for v in (
-                    getattr(clip_of[i], "fade_out", None) if clip_of[i] is not None else None,
-                    getattr(clip_of[i + 1], "fade_in", None) if clip_of[i + 1] is not None else None,
-                )
-                if v is not None
-            ]
-            if set_ms:
-                fades[i] = int(max(set_ms) / 1000 * sr)
+            fo = getattr(clip_of[i], "fade_out", None) if clip_of[i] is not None else None
+            fi = getattr(clip_of[i + 1], "fade_in", None) if clip_of[i + 1] is not None else None
+            if fo is None and fi is None:
+                continue
+            n_out = min(int(float(fo or 0) / 1000 * sr), blocks[i][1] - blocks[i][0] - 1)
+            n_in = int(float(fi or 0) / 1000 * sr)
+            if blocks[i][1] == blocks[i + 1][0] and n_out > 0:
+                blocks[i][1] -= n_out
+                blocks[i + 1][0] -= n_out
+            fades[i] = max(0, n_out) + n_in
         CHUNK = sr * 30
         slope = None
         import time
@@ -592,8 +594,10 @@ def build_audio(
                     data = read_source(t0, t1 + extra, A) * gains[i]
                 if slope is not None and t0 == start and fade_in:
                     n = min(fade_in, len(data), len(slope))
-                    up = (0.5 - 0.5 * np.cos(np.linspace(0, np.pi, n)))[:, None]  # soft fade
-                    data[:n] = slope[:n] * (1 - up) + data[:n] * up
+                    # constant power (as Premiere): the one that goes out by the cosine, the one that comes in by the
+                    # sine (the sum keeps its loudness when the two are different sounds)
+                    ang = np.linspace(0, np.pi / 2, n)[:, None]
+                    data[:n] = slope[:n] * np.cos(ang) + data[:n] * np.sin(ang)
                 enc.stdin.write(np.clip(data[: t1 - t0], -(2**31), 2**31 - 1).astype(np.int32).tobytes())
                 if t1 == end:
                     slope = data[t1 - t0 :]

@@ -226,12 +226,17 @@ def export_project(
         bodies = [[] for _ in range(used)]
         result = []
         for j, (start, end, src, nm, g, *exact) in enumerate(chunks, 1):
-            if transitions and transitions[j - 1]:  # a crossfade set in the editor, from this cut on
-                n_tr = max(1, min(int(round(transitions[j - 1] / 1000 * fps)), end - start))
+            if transitions and transitions[j - 1]:  # a crossfade set in the editor, around this cut
+                fo_ms, fi_ms = transitions[j - 1]
+                n_out = min(int(round(fo_ms / 1000 * fps)), start)
+                n_in = min(int(round(fi_ms / 1000 * fps)), end - start)
+                if n_out + n_in == 0:
+                    n_in = 1
+                align = "start" if not n_out else "end" if not n_in else "center"
                 for k in range(used):
                     bodies[k].append(
-                        f"<transitionitem>{rate}<start>{start}</start><end>{start + n_tr}</end>"
-                        "<alignment>start</alignment><effect><name>Cross Fade (+3dB)</name>"
+                        f"<transitionitem>{rate}<start>{start - n_out}</start><end>{start + n_in}</end>"
+                        f"<alignment>{align}</alignment><effect><name>Cross Fade (+3dB)</name>"
                         "<effectid>KGAudioTransCrossFade3dB</effectid><effectcategory>audiotransition</effectcategory>"
                         "<effecttype>transition</effecttype><mediatype>audio</mediatype></effect></transitionitem>"
                     )
@@ -485,10 +490,11 @@ def export_project(
     )
     # A2: the source audio by segments, linked to its video
     # crossfades set in the editor between two source clips that touch: an audio transition at that cut
+    # (the fade out of the clip on the left goes before the cut, the fade in of the one on the right after it)
     transitions = [None]
     for j in range(1, len(chunks)):
-        ms = [v for v in (chunk_fades[j - 1][1], chunk_fades[j][0]) if v]
-        transitions.append(max(ms) if ms and chunks[j - 1][1] == chunks[j][0] else None)
+        fo, fi = chunk_fades[j - 1][1] or 0, chunk_fades[j][0] or 0
+        transitions.append((fo, fi) if (fo or fi) and chunks[j - 1][1] == chunks[j][0] else None)
     src_members = add_audio(
         "f_ant", source_audio_file, source_audio_frames, c_src, chunks, SOURCE, ids=src_ids, extra=src_links,
         transitions=transitions,

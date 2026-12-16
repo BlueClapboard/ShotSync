@@ -78,31 +78,56 @@ def _escape(path: str) -> str:
 
 
 def _blocks(d: dict, total: float) -> list:
-    """The plan of the synced audio over the whole target, like the export: [start, end, A, gain dB] with A
-    the offset of the source audio (None: no source audio) and the level set in the editor (for a target
-    audio range, the correction over the automatic level)."""
-    clips = [(g["start"], g["end"], g["A"], float(g.get("gain_db") or 0.0)) for g in d.get("audio", [])]
+    """The plan of the synced audio over the whole target, like the export: [start, end, A, gain dB, fade in,
+    fade out] with A the offset of the source audio (None: no source audio), the level set in the editor (for
+    a target audio range, the correction over the automatic level) and the fades set in the editor (ms, None:
+    the usual crossfade)."""
+    clips = [(g["start"], g["end"], g["A"], float(g.get("gain_db") or 0.0), g.get("fade_in"), g.get("fade_out"),
+              bool(g.get("cut"))) for g in d.get("audio", [])]  # fmt: skip
     if not clips:  # an analysis without audio: the picture offset of each segment
-        clips = [(s["target_start"], s["target_end"], s["offset_seconds"], 0.0) for s in d.get("segments", [])]
+        clips = [(s["target_start"], s["target_end"], s["offset_seconds"], 0.0, None, None, False) for s in d.get("segments", [])]
     out, pos = [], 0.0
-    for a, b, A, g in sorted(clips):
+    for a, b, A, g, fi, fo, cut in sorted(clips, key=lambda c: c[0]):
         a, b = max(a, pos), min(b, total)
         if b <= a:
             continue
         if a > pos + 1e-6:
-            out.append([pos, a, None, 0.0])
+            out.append([pos, a, None, 0.0, None, None])
         last = out[-1] if out else None
-        if last and last[2] is not None and abs(last[2] - A) < 1e-6 and abs(last[1] - a) < 1e-6 and last[3] == g:
-            last[1] = b
+        if (last and last[2] is not None and abs(last[2] - A) < 1e-6 and abs(last[1] - a) < 1e-6 and last[3] == g
+                and not cut and last[5] is None and fi is None):  # fmt: skip
+            last[1], last[5] = b, fo
         else:
-            out.append([a, b, A, g])
+            out.append([a, b, A, g, fi, fo])
         pos = b
     if total > pos + 1e-6:
-        out.append([pos, total, None, 0.0])
+        out.append([pos, total, None, 0.0, None, None])
     for x in out:  # the editor's corrections of the target audio ranges
         if x[2] is None:
             x[3] = sum(float(e["gain_db"]) for e in d.get("gap_gains", []) if x[0] <= float(e["t"]) < x[1])
     return out
+
+
+CROSSFADE, TARGET_FADE = 0.010, 0.080  # the usual crossfades of the export (s): between source clips, with the target audio
+
+
+def _crossfades(blocks: list) -> list:
+    """Where each crossfade goes, like the export: per block, how long its crossfade with the next one is (s).
+    The fade out set in the editor goes before the cut and the fade in after it: the cut moves back to where
+    the crossfade starts (changes the blocks)."""
+    out = []
+    for i in range(len(blocks) - 1):
+        L, R = blocks[i], blocks[i + 1]
+        fo, fi = L[5], R[4]
+        if fo is None and fi is None:
+            out.append(TARGET_FADE if L[2] is None or R[2] is None else CROSSFADE)
+            continue
+        n_out = min(float(fo or 0) / 1000, max(0.0, L[1] - L[0] - 0.01))
+        if n_out > 0:
+            L[1] -= n_out
+            R[0] -= n_out
+        out.append(n_out + float(fi or 0) / 1000)
+    return out + [0.0]
 
 
 CLIP_CEILING = 10 ** (-1.0 / 20)  # the loudest a sample may get when a level is raised (like the export)
@@ -146,7 +171,7 @@ def raised_peaks(d: dict, source: str, target: str) -> dict:
     track_t = min(int(options.get("target_track") or 0), len(info_t["audio"]) - 1)
     gain = float(d.get("target_gain") or 1.0)
     out = {}
-    for a, b, A, g_db in _blocks(d, total):
+    for a, b, A, g_db, _fi, _fo in _blocks(d, total):
         vol = 10 ** (g_db / 20)
         if A is None and track_t >= 0 and gain * vol > 1.0:
             out[(a, b)] = _peak(target, info_t["audio"][track_t][0], a, b - a)
@@ -239,18 +264,27 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
     t = max(0.0, min(t, total - 0.5))
     lines, labels, end = [], [], None
 
-    def piece(a, b, body):
-        n = int(round(b * SR)) - int(round(a * SR))  # exact sample counts: no drift between the pieces
+    xin = []  # per piece: the samples of its crossfade with the one before (0: a cut)
+
+    def piece(a, b, body, ext=0.0, xf=0):
+        # exact sample counts: no drift between the pieces; ext: what it goes on after b, for the crossfade
+        n = int(round(b * SR)) - int(round(a * SR)) + int(round(ext * SR))
         label = f"[p{len(labels)}]"
         labels.append(label)
+        xin.append(min(xf, int(round(b * SR)) - int(round(a * SR))))  # not longer than this piece
         lines.append(f"{body}apad,atrim=end_sample={n},asetpts=PTS-STARTPTS{label}")
 
-    def silence(a, b):
-        piece(a, b, f"anullsrc=r={SR}:cl={layout},aformat=sample_fmts=fltp,")
+    def silence(a, b, ext=0.0, xf=0):
+        piece(a, b, f"anullsrc=r={SR}:cl={layout},aformat=sample_fmts=fltp,", ext, xf)
 
-    for a, b, A, g_db in _blocks(d, total):
+    blocks = _blocks(d, total)
+    keys = [(x[0], x[1]) for x in blocks]  # (the peaks are kept by the ranges before the crossfades move them)
+    fades = _crossfades(blocks)
+    for k, (a, b, A, g_db, _fi, _fo) in enumerate(blocks):
         vol = 10 ** (g_db / 20)
-        peak = (peaks or {}).get((a, b))  # a range raised over its original level: not above -1 dBFS
+        peak = (peaks or {}).get(keys[k])  # a range raised over its original level: not above -1 dBFS
+        ext = fades[k]  # the crossfade with the next block: this one goes on under it
+        xf = 0 if not labels else int(round(fades[k - 1] * SR))
         if A is None:
             vol = _no_clip(gain * vol, peak) / gain
         else:
@@ -263,29 +297,39 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
             break
         if A is None:
             if silent_gaps or not info_t["audio"] or mute[1]:
-                silence(a, b)
+                silence(a, b, ext, xf)
             else:
                 idx_t = info_t["audio"][max(track_t, 0)][0]
                 piece(a, b, f"amovie={tgt}:s={idx_t}:sp={max(a - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
-                            f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + 0.5:.6f},"
+                            f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + ext + 0.5:.6f},"
                             f"asetpts=PTS-{info_t['start'] + a:.6f}/TB,{TIMING},"
-                            f"{fmt},volume={gain * vol:.6f},")  # fmt: skip
+                            f"{fmt},volume={gain * vol:.6f},", ext, xf)  # fmt: skip
             continue
         if mute[0]:  # the source audio muted (the editor's M or S)
-            silence(a, b)
+            silence(a, b, ext, xf)
             continue
         s0 = (a - A) / speed  # source time at target time a
         if s0 < 0:  # before the start of the source: silence
             cut = min(b, a - s0 * speed)
-            silence(a, cut)
-            a, s0 = cut, 0.0
+            silence(a, cut, ext if cut >= b else 0.0, xf)
+            a, s0, xf = cut, 0.0, 0
             if b <= a:
                 continue
         piece(a, b, f"amovie={src}:s={idx_s}:sp={max(s0 - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
-                    f"atrim=start={info_s['start'] + s0:.6f}:duration={(b - a) / speed + 0.5:.6f},"
+                    f"atrim=start={info_s['start'] + s0:.6f}:duration={(b - a + ext) / speed + 0.5:.6f},"
                     f"asetpts=PTS-{info_s['start'] + s0:.6f}/TB,{TIMING},{tempo}{fmt},"
-                    + (f"volume={vol:.6f}," if abs(vol - 1) > 1e-9 else ""))  # fmt: skip
-    lines.append(f"{''.join(labels)}concat=n={len(labels)}:v=0:a=1[out1]")
+                    + (f"volume={vol:.6f}," if abs(vol - 1) > 1e-9 else ""), ext, xf)  # fmt: skip
+    # the pieces one after the other; where there is a crossfade, the one before (which goes on under it) goes
+    # out by the cosine and the next one comes in by the sine (constant power, as Premiere and the export)
+    cur = labels[0]
+    for k in range(1, len(labels)):
+        out = f"[j{k}]"
+        if xin[k] > 0:
+            lines.append(f"{cur}{labels[k]}acrossfade=ns={xin[k]}:o=1:c1=qsin:c2=qsin{out}")
+        else:
+            lines.append(f"{cur}{labels[k]}concat=n=2:v=0:a=1{out}")
+        cur = out
+    lines.append(f"{cur}anull[out1]")
     video = (f"movie={tgt}:s={info_t['video'][0]}:sp={max(t - 3, 0):.3f}:format_opts=analyzeduration=5000000,"
              f"trim=start={info_t['start'] + t:.6f}" + (f":end={info_t['start'] + end:.6f}" if end else "")
              + ",setpts=PTS-STARTPTS[out0]")  # fmt: skip
