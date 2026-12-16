@@ -10,6 +10,10 @@ const ED_BLADE="<g transform='rotate(45 12 12)'><path d='M3.2 6.5h17.6c.5 0 .9.4
 const edSvgCursor=(svg, x, y, fallback)=>`url("data:image/svg+xml,${encodeURIComponent(svg)}") ${x} ${y}, ${fallback}`;
 const ED_CUT_CURSOR=edSvgCursor(`<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><svg x='7' y='2' width='18' height='18' viewBox='0 0 24 24'>${ED_BLADE}</svg></svg>`, 16, 21, 'crosshair');
 const ED_TRIM_CURSOR=edSvgCursor(`<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><g transform='translate(16 16) scale(.62) translate(-16 -16)' fill='none' stroke-linecap='round' stroke-linejoin='round'><path stroke='#111' stroke-width='5' d='M14 8v16M18 8v16M11 16H4m0 0 3-3m-3 3 3 3M21 16h7m0 0-3-3m3 3-3 3'/><path stroke='#fff' stroke-width='2.4' d='M14 8v16M18 8v16M11 16H4m0 0 3-3m-3 3 3 3M21 16h7m0 0-3-3m3 3-3 3'/></g></svg>`, 16, 16, 'ew-resize');
+const edCursorSvg=(paths, x, y, fallback)=>edSvgCursor(`<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><g transform='translate(16 16) scale(.62) translate(-16 -16)' fill='none' stroke-linecap='round' stroke-linejoin='round'><path stroke='#111' stroke-width='5' d='${paths}'/><path stroke='${'#fff'}' stroke-width='2.4' d='${paths}'/></g></svg>`, x, y, fallback);
+const ED_RIPPLE_CURSOR=edSvgCursor(`<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><g transform='translate(16 16) scale(.62) translate(-16 -16)' fill='none' stroke-linecap='round' stroke-linejoin='round'><path stroke='#111' stroke-width='5' d='M14 7v18M14 7h-4M14 25h-4M18 16h9m0 0-3-3m3 3-3 3'/><path stroke='#f2c94c' stroke-width='2.4' d='M14 7v18M14 7h-4M14 25h-4M18 16h9m0 0-3-3m3 3-3 3'/></g></svg>`, 16, 16, 'ew-resize');
+const ED_SLIP_CURSOR=edCursorSvg('M9 7v18M23 7v18M12 16h8m-8 0 2.5-2.5M12 16l2.5 2.5M20 16l-2.5-2.5M20 16l-2.5 2.5', 16, 16, 'col-resize');
+const ED_TRACK_CURSOR=edCursorSvg('M6 10h7M6 16h7M6 22h7M17 9l7 7-7 7', 16, 16, 'e-resize');
 const ED_MARKER_COLORS=['#f2c94c','#e46a6a','#5fc48a','#5aa2ff','#c084fc','#f0f0f0'];
 // the timeline, as in Premiere: the tools on the left; then the headers of the tracks (lock, name, eye or
 // mute / solo) and the tracks: the Sync bar under the ruler, V2 the source picture (its segments), V1 the
@@ -92,6 +96,7 @@ function edDraw(){
   edLines(g, rows);
   edMarkers(g, rows, W);
   edPlayhead(g, rows);
+  edDragLabel(g);
   edInfo();
   edZoombar();
 }
@@ -379,6 +384,11 @@ function edSelRange(){
   return s.kind==='segment' ? D.segments[i].slice(0,2) : D.audio[i].slice(0,2);
 }
 function edSelection(g, rows){
+  if(ED.trackSel && !ED.drag){   // the track select tool: what it would move
+    const r=rows[ED.trackSel.row], items=ED.trackSel.row==='picture'?ED.data.segments:ED.data.audio;
+    g.fillStyle='rgba(255,255,255,.14)';
+    for(const i of ED.trackSel.idx){ const [a,b]=items[i]; edRound(g, edX(a)+1, r.y+2, Math.max(edX(b)-edX(a)-2,2), r.h-4, 3); g.fill(); }
+  }
   const range=edSelRange(); if(!range) return;
   const r=(ED.sel.kind==='segment' || ED.sel.track==='picture')?rows.picture:rows.source;
   const x0=edX(range[0]), x1=edX(range[1]);
@@ -387,7 +397,9 @@ function edSelection(g, rows){
   // the edge under the mouse, ready to be dragged
 }
 function edEdgeLine(g, rows){
-  const e=ED.drag && ED.drag.edge ? ED.drag.edge : ED.edge; if(!e) return;
+  const d=ED.drag;
+  const e = d && d.kind==='edge' ? {track:d.row==='picture'?'picture':'audio', t:edSpan(d.row, d.i)[d.side==='start'?0:1]} : d ? null : ED.edge;
+  if(!e) return;
   const r=e.track==='picture'?rows.picture:rows.source, x=Math.round(edX(e.t))+0.5;
   g.fillStyle='#ffffff'; g.fillRect(x-1.5, r.y-3, 3, r.h+6);
 }
@@ -433,6 +445,164 @@ function edZoom(f, around){
 function edPan(dt){
   const D=ED.data, span=ED.b-ED.a; let a=Math.max(0, Math.min(D.duration-span, ED.a+dt)); ED.a=a; ED.b=a+span; edDraw();
 }
+// --- editing with the mouse (P2): moving clips, trimming their edges (normal, rolling with Ctrl, ripple with
+// the ripple tool) and slipping what plays inside them. Every move of the mouse starts again from the model
+// as it was when the drag began, so going back undoes what the drag had overwritten.
+function edRowAt(y){ const r=edRows(); for(const k of ['picture','source']) if(y>=r[k].y && y<r[k].y+r[k].h) return k; return null; }
+function edItemsFrom(row, t){   // the items of a track that start at t or later
+  const D=ED.data, items=row==='picture'?D.segments:D.audio, f=0.5/D.fps;
+  return items.map((x,i)=>[x[0],i]).filter(([a])=>a>=t-f).map(([,i])=>i);
+}
+function edSpan(row, i){ const it=(row==='picture'?ED.data.segments:ED.data.audio)[i]; return [it[0], it[1]]; }
+function edObjs(row, idx){ return idx.flatMap(i=>row==='picture' ? [ED.model.segments[i]] : ED.groups[i].frags); }
+function edRestore(base){ ED.model=JSON.parse(base); edDerive(); }
+function edDragStart(x, y){
+  const row=edRowAt(y); if(!row) return null;
+  const base=edSnapshot(), t=edT(x), common={x, a:ED.a, moved:false, base, row};
+  if(edLocked(row)){ if(['select','track','ripple','slip'].includes(ED.tool) && edItemAt(x,y)) toast(T('The track is locked.')); return null; }
+  if(ED.tool==='track'){ const idx=edItemsFrom(row, t); return idx.length ? {...common, kind:'move', idx} : null; }
+  if(ED.tool==='select' || ED.tool==='ripple'){
+    const edge=edEdgeAt(x, y);
+    if(edge){
+      const i = row==='picture' ? ED.model.segments.indexOf(edge.obj) : edGroupIndex(edge.obj);
+      return {...common, kind:'edge', side:edge.side, i, t0:edge.t, ripple:ED.tool==='ripple'};
+    }
+  }
+  const it=edItemAt(x, y); if(!it || (it.kind!=='segment' && it.kind!=='clip')) return null;
+  const i = it.kind==='segment' ? ED.model.segments.indexOf(it.obj) : edGroupIndex(it.obj);
+  if(ED.tool==='select') return {...common, kind:'move', idx:[i]};
+  if(ED.tool==='slip') return {...common, kind:'slip', idx:[i]};
+  return null;
+}
+function edDragTo(d, x, e){
+  edRestore(d.base);
+  const before=new Map([...ED.model.segments, ...ED.model.audio].map(o=>[o, JSON.stringify(o)]));
+  if(d.kind==='move') edMoveTo(d, x);
+  else if(d.kind==='slip') edSlipTo(d, x);
+  else if(d.kind==='edge') edEdgeTo(d, x, e.ctrlKey||e.metaKey);
+  for(const [o,j] of before) if((ED.model.segments.includes(o) || ED.model.audio.includes(o)) && JSON.stringify(o)!==j) o.edited=true;   // only what changed
+  edDerive();
+  edCanvas().style.cursor = d.kind==='edge' ? (d.ripple ? ED_RIPPLE_CURSOR : ED_TRIM_CURSOR) : d.kind==='slip' ? ED_SLIP_CURSOR : 'default';
+  edDraw();
+}
+// how much a drag moved, as the label next to the mouse shows it
+function edDeltaText(row, dt, what){
+  const D=ED.data, sign=dt>0?'+':dt<0?'−':'±', a=Math.abs(dt);
+  const v = row==='picture' ? T('{0} fr.', Math.round(a*D.fps)) : a<1 ? `${(a*1000).toFixed(1)} ms` : `${a.toFixed(3)} s`;
+  return (what?T(what)+' ':'')+sign+v;
+}
+function edDragLabel(g){
+  const d=ED.drag; if(!d || !d.moved || !d.label || !ED.mouse) return;
+  g.font='11px "Segoe UI", system-ui, sans-serif'; g.textBaseline='middle';
+  const w=g.measureText(d.label).width+12, x=Math.min(ED.mouse.x+14, edCanvas().clientWidth-w-10), y=Math.max(2, ED.mouse.y-30);
+  edRound(g, x, y, w, 20, 4); g.fillStyle='rgba(12,12,12,.9)'; g.fill(); g.strokeStyle='#2d8ceb'; g.lineWidth=1; g.stroke();
+  g.fillStyle='#ffffff'; g.fillText(d.label, x+6, y+10.5);
+}
+// a move snaps one of the edges of what moves to the cuts, the playhead or the markers (when snap is on)
+function edSnapMove(dt, spans, row, idx){
+  if(!ED.snap) return dt;
+  const D=ED.data, cands=[ED.pos, ...ED.model.markers.map(m=>m.t)], px=edWidth()/(ED.b-ED.a);
+  D.segments.forEach(([a,b],i)=>{ if(!(row==='picture' && idx.includes(i))) cands.push(a,b); });
+  D.audio.forEach(([a,b],i)=>{ if(!(row==='source' && idx.includes(i))) cands.push(a,b); });
+  let best=null;
+  for(const [a,b] of spans) for(const e of [a,b]) for(const c of cands){ const dd=Math.abs((e+dt-c)*px); if(dd<=8 && (!best || dd<best.d)) best={d:dd, dt:c-e}; }
+  return best ? best.dt : dt;
+}
+// items moved by dt (their place and what plays in them; the picture by whole frames)
+function edShiftItems(row, idx, dt){
+  const D=ED.data, M=ED.model;
+  if(row==='picture'){ const k=Math.round(dt*D.fps); for(const s of idx.map(i=>M.segments[i])) s.offset_frames+=k; }
+  else for(const x of edObjs(row, idx)){ x.start+=dt; x.end+=dt; x.A+=dt; }
+}
+// what is moved over another item covers it, as in Premiere: the other one is cut back, split or removed
+function edOverwrite(row, keep, a, b){
+  const D=ED.data, M=ED.model, fps=D.fps;
+  if(row==='picture'){
+    const n0=Math.round(a*fps), n1=Math.round(b*fps)-1, r=D.raw.ratio, aOf=(s,n)=>Math.round((n-s.offset_frames)/r);
+    for(const s of [...M.segments]){
+      if(keep.includes(s)) continue;
+      const s0=edN(s,s.a0), s1=edN(s,s.a1);
+      if(s1<n0 || s0>n1) continue;
+      if(s0>=n0 && s1<=n1){ M.segments.splice(M.segments.indexOf(s),1); continue; }
+      if(s0<n0 && s1>n1){ const right=JSON.parse(JSON.stringify(s)); let a0=aOf(right,n1+1); while(edN(right,a0)<=n1) a0++; right.a0=Math.min(right.a1,a0); right.edited=true; M.segments.push(right); }
+      if(s0<n0){ let a1=aOf(s,n0-1); while(edN(s,a1)>=n0) a1--; s.a1=Math.max(s.a0,a1); }
+      else{ let a0=aOf(s,n1+1); while(edN(s,a0)<=n1) a0++; s.a0=Math.min(s.a1,a0); }
+    }
+  }else{
+    for(const x of [...M.audio]){
+      if(keep.includes(x) || x.end<=a+1e-9 || x.start>=b-1e-9) continue;
+      if(x.start>=a-1e-9 && x.end<=b+1e-9){ M.audio.splice(M.audio.indexOf(x),1); continue; }
+      if(x.start<a && x.end>b){ M.audio.push({...x, start:b, cut:true, edited:true}); x.end=a; continue; }
+      if(x.start<a) x.end=a; else{ x.start=b; x.cut=true; }
+    }
+  }
+}
+// nothing beyond the end of the film (after a ripple)
+function edClampFilm(row){
+  const D=ED.data, M=ED.model;
+  if(row==='picture'){
+    const last=D.raw.target_frames-1, r=D.raw.ratio;
+    for(const s of [...M.segments]){ if(edN(s,s.a0)>last){ M.segments.splice(M.segments.indexOf(s),1); continue; }
+      while(s.a1>s.a0 && edN(s,s.a1)>last) s.a1--; }
+  }else for(const x of [...M.audio]){ if(x.start>=D.duration-1e-6) M.audio.splice(M.audio.indexOf(x),1); else if(x.end>D.duration) x.end=D.duration; }
+}
+function edMoveTo(d, x){
+  const D=ED.data, spans=d.idx.map(i=>edSpan(d.row,i));
+  const s0=Math.min(...spans.map(s=>s[0])), s1=Math.max(...spans.map(s=>s[1]));
+  const clamp=v=>Math.max(-s0, Math.min(D.duration-s1, v));
+  let dt=clamp(edSnapMove(clamp(edT(x)-edT(d.x)), spans, d.row, d.idx));
+  dt = d.row==='picture' ? Math.round(dt*D.fps)/D.fps : Math.round(dt*1000)/1000;
+  dt=clamp(dt);
+  const objs=edObjs(d.row, d.idx);
+  edShiftItems(d.row, d.idx, dt);
+  for(const [a,b] of spans) edOverwrite(d.row, objs, a+dt, b+dt);
+  ED.sel={kind:d.row==='picture'?'segment':'clip', obj:objs[0]};
+  d.label=edDeltaText(d.row, dt);
+}
+function edSlipTo(d, x){
+  const D=ED.data, R=D.raw, i=d.idx[0];
+  let dt=edT(x)-edT(d.x);
+  if(d.row==='picture'){
+    const s=ED.model.segments[i], r=R.ratio; let k=Math.round(dt*D.fps/r);
+    k=Math.max(s.a1-(R.source_frames-1), Math.min(s.a0, k));
+    s.a0-=k; s.a1-=k; s.offset_frames+=k*r; dt=k*r/D.fps;
+    ED.sel={kind:'segment', obj:s};
+  }else{
+    dt=Math.round(dt*1000)/1000;
+    for(const f of ED.groups[i].frags) f.A+=dt;
+    ED.sel={kind:'clip', obj:ED.groups[i].frags[0]};
+  }
+  d.label=edDeltaText(d.row, dt, 'Slip');
+}
+function edEdgeTo(d, x, roll){
+  const row=d.row, track=row==='picture'?'picture':'audio';
+  const objAt=(i,side)=> row==='picture' ? ED.model.segments[i] : (side==='end' ? ED.groups[i].frags[ED.groups[i].frags.length-1] : ED.groups[i].frags[0]);
+  const t=edSnap(edT(x), {obj:objAt(d.i, d.side)});
+  if(!d.ripple) edMoveEdgeOnly({track, side:d.side, obj:objAt(d.i, d.side)}, t, roll);
+  else edRipple(row, d.i, d.side, t, objAt);
+  edDerive();
+  const now=edSpan(row, d.i)[d.side==='start'?0:1];
+  ED.sel={kind:row==='picture'?'segment':'clip', obj:objAt(d.i,'start')};
+  d.label=(d.ripple?T('Ripple')+' ':roll?T('Roll')+' ':'')+edDeltaText(row, now-d.t0).replace(/^([+−±])/, '$1');
+}
+// a ripple edit: the edge moves and everything after it on the track moves with it, so no gap opens or closes
+function edRipple(row, i, side, t, objAt){
+  const track=row==='picture'?'picture':'audio', span=edSpan(row, i), later=edItemsFrom(row, span[1]).filter(j=>j!==i);
+  if(side==='end'){
+    const d=t-span[1];
+    if(d>0) edShiftItems(row, later, d);   // room first, then the edge
+    edMoveEdgeOnly({track, side:'end', obj:objAt(i,'end')}, t, false);
+    edDerive();
+    const actual=edSpan(row, i)[1]-span[1];
+    if(Math.abs(actual-Math.max(d,0))>1e-6) edShiftItems(row, later, actual-Math.max(d,0));
+  }else{
+    const d=t-span[0];
+    if(d>0){ edMoveEdgeOnly({track, side:'start', obj:objAt(i,'start')}, t, false); edDerive(); const actual=edSpan(row, i)[0]-span[0]; edShiftItems(row, [i, ...later], -actual); }
+    else{ edShiftItems(row, [i, ...later], -d); edDerive(); edMoveEdgeOnly({track, side:'start', obj:objAt(i,'start')}, span[0], false); }
+  }
+  edClampFilm(row);
+}
+
 // the playhead follows the mouse on the ruler (the viewer is asked for the picture at most every 80 ms)
 let ED_SCRUB_T=0;
 function edScrub(x){
@@ -497,9 +667,7 @@ function edSetup(){
     if(e.offsetY<edRows().picture.y){ ED.drag={x:e.offsetX, a:ED.a, moved:true, scrub:true}; edScrub(e.offsetX); return; }
     if(ED.tool==='hand' || ED.tool==='zoom'){ ED.drag={x:e.offsetX, a:ED.a, moved:false, tool:ED.tool}; return; }
     if(ED.tool==='cut'){ ED.drag={x:e.offsetX, a:ED.a, moved:false, cut:true}; return; }
-    let edge=edEdgeAt(e.offsetX, e.offsetY);
-    if(edge && edLocked(edge.track==='picture'?'picture':'source')) edge=null;
-    ED.drag={x:e.offsetX, a:ED.a, moved:false, edge, before: edge ? edSnapshot() : null};
+    ED.drag=edDragStart(e.offsetX, e.offsetY) || {x:e.offsetX, a:ED.a, moved:false};
   });
   window.addEventListener('mousemove', e=>{
     if(!ED.on || !ED.data) return;
@@ -509,7 +677,8 @@ function edSetup(){
       if(ED.drag.scrub){ edScrub(x); }
       else if(ED.drag.tool==='zoom'){}
       else if(ED.drag.moved && ED.drag.marker){ ED.drag.marker.t=Math.max(0, Math.min(ED.data.duration, edSnap(edT(x), {obj:null}))); edDraw(); c.style.cursor='ew-resize'; }
-      else if(ED.drag.moved && ED.drag.edge){ edMoveEdge(ED.drag.edge, edSnap(edT(x), ED.drag.edge)); c.style.cursor=ED_TRIM_CURSOR; }
+      else if(ED.drag.moved && ED.drag.kind){ edDragTo(ED.drag, x, e); }
+      else if(ED.drag.kind){}
       else if(ED.drag.moved){ const span=ED.b-ED.a; let a=ED.drag.a-dx/edWidth()*span; a=Math.max(0,Math.min(ED.data.duration-span,a)); ED.a=a; ED.b=a+span; c.style.cursor='grabbing'; }
     }
     ED.mouse={x, y};
@@ -537,10 +706,9 @@ function edSetup(){
       if(tg) edDo(()=>{ ED.sel={kind:tg.kind, obj:tg.obj}; const r=edSplitAt(tg.kind, tg.obj, tg.t); return r; });
       return;
     }
-    if(d.edge){
-      if(d.moved && JSON.stringify(d.before)!==JSON.stringify(edSnapshot())){ ED.undo.push(d.before); ED.redo=[]; edChanged(); }
-      else if(d.moved) edDraw();
-      if(d.moved) return;
+    if(d.kind && d.moved){
+      if(edSnapshot()!==d.base){ ED.undo.push(d.base); ED.redo=[]; edChanged(); } else edDraw();
+      return;
     }
     if(d.moved) return;
     const rect=c.getBoundingClientRect(), x=e.clientX-rect.left, y=e.clientY-rect.top;
@@ -823,13 +991,13 @@ function edMoveEdge(edge, t){
   edge.t = items[k][edge.side==='start'?0:1];
   edDraw();
 }
-function edMoveEdgeOnly(edge, t){
+function edMoveEdgeOnly(edge, t, rollOk=true){
   const D=ED.data, fps=D.fps, R=D.raw, M=ED.model;
   if(edge.track==='picture'){
     const s=edge.obj, i=M.segments.indexOf(s), prev=M.segments[i-1], next=M.segments[i+1];
     const r=R.ratio, aOf=(seg,n)=>Math.round((n - seg.offset_frames)/r);
     if(edge.side==='start'){
-      const roll = prev && edN(prev,prev.a1)+1===edN(s,s.a0);
+      const roll = rollOk && prev && edN(prev,prev.a1)+1===edN(s,s.a0);
       let a=aOf(s, Math.round(t*fps));
       const lo = roll ? edN(prev,prev.a0) : (prev? edN(prev,prev.a1) : -1);
       while(edN(s,a)<=lo) a++;
@@ -837,7 +1005,7 @@ function edMoveEdgeOnly(edge, t){
       s.a0=a;
       if(roll){ let b=aOf(prev, edN(s,a)-1); while(edN(prev,b)>=edN(s,a)) b--; prev.a1=Math.max(prev.a0, b); }
     }else{
-      const roll = next && edN(s,s.a1)+1===edN(next,next.a0);
+      const roll = rollOk && next && edN(s,s.a1)+1===edN(next,next.a0);
       let a=aOf(s, Math.round(t*fps)-1);
       const hi = roll ? edN(next,next.a1) : (next? edN(next,next.a0) : R.target_frames);
       while(edN(s,a)>=hi) a--;
@@ -855,12 +1023,12 @@ function edMoveEdgeOnly(edge, t){
     const setEnd=(X,v)=>{ for(const x of [...X.frags]) if(x.start>=v-1e-9 && x!==first(X)) M.audio.splice(M.audio.indexOf(x),1);
       const y=[...X.frags].reverse().find(x=>M.audio.includes(x) && x.start<v-1e-9) || first(X); y.end=v; return y; };
     if(edge.side==='start'){
-      const roll = P && Math.abs(last(P).end-first(G).start)<1e-6;
+      const roll = rollOk && P && Math.abs(last(P).end-first(G).start)<1e-6;
       const v=Math.max(roll ? first(P).start+f : (P?last(P).end:0), Math.min(last(G).end-f, t));
       edge.obj=setStart(G, v);
       if(roll) setEnd(P, v);
     }else{
-      const roll = N && Math.abs(first(N).start-last(G).end)<1e-6;
+      const roll = rollOk && N && Math.abs(first(N).start-last(G).end)<1e-6;
       const v=Math.min(roll ? last(N).end-f : (N?first(N).start:D.duration), Math.max(first(G).start+f, t));
       edge.obj=setEnd(G, v);
       if(roll) setStart(N, v);
@@ -948,14 +1116,17 @@ function edCursor(){
   const c=edCanvas(), m=ED.mouse;
   if(!m || !ED.data){ c.style.cursor='default'; return; }
   const inside=edInside(m.x, m.y);
-  const tracks=inside && m.y>=edRows().picture.y;
-  ED.edge = tracks && ED.tool==='select' ? edEdgeAt(m.x, m.y) : null;
+  const tracks=inside && m.y>=edRows().picture.y, row=edRowAt(m.y);
+  ED.edge = tracks && (ED.tool==='select' || ED.tool==='ripple') ? edEdgeAt(m.x, m.y) : null;
+  ED.trackSel = tracks && ED.tool==='track' && row && !edLocked(row) ? {row, idx:edItemsFrom(row, edT(m.x))} : null;
   if(ED.edge && edLocked(ED.edge.track==='picture'?'picture':'source')) ED.edge=null;
   ED.cutAt = tracks && ED.tool==='cut' ? edCutTarget(m.x, m.y) : null;
   if(ED.cutAt && edLocked(ED.cutAt.kind==='segment'?'picture':'source')) ED.cutAt=null;
   const hd=edHeaderAt(m.x, m.y);
   c.style.cursor = hd && hd.what ? 'pointer' : edMarkerAt(m.x, m.y) ? 'pointer' : !tracks ? 'default'
-    : ED.edge ? ED_TRIM_CURSOR : ED.tool==='cut' ? ED_CUT_CURSOR : ED.tool==='hand' ? (ED.drag?'grabbing':'grab') : ED.tool==='zoom' ? 'zoom-in' : 'default';
+    : ED.edge ? (ED.tool==='ripple' ? ED_RIPPLE_CURSOR : ED_TRIM_CURSOR) : ED.tool==='cut' ? ED_CUT_CURSOR : ED.tool==='hand' ? (ED.drag?'grabbing':'grab')
+    : ED.tool==='zoom' ? 'zoom-in' : ED.tool==='track' ? (ED.trackSel && ED.trackSel.idx.length ? ED_TRACK_CURSOR : 'default')
+    : ED.tool==='slip' && row && edItemAt(m.x, m.y) ? ED_SLIP_CURSOR : 'default';
 }
 // next or previous item of the same track (Tab / Shift+Tab)
 function edNextItem(dir){
@@ -1193,6 +1364,9 @@ document.addEventListener('keydown', e=>{
   else if(!ctrl && k==='c') edSetTool('cut');
   else if(!ctrl && k==='v') edSetTool('select');
   else if(!ctrl && k==='h') edSetTool('hand');
+  else if(!ctrl && k==='a') edSetTool('track');
+  else if(!ctrl && k==='b') edSetTool('ripple');
+  else if(!ctrl && k==='y') edSetTool('slip');
   else if(!ctrl && k==='z') edSetTool('zoom');
   else if(!ctrl && e.key==='\\'){ ED.a=0; ED.b=ED.data.duration; edDraw(); }
   else if(!ctrl && k==='m') edAddMarker();
