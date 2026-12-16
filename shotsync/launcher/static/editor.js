@@ -165,12 +165,12 @@ function edHoverText(x, y){
     return T('No segment');
   }
   if(y>=rows.source.y && y<rows.source.y+rows.source.h){
-    const LBL={ok:'Source audio, validated by the waveform', srcaudio:'Source audio, not validated by the waveform'};
+    const LBL={waveform:'Source audio, validated by the waveform', image:'Source audio, validated by the picture', unverified:'Source audio, not validated'};
     const i=D.audio.findIndex(([a,b])=>inside(a,b));
     if(i<0) return T('Target audio');
     const [a,b,m,A]=D.audio[i], p=(D.audio_parts[i]||[]).find(([p0,p1])=>inside(p0,p1));
-    const cls=p ? 'srcaudio' : 'ok';   // each part with its own colour: what the waveform validated or not
-    return `${tc(a)} – ${tc(b)} · ${T(LBL[cls])} · ${T('offset')} ${A.toFixed(3)} s`+(p?` · ${tc(p[0])} – ${tc(p[1])}: ${T(p[2]==='unverified'?'Range not confirmed':'Picture only')}`:'');
+    const how=p ? (p[2]==='unverified' ? 'unverified' : 'image') : 'waveform';   // validated by the waveform, by the picture or not
+    return `${tc(a)} – ${tc(b)} · ${T(LBL[how])} · ${T('offset')} ${A.toFixed(3)} s`+(p?` · ${tc(p[0])} – ${tc(p[1])}: ${T(p[2]==='unverified'?'Range not confirmed':'Picture only')}`:'');
   }
   return '';
 }
@@ -201,11 +201,11 @@ function edSourceAudio(g, r){
     if(a-pos>0.02 && !(a<ED.a || pos>ED.b)){ g.fillStyle=ED_COLORS.targetaudio; g.fillRect(edX(pos), r.y, edX(a)-edX(pos), r.h); }
     pos=Math.max(pos,b);
     if(b<ED.a || a>ED.b) continue;
-    // each piece of the clip with its own colour: green what the waveform validated, dark green what not
+    // each piece of the clip with its own colour: green what the waveform or the picture validated, dark green what not
     const x0=edX(a), x1=edX(b);
     for(const f of ED.groups[i].frags){
       const q0=edX(f.start), q1=edX(f.end); if(q1<ED_LABEL || q0>ED_LABEL+edWidth()) continue;
-      g.fillStyle = f.measured==='waveform' ? ED_COLORS.ok : ED_COLORS.srcaudio;
+      g.fillStyle = f.measured==='unverified' ? ED_COLORS.srcaudio : ED_COLORS.ok;
       g.fillRect(q0, r.y, Math.max(q1-q0,1), r.h);
       if(f.measured==='unverified'){ g.fillStyle='rgba(184,74,74,.55)'; g.fillRect(q0, r.y, Math.max(q1-q0,1), 4); }
     }

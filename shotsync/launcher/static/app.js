@@ -336,7 +336,8 @@ function joined(list){
   return out;
 }
 // audio lane: where the source audio goes (validated by the waveform or not) and where the target audio stays
-const MEASURED={waveform:['ok','Source audio, validated by the waveform'], image:['srcaudio','Source audio, not validated by the waveform'], unverified:['srcaudio','Source audio, not validated by the waveform']};
+// the source audio is validated by the waveform or by the picture (synced picture: its audio is taken as valid)
+const MEASURED={waveform:['ok','Source audio, validated by the waveform'], image:['ok','Source audio, validated by the picture'], unverified:['srcaudio','Source audio, not validated']};
 // each sync segment as a thin frame over the picture and audio lanes (the lanes look as always underneath):
 // the final segments, or while analysing the ones known so far
 // three ways to see the bar (remembered): sync (as always), segments (each segment as a block, numbered,
@@ -392,12 +393,12 @@ function renderTimeline(){
       let pos=0; const parts=[];
       for(const [a,b,m,A] of [...MODEL.audio].sort((x,y)=>x[0]-y[0])){
         if(MODEL.audioFinal && a-pos>0.02) parts.push([pos,a,'targetaudio',null]);
-        const cls=(MEASURED[m]||['ok',m])[0];   // each piece with its own colour: validated by the waveform or not
+        const cls=(MEASURED[m]||['ok',m])[0];   // each piece with its own colour: validated (waveform or picture) or not
         parts.push([a,b,cls,Math.round(A*1000)]);
         pos=Math.max(pos,b);
       }
       if(MODEL.audioFinal && D-pos>0.02) parts.push([pos,D,'targetaudio',null]);
-      const LABEL={ok:'Source audio, validated by the waveform', srcaudio:'Source audio, not validated by the waveform', targetaudio:'Target audio'};
+      const LABEL={ok:'Source audio, validated', srcaudio:'Source audio, not validated', targetaudio:'Target audio'};
       for(const [a,b,cls,A] of joined(parts))
         aud+=bar(cls,a,b,`${tc(a)} – ${tc(b)} · ${T(LABEL[cls]||cls)}`+(A==null?'':` · ${T('offset')} ${(A/1000).toFixed(3)} s`));
     }

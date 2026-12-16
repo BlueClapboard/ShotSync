@@ -61,6 +61,8 @@ TEXTS_ES = {
     "Range not confirmed": "Tramo sin confirmar",
     "Source audio, validated by the waveform": "Audio del origen, validado por forma de onda",
     "Source audio, not validated by the waveform": "Audio del origen, sin validar por forma de onda",
+    "Source audio, validated": "Audio del origen, validado",
+    "Source audio, not validated": "Audio del origen, sin validar",
     "Target audio": "Audio del destino",
     "Back 10 s (←)": "Atrás 10 s (←)",
     "Previous frame (,)": "Fotograma anterior (,)",
@@ -92,13 +94,13 @@ def sync_lanes(d: dict, T) -> tuple:
         pic.append((a, b, "diff", f"{tc(a)} – {tc(b)} · {T(DIFF_KINDS.get(k, k))}"))
     pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Range not confirmed')}") for a, b, m, _ in audio if m == "unverified"]
 
-    label = {"ok": "Source audio, validated by the waveform", "srcaudio": "Source audio, not validated by the waveform",
+    label = {"ok": "Source audio, validated", "srcaudio": "Source audio, not validated",
              "targetaudio": "Target audio"}  # fmt: skip
     aud, pos = [], 0.0
     for a, b, m, A in audio:
         if a - pos > 0.02:
             aud.append((pos, a, "targetaudio", T(label["targetaudio"])))
-        cls = "ok" if m == "waveform" else "srcaudio"  # each piece with its own colour
+        cls = "srcaudio" if m == "unverified" else "ok"  # validated by the waveform or the picture, or not
         aud.append((a, b, cls, f"{tc(a)} – {tc(b)} · {T(label[cls])} · {T('offset')} {A:.3f} s"))
         pos = max(pos, b)
     if D - pos > 0.02:
