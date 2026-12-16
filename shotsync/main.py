@@ -58,6 +58,14 @@ from .video.shots import detect_shots
 from .video.timing import FILM_RATES, forced_speed, global_anchors, time_scale
 
 
+def chosen_subs(text: str | None):
+    """--mkv-subs / --srt-subs: which subtitles (ids s<n>, f<n>, t<n>) are wanted. Not given: all of them."""
+    if text is None:
+        return lambda _id: True
+    wanted = {x.strip().lower() for x in text.split(",") if x.strip()}
+    return lambda sub_id: sub_id in wanted
+
+
 def temp_dir(args: argparse.Namespace) -> Path:
     """Temporary folder next to the output (same drive), deleted automatically at the end."""
     if state.run.temp_dir is None:
@@ -743,27 +751,39 @@ def run() -> None:
         args.subs = True  # the MKV and the project carry the synced subtitles
     if args.subs:
         log.info(_t("\nSyncing subtitles..."))
+        # the separate files (--subs-output, or --subs alone) and the MKV each take the subtitles chosen for
+        # them (--srt-subs, --mkv-subs; all of them if not given); the project takes all of them
+        srt_folder = None
         if args.subs_output is not None:
-            folder = (
+            srt_folder = (
                 args.target.resolve().parent if args.subs_output == "__DEFAULT__" else Path(args.subs_output)
             )
-            folder.mkdir(parents=True, exist_ok=True)
+            srt_folder.mkdir(parents=True, exist_ok=True)
         elif args.wants_subs:
-            folder = (args.mkv or args.final_audio or args.audio or args.target).resolve().parent
-        else:
-            folder = temp_dir(args)
+            srt_folder = (args.mkv or args.final_audio or args.audio or args.target).resolve().parent
+        in_srt, in_mkv = chosen_subs(args.srt_subs), chosen_subs(args.mkv_subs)
+
+        def folder_of(sub_id: str):
+            if srt_folder is not None and in_srt(sub_id):
+                return srt_folder
+            if (args.mkv and in_mkv(sub_id)) or args.project is not None:
+                return temp_dir(args)
+            return None
+
         subs = sync_subtitles(
             segments,
             source,
             target,
-            folder,
+            srt_folder or temp_dir(args),
             f"{args.target.stem}.synced",
             internal=not args.external_subs_only,
             external=args.sub,
             already_synced=args.target_sub,
+            folder_of=folder_of,
         )
         if not subs:
-            log.info(_t("  there are no text subtitles to sync"))
+            chosen = args.srt_subs is not None or args.mkv_subs is not None
+            log.info(_t("  no subtitles were chosen") if chosen else _t("  there are no text subtitles to sync"))
     if args.project is not None:
         log.info(
             _t("\nCreating the project ({0})...").format(PROJECT_FORMATS[args.project_format][2])
@@ -868,7 +888,7 @@ def run() -> None:
             )
     if args.mkv:
         log.info(_t("\nCreating the final MKV..."))
-        create_mkv(args.mkv, target, mkv_audio, args, subs)
+        create_mkv(args.mkv, target, mkv_audio, args, [s for s in subs if chosen_subs(args.mkv_subs)(s[1]["id"])])
         log.info(_t("Final MKV: {0}").format(args.mkv))
     if state.run.temp_dir is not None:
         log.info(_t("Deleting temporary files..."))

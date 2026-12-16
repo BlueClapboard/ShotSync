@@ -6,9 +6,9 @@ let OPTS={}, ORDER=[], V={}, PROGRAM='', PYTHON='python', INFO={source:null,targ
 
 // --- where each option is shown
 const EXPORTS=[
-  {d:'mkv', title:'Synced MKV', opts:['mkv','codec_mkv','bitrate_mkv','bits_mkv','mkvmerge']},
+  {d:'mkv', title:'Synced MKV', opts:['mkv','mkv_subs','codec_mkv','bitrate_mkv','bits_mkv','mkvmerge']},
   {d:'audio', title:'Synced audio', opts:['audio','codec','bitrate','bits']},
-  {d:'subs_output', title:'Synced subtitles', opts:['subs_output']},
+  {d:'subs_output', title:'Synced subtitles', opts:['subs_output','srt_subs']},
   {d:'project', title:'Project for editing applications', opts:['project','project_format','project_no_media','project_source_video','project_source_container','project_target_video','project_target_container','project_gpu','project_gpu_quality','project_audio_format','project_hz','project_bits','project_bitrate','project_pip_size','project_pip_corner']},
 ];
 const TABS=[
@@ -28,7 +28,7 @@ const LABELS={source:'Source version',target:'Target version',source_track:'Sour
   splice_max:'Splice unmatched ranges up to (s)',splice_search:'Search for silence to splice (s)',
   silent_gaps:'Silent unmatched ranges',target_fade:'Crossfade with the target audio (ms)',crossfade:'Crossfade between segments (ms)',
   mkv:'File name',audio:'File name',subs_output:'Folder',codec:'Audio codec',bitrate:'Audio bitrate',codec_mkv:'Audio codec',bitrate_mkv:'Audio bitrate',bits_mkv:'Bit depth',
-  bits:'Bit depth',mkvmerge:'mkvmerge path',
+  bits:'Bit depth',mkvmerge:'mkvmerge path',mkv_subs:'Subtitles to include',srt_subs:'Subtitles to export',
   subs:'Sync the source embedded subtitles',sub:'Source external subtitles',target_sub:'Subtitles already matching the target',
   external_subs_only:'External subtitles only',project_format:'Project format',project:'Folder',project_no_media:'Do not generate the media (project only)',project_source_video:'Source video',project_source_container:'Source container',project_target_video:'Target video',project_target_container:'Target container',project_gpu:'GPU',project_gpu_quality:'GPU quality',
   project_audio_format:'Audio format',project_hz:'Sample rate',project_bits:'Bit depth',project_bitrate:'AAC bitrate',project_pip_size:'Source size (% of width)',project_pip_corner:'Source corner',
@@ -122,6 +122,7 @@ function renderControl(d){
   const o=OPTS[d], el=$('c_'+d); if(!o || !el) return;
   const c=kindOf(o), v=V[d]; let h='';
   const pick = DIALOGS[d] ? `<button data-pick="${d}" aria-label="${esc(T('Choose'))}">…</button>` : '';
+  if(SUB_LISTS[d]){ el.innerHTML=subListHTML(SUB_LISTS[d]); return; }
   if(d==='pitch'){   // under the Export title: the choice alone, marked when it is not the usual one
     h=`<div class="line${v!==o.default?' changed':''}" title="${esc(o.help)}">${selectHTML(d, v)}</div>`;
   } else if(c==='pos'){
@@ -162,12 +163,43 @@ function renderControl(d){
   el.innerHTML=h;
 }
 function cardNote(d){   // next to the add button on the video cards
-  if(d==='sub'){   // the embedded subtitles, the other way round from --external-subs-only: ticked = synced too
+  if(d==='sub'){   // the embedded subtitles: which ones go into each output is chosen in its options
     const n=INFO.source && INFO.source.text_subs;
     if(INFO.source && !n) return T('no embedded text subtitles');
-    return `<label><input type="checkbox" data-inv="external_subs_only" ${V.external_subs_only?'':'checked'}> ${n?T('The embedded ones ({0} text)', n):T('The embedded ones')}</label>`;
+    return n ? T('{0} embedded (text) · chosen in each output', n) : T('embedded ones · chosen in each output');
   }
   return T('already synced with the target');
+}
+// subtitles that go into the MKV and into the separate files: one list each, all of them ticked unless
+// unticked (V.subs_off keeps the unticked ones by a key that does not change when files are added or removed:
+// 's:<n>' embedded track, 'f:<path>' external file, 't:<path>' file already synced with the target)
+const SUB_LISTS={mkv_subs:'mkv', srt_subs:'srt'};
+function subItems(){
+  const out=[];
+  for(const s of ((INFO.source&&INFO.source.sub_tracks)||[]))
+    out.push({key:'s:'+s.n, id:'s'+s.n, text:s.text, label:[T('Track {0}', s.n), s.language, s.title?'«'+s.title+'»':'', s.forced?T('forced'):'', String(s.codec).toUpperCase()].filter(Boolean).join(' · ')});
+  const files=(d,c,extra)=>V[d].map(x=>splitSub(x)).filter(([p])=>p.trim()).forEach(([p,lang,forced],i)=>
+    out.push({key:c+':'+p, id:c+(i+1), text:true, label:[T('File'), p.split(/[\\/]/).pop(), lang, forced?T('forced'):'', extra].filter(Boolean).join(' · ')}));
+  files('sub','f',''); files('target_sub','t',T('already synced'));
+  return out;
+}
+function subListHTML(which){
+  const items=subItems(), off=V.subs_off[which]||[];
+  if(!items.length) return `<div class="note">${T('The source has no subtitles and none have been added.')}</div>`;
+  return items.map(it=>it.text
+    ? `<label class="line subpick"><input type="checkbox" data-subsel="${which}" data-key="${esc(it.key)}" ${off.includes(it.key)?'':'checked'}> ${esc(it.label)}</label>`
+    : `<div class="line subpick off" title="${esc(T('Convert them to SRT with OCR first (e.g. Subtitle Edit).'))}"><input type="checkbox" disabled> ${esc(it.label)} <span class="note">(${T('picture: cannot be synced')})</span></div>`
+  ).join('') + `<div class="help">${esc(T(which==='mkv'?'The target\'s own subtitles always stay in the MKV.':'Saved as separate SRT/ASS files.'))}</div>`;
+}
+// the ones ticked, as the program's list (s<n>, f<n>, t<n>); null when all are ticked (nothing to add)
+function subChoice(which){
+  const items=subItems().filter(it=>it.text), off=V.subs_off[which]||[];
+  const on=items.filter(it=>!off.includes(it.key));
+  return on.length===items.length ? null : on.map(it=>it.id).join(',');
+}
+function subCount(which){
+  const items=subItems().filter(it=>it.text), off=V.subs_off[which]||[];
+  return items.length ? T('{0} of {1} subtitles', items.filter(it=>!off.includes(it.key)).length, items.length) : '';
 }
 function splitSub(x){
   const m=/^(.*?)(?::([a-zA-Z]{2,3}))?(?::(forced))?$/i.exec(x)||[];
@@ -184,9 +216,9 @@ function setValue(d, val){
 let OPTIONS_CARD=null;   // export card whose options window is open
 function exportSummary(d){
   switch(d){
-    case 'mkv': return `${String(V.codec_mkv||'').toUpperCase()}`+(NO_BITRATE.includes(V.codec_mkv)?` ${V.bits_mkv} bits`:(V.bitrate_mkv&&V.bitrate_mkv.on?` ${V.bitrate_mkv.val}`:''));
+    case 'mkv': return `${String(V.codec_mkv||'').toUpperCase()}`+(NO_BITRATE.includes(V.codec_mkv)?` ${V.bits_mkv} bits`:(V.bitrate_mkv&&V.bitrate_mkv.on?` ${V.bitrate_mkv.val}`:''))+(subCount('mkv')?' · '+subCount('mkv'):'');
     case 'audio': return `${String(V.codec||'').toUpperCase()}`+(NO_BITRATE.includes(V.codec)?` ${V.bits} bits`:(V.bitrate&&V.bitrate.on?` ${V.bitrate.val}`:''));
-    case 'subs_output': return V.external_subs_only ? T('SRT · external subtitles') : T('SRT · embedded and external subtitles');
+    case 'subs_output': return 'SRT' + (subCount('srt')?' · '+subCount('srt'):'');
     case 'project': return T((PROJECT_FORMATS[V.project_format]||V.project_format||'').split(' (')[0]) + ' · ' + T(V.project_no_media?'project only':'with its media');
   }
   return '';
@@ -234,7 +266,7 @@ function renderTabs(){
 function advancedChanged(){ return TABS.flatMap(t=>t[1]).concat(tabOptions(TABS.length)).some(d=>OPTS[d] && isUsed(d)); }
 
 // --- command
-const OUTPUTS=['mkv','audio','subs_output','project','subs','sub','target_sub','external_subs_only','analysis','analysis_only'];
+const OUTPUTS=['mkv','audio','subs_output','project','subs','sub','target_sub','external_subs_only','analysis','analysis_only','mkv_subs','srt_subs'];
 function q(s){ s=String(s);   // quoted, trailing backslashes are doubled (otherwise a trailing backslash would escape the quote)
   return /[\s"&|<>^]/.test(s)||s==='' ? '"'+s.replace(/"/g,'\\"').replace(/(\\+)$/,'$1$1')+'"' : s; }
 function selectedExports(){ return EXPORTS.filter(e=>OPTS[e.d] && V[e.d].on).map(e=>e.d); }
@@ -249,7 +281,7 @@ function build(mode){
     const o=OPTS[d]; if(o.positional || !isActive(d) || !isUsed(d)) continue;
     if(mode==='analyse' && OUTPUTS.includes(d)) continue;
     if(unused.has(d)) continue;
-    if(d==='analysis' || d==='analysis_only') continue;
+    if(d==='analysis' || d==='analysis_only' || SUB_LISTS[d]) continue;
     const v=V[d];
     switch(kindOf(o)){
       case 'bool': args.push(o.flag); break;
@@ -258,6 +290,10 @@ function build(mode){
       case 'named': args.push(o.flag); if(String(v.val).trim()) args.push(String(v.val).trim()); break;
       case 'list': for(const x of v){ if(splitSub(x)[0].trim()) args.push(o.flag, x); } break;
     }
+  }
+  for(const d in SUB_LISTS){   // the subtitles chosen for the MKV and the separate files (all: nothing added)
+    if(!OPTS[d] || !chosen.includes(d==='mkv_subs'?'mkv':'subs_output')) continue;
+    const c=subChoice(SUB_LISTS[d]); if(c!==null) args.push(OPTS[d].flag, c);
   }
   if(mode==='analyse') args.push(OPTS.analysis_only.flag);
   else if(HAS_ANALYSIS){ args.push(OPTS.analysis.flag); if(V.analysis.on && String(V.analysis.val).trim()) args.push(String(V.analysis.val).trim()); }
@@ -510,6 +546,8 @@ function loadSaved(){
   try{ g=JSON.parse(localStorage.getItem('shotsync')||'null');
     if(g) for(const k in g){ if(k in V && typeof g[k]===typeof V[k]) V[k]=g[k]; } }catch(e){}
   if('subs' in V) V.subs=false;   // no longer chosen by hand (an old saved value would add an output)
+  if('external_subs_only' in V) V.external_subs_only=false;   // replaced by the lists of each output
+  if(!V.subs_off || !Array.isArray(V.subs_off.mkv) || !Array.isArray(V.subs_off.srt)) V.subs_off={mkv:[], srt:[]};
   // the default of the pitch changed to "with correction": a value saved before that is not kept (once)
   if(!(g && g.pitch_default_keep)) V.pitch='keep';
   V.pitch_default_keep=true;
@@ -553,7 +591,7 @@ async function videoInfo(d){
     img.src='/api/thumb?path='+encodeURIComponent(V[d]);
   }catch(e){ el.innerHTML=`<span style="color:var(--bad)">${esc(T('Cannot read: {0}', e.message))}</span>`; img.removeAttribute('src'); }
   renderControl(d+'_track');
-  if(d==='source') renderControl('sub');
+  if(d==='source'){ renderControl('sub'); renderExports(); }
   refresh();
 }
 const PREVIOUS_VIDEO={};
@@ -576,6 +614,8 @@ document.addEventListener('input', e=>{
     const n={path:r,lang,forced:f}; n[t.dataset.k]= t.type==='checkbox'? t.checked : t.value.trim();
     V[d][i]=joinSub(n.path,n.lang,n.forced); refresh(); return; }
   if(t.dataset.inv){ V[t.dataset.inv]=!t.checked; renderExports(); refresh(); return; }
+  if(t.dataset.subsel){ const w=t.dataset.subsel, k=t.dataset.key, off=V.subs_off[w]=(V.subs_off[w]||[]).filter(x=>x!==k);
+    if(!t.checked) off.push(k); renderExports(); refresh(); return; }
   if(t.dataset.on){ V[t.dataset.on].on=t.checked;
     if(EXPORT_MAIN.includes(t.dataset.on)){ if(t.dataset.on==='project') updateProjectPath(); renderExports(); }
     else renderControl(t.dataset.on);
@@ -599,7 +639,7 @@ document.addEventListener('click', async e=>{
   if(t.dataset.toggle){ e.stopPropagation(); OPTIONS_CARD=t.dataset.toggle; renderOptionsWindow(); return; }
   if(t.dataset.card && e.target.tagName!=='INPUT' && !e.target.closest('button')){ const d=t.dataset.card; V[d].on=!V[d].on; if(d==='project') updateProjectPath(); renderExports(); refresh(); return; }
   if(t.dataset.reset){ const d=t.dataset.reset; V[d]=String(OPTS[d].default); renderControl(d); refresh(); if(d==='project_format') updateProjectPath(); }
-  else if(t.dataset.remove){ V[t.dataset.remove].splice(+t.dataset.i,1); renderControl(t.dataset.remove); refresh(); }
+  else if(t.dataset.remove){ V[t.dataset.remove].splice(+t.dataset.i,1); renderControl(t.dataset.remove); renderExports(); refresh(); }
   else if(t.dataset.pick){ await choose(t.dataset.pick); }
   else if(t.dataset.tab){ TAB=+t.dataset.tab; renderTabs(); }
   else if(t.dataset.see){ showFrames(+t.dataset.see); }
@@ -615,7 +655,7 @@ async function choose(d){
     const j=await (await fetch('/api/choose',{method:'POST',body:JSON.stringify({type,initial,lang:LANG})})).json();
     if(j.error) return toast(j.error, 5000);
     if(!j.path) return;
-    if(kindOf(OPTS[d])==='list'){ V[d].push(j.path); } else setValue(d, j.path);
+    if(kindOf(OPTS[d])==='list'){ V[d].push(j.path); renderExports(); } else setValue(d, j.path);
     renderControl(d);
     if(d==='source'||d==='target'){ videoInfo(d); videoChanged(d); }
     if(d==='target') updateProjectPath();
@@ -753,7 +793,7 @@ $('analyze').onclick=()=>launch('analyse');
 $('export-run').onclick=()=>launch('export');
 $('cancel').onclick=()=>fetch('/api/cancel',{method:'POST',body:JSON.stringify({lang:LANG})});
 $('copy').onclick=async()=>{ try{ await navigator.clipboard.writeText($('cmd').textContent); toast(T('Command copied')); }catch(e){ toast(T('Could not copy')); } };
-$('reset').onclick=()=>{ const a=V.source, n=V.target; for(const d of ORDER) V[d]=initialValue(OPTS[d]); V.source=a; V.target=n; renderAll(); };
+$('reset').onclick=()=>{ const a=V.source, n=V.target; for(const d of ORDER) V[d]=initialValue(OPTS[d]); V.subs_off={mkv:[], srt:[]}; V.source=a; V.target=n; renderAll(); };
 async function poll(){
   let j; try{ j=await (await fetch(`/api/log?since=${since}&events_since=${eventsSince}`)).json(); }catch(e){ return; }
   if(jobId!==null && j.id!==jobId){ since=0; eventsSince=0; lines=[]; }
@@ -893,6 +933,7 @@ $('options-window').addEventListener('click', e=>{ if(e.target===$('options-wind
   if(j.error){ toast(T('Cannot read the options: {0}', j.error), 8000); return; }
   PROGRAM=j.program; PYTHON=j.python;
   for(const o of j.options){ OPTS[o.dest]=o; ORDER.push(o.dest); V[o.dest]=initialValue(o); }
+  V.subs_off={mkv:[], srt:[]};
   loadSaved();
   renderAll();
   updateProjectPath();

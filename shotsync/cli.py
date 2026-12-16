@@ -174,6 +174,22 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--mkv-subs",
+        dest="mkv_subs",
+        metavar="LIST",
+        help=_t(
+            "subtitles to put in the MKV, separated by commas: s<n> = embedded track n of the source, f<n> = the n-th --sub file, t<n> = the n-th --target-sub file (e.g. s0,f1). Without it: all of them. Empty (\"\"): none. The target's own subtitles always stay in the MKV"
+        ),
+    )
+    p.add_argument(
+        "--srt-subs",
+        dest="srt_subs",
+        metavar="LIST",
+        help=_t(
+            "subtitles to save as separate files with --subs-output, separated by commas, like --mkv-subs. Without it: all of them. Empty (\"\"): none"
+        ),
+    )
+    p.add_argument(
         "--external-subs-only",
         action="store_true",
         help=_t("sync only the external --sub files, not the ones embedded in the source"),

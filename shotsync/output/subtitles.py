@@ -197,10 +197,15 @@ def sync_subtitles(
     internal: bool = True,
     external=(),
     already_synced=(),
+    folder_of=None,
 ):
     """Retimes the source text subtitles (embedded and/or external files) to the target. Returns a list of
-    (file, track info)."""
+    (file, track info); the track info has its id: 's<n>' embedded track n, 'f<n>' the n-th external file,
+    't<n>' the n-th file already synced with the target. folder_of(id): the folder where that one is written,
+    or None to leave it out (by default: folder, all of them)."""
     done_list = []
+    if folder_of is None:
+        folder_of = lambda _id: folder  # noqa: E731
 
     def report(out: Path, p, n, desc) -> None:
         log.info(
@@ -219,6 +224,10 @@ def sync_subtitles(
         )
 
     for p in (list_tracks(source.path, "s") if internal else []):
+        p["id"] = f"s{p['n']}"
+        dest = folder_of(p["id"])
+        if dest is None:
+            continue
         ext = TEXT_SUBS.get(p["codec"])
         name_ = f"{base}.sub{p['n']}.{p['language']}" + (".forced" if p["forced"] else "")
         if not ext:
@@ -244,13 +253,17 @@ def sync_subtitles(
             capture_output=True,
             check=True,
         ).stdout.decode("utf-8", "replace")
-        out = folder / f"{name_}.{ext}"
+        out = dest / f"{name_}.{ext}"
         n, desc = _retime_text(text, ext, segments, source, target, out)
         report(out, p, n, desc)
         done_list.append((out, p))
 
-    for option in external:
+    for k, option in enumerate(external, 1):
         path, p = external_sub_info(Path(option))
+        p["id"] = f"f{k}"
+        dest = folder_of(p["id"])
+        if dest is None:
+            continue
         if not path.exists():
             log.info(_t("  {0}: does not exist, skipped").format(path))
             continue
@@ -264,14 +277,18 @@ def sync_subtitles(
                 ["ffmpeg", "-v", "error", "-i", str(path), "-f", "srt", "-"], capture_output=True, check=True
             ).stdout.decode("utf-8", "replace")
             ext = "srt"
-        out = folder / f"{base}.{path.stem}.{ext}"
+        out = dest / f"{base}.{path.stem}.{ext}"
         n, desc = _retime_text(text, ext, segments, source, target, out)
         report(out, p, n, desc)
         done_list.append((out, p))
 
     # the ones that already match the target: copied as UTF-8 without touching their timing
-    for option in already_synced:
+    for k, option in enumerate(already_synced, 1):
         path, p = external_sub_info(Path(option))
+        p["id"] = f"t{k}"
+        dest = folder_of(p["id"])
+        if dest is None:
+            continue
         if not path.exists():
             log.info(_t("  {0}: does not exist, skipped").format(path))
             continue
@@ -283,7 +300,7 @@ def sync_subtitles(
                 ["ffmpeg", "-v", "error", "-i", str(path), "-f", "srt", "-"], capture_output=True, check=True
             ).stdout.decode("utf-8", "replace")
             ext = "srt"
-        out = folder / f"{base}.{path.stem}.{ext}"
+        out = dest / f"{base}.{path.stem}.{ext}"
         out.write_text(text, encoding="utf-8-sig" if ext == "ass" else "utf-8")
         log.info(
             _t("  {0} ({1}{2}): already matches the target, added unchanged -> {3}").format(

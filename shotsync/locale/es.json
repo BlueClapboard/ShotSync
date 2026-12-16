@@ -360,5 +360,8 @@
  "  ... and of the 2 s chunks that place the edges of the audio outside the picture: {0:.1f}": "  ... y de los trozos de 2 s que colocan los bordes del audio fuera de la imagen: {0:.1f}",
  "Marker": "Marcador",
  "Marker of the editor": "Marcador del editor",
- "  {0} stretches not moved: nothing in either version shows the frame where their offset would change": "  {0} tramos no movidos: nada en ninguna de las dos versiones muestra el fotograma donde cambiaría su desfase"
+ "  {0} stretches not moved: nothing in either version shows the frame where their offset would change": "  {0} tramos no movidos: nada en ninguna de las dos versiones muestra el fotograma donde cambiaría su desfase",
+ "subtitles to put in the MKV, separated by commas: s<n> = embedded track n of the source, f<n> = the n-th --sub file, t<n> = the n-th --target-sub file (e.g. s0,f1). Without it: all of them. Empty (\"\"): none. The target's own subtitles always stay in the MKV": "subtítulos que se meten en el MKV, separados por comas: s<n> = pista interna n del origen, f<n> = el n-ésimo fichero --sub, t<n> = el n-ésimo fichero --target-sub (p. ej. s0,f1). Sin la opción: todos. Vacío (\"\"): ninguno. Los subtítulos del propio destino siempre se quedan en el MKV",
+ "subtitles to save as separate files with --subs-output, separated by commas, like --mkv-subs. Without it: all of them. Empty (\"\"): none": "subtítulos que se guardan como ficheros aparte con --subs-output, separados por comas, como en --mkv-subs. Sin la opción: todos. Vacío (\"\"): ninguno",
+ "  no subtitles were chosen": "  no se ha elegido ningún subtítulo"
 }

@@ -207,6 +207,8 @@ aside#export{flex:none;width:340px;min-height:0;padding:16px 20px 20px;display:f
 .track .note{color:var(--muted);font-size:12px;margin:4px 0 2px;min-height:18px}
 .track .note label{display:inline-flex;align-items:center;gap:6px}
 .subrow.card{grid-template-columns:1fr 64px auto auto}
+.subpick{gap:8px;margin-bottom:2px}
+.subpick.off{opacity:.55}
 .subrow.card .lang{width:64px}
 .subname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 

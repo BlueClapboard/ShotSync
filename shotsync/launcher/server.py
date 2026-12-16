@@ -82,7 +82,7 @@ def probe(path: Path, language: str = "en") -> dict:
     d = json.loads(r.stdout)
     from ..output.subtitles import TEXT_SUBS
 
-    video, audio, subs, text_subs = None, [], 0, 0
+    video, audio, subs, text_subs, sub_tracks = None, [], 0, 0, []
     for s in d.get("streams", []):
         tags = s.get("tags", {}) or {}
         if s["codec_type"] == "video" and video is None and not s.get("disposition", {}).get("attached_pic"):
@@ -104,12 +104,23 @@ def probe(path: Path, language: str = "en") -> dict:
         elif s["codec_type"] == "subtitle":
             subs += 1
             text_subs += s.get("codec_name") in TEXT_SUBS  # the ones that can be synced (not bitmaps)
+            sub_tracks.append(
+                dict(
+                    n=len(sub_tracks),
+                    codec=s.get("codec_name") or "",
+                    text=s.get("codec_name") in TEXT_SUBS,
+                    language=tags.get("language", "und"),
+                    title=tags.get("title", ""),
+                    forced=bool(s.get("disposition", {}).get("forced")),
+                )
+            )
     return dict(
         path=str(Path(path).resolve()),
         video=video,
         audio=audio,
         subs=subs,
         text_subs=text_subs,
+        sub_tracks=sub_tracks,
         duration=float(d.get("format", {}).get("duration", 0) or 0),
     )
 
