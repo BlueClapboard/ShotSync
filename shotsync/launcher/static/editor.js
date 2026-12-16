@@ -2,7 +2,8 @@
 // Tracks: frames of the target, picture segments (and edit differences), source audio clips with their
 // waveform, target audio waveform. Nothing is generated: the frames are read from the original target as
 // they are needed and the waveforms come from the audio the analysis keeps next to each video.
-const ED={data:null, a:0, b:0, sel:null, wave:{source:null, target:null}, tiles:new Map(), drag:null, hover:null, on:false, key:''};
+const ED={data:null, a:0, b:0, sel:null, wave:{source:null, target:null}, tiles:new Map(), drag:null, hover:null, on:false, key:'',
+  model:null, undo:[], redo:[], dirty:false, edge:null, match:null};
 const ED_LABEL=112, ED_RULER=22, ED_GAP=6;
 const ED_TRACKS=[['frames','Frames',62],['picture','Picture',34],['source','Source audio',96],['target','Target audio',96]];
 const ED_COLORS={ok:'#3b7a57', srcaudio:'#2a4a3a', targetaudio:'#2c5d8f', unverified:'#b84a4a', diff:'#b89a3a', segA:'#5d6fa8', segB:'#4a5a8c'};
@@ -19,15 +20,21 @@ function edRows(){
 
 // the analysis of the page, with what the editor needs (loadSavedModel passes it on)
 function editorData(j){
+  const key = j && j.ok ? j.source_path+'|'+j.target_path+'|'+j.raw.path : '';
+  // the same analysis read again with changes not saved yet: the changes stay
+  if(ED.dirty && ED.data && key===ED.key && !ED.saving){ $('edit-open').disabled=false; return; }
   ED.data = j && j.ok ? j : null;
   $('edit-open').disabled=!ED.data;
   if(!ED.data && ED.on) closeEditor();
-  ED.sel=null; ED.tiles.clear(); ED.wave={source:null,target:null};
-  if(!ED.data){ edDraw(); return; }
-  const key=ED.data.source_path+'|'+ED.data.target_path;
+  ED.sel=null; ED.tiles.clear(); ED.wave={source:null,target:null}; ED.match=null;
+  ED.undo=[]; ED.redo=[]; ED.dirty=false; ED.saving=false;
+  if(!ED.data){ ED.model=null; edDraw(); edButtons(); return; }
   if(key!==ED.key){ ED.key=key; ED.a=0; ED.b=ED.data.duration; }
+  ED.model=JSON.parse(JSON.stringify({segments:j.raw.segments, audio:j.raw.audio}));
+  edDerive();
+  ED.saved=edSnapshot();   // as it is saved: going back to it with Undo leaves nothing to save
   for(const which of ['source','target']) edLoadWave(which);
-  edDraw();
+  edButtons(); edDraw();
 }
 async function edLoadWave(which){
   const path = which==='source' ? (V.source||ED.data.source_path) : (V.target||ED.data.target_path);
@@ -60,6 +67,7 @@ function edDraw(){
   edSourceAudio(g, rows.source);
   edTargetAudio(g, rows.target);
   edSelection(g, rows);
+  edEdgeLine(g, rows);
   g.restore();
   edLines(g, rows);
   edInfo();
@@ -86,39 +94,81 @@ function edRuler(g, W){
   }
 }
 
+// the frames of the target track: read from the original target as they are needed, at most 4 at a time
+// (the visible ones first); one that fails is asked again a little later
+const ED_TILE_MAX=4;
+function edTile(key, t){
+  let x=ED.tiles.get(key);
+  if(!x){ x={t, img:null, state:'wait', tries:0, retry:0}; ED.tiles.set(key, x); if(ED.tiles.size>500) ED.tiles.delete(ED.tiles.keys().next().value); }
+  return x;
+}
+function edTilePump(){
+  let busy=0; for(const x of ED.tiles.values()) if(x.state==='load') busy++;
+  const now=Date.now();
+  for(const key of (ED.tileWant||[])){
+    if(busy>=ED_TILE_MAX) break;
+    const x=ED.tiles.get(key); if(!x || x.state==='ok' || x.state==='load' || (x.state==='err' && now<x.retry)) continue;
+    const img=new Image(); x.state='load'; busy++;
+    img.onload=()=>{ x.img=img; x.state='ok'; edDraw(); edTilePump(); };
+    img.onerror=()=>{ x.state='err'; x.tries++; x.retry=Date.now()+Math.min(8000, 500*2**x.tries); setTimeout(edTilePump, Math.min(8000, 500*2**x.tries)+50); edTilePump(); };
+    img.src='/api/tile?w=160&t='+x.t.toFixed(3)+'&path='+encodeURIComponent(V.target||ED.data.target_path);
+  }
+}
 function edFrames(g, r){
   const D=ED.data, h=r.h-4, w=Math.round(h*16/9), fps=D.fps;
-  const count=Math.ceil(edWidth()/w)+1;
+  const count=Math.ceil(edWidth()/w)+1, want=[];
   for(let i=0;i<count;i++){
     const x=ED_LABEL+i*w, t=Math.floor(edT(x)*fps)/fps;
     if(t>D.duration) break;
-    const key=t.toFixed(3);
-    let tile=ED.tiles.get(key);
-    if(!tile){
-      tile=new Image(); tile.onload=()=>edDraw();
-      tile.src='/api/tile?w=160&t='+t.toFixed(3)+'&path='+encodeURIComponent(V.target||D.target_path);
-      ED.tiles.set(key, tile);
-      if(ED.tiles.size>400) ED.tiles.delete(ED.tiles.keys().next().value);
-    }
-    if(tile.complete && tile.naturalWidth) g.drawImage(tile, x+1, r.y+2, w-2, h);
+    const key=t.toFixed(3), tile=edTile(key, t);
+    want.push(key);
+    if(tile.state==='ok') g.drawImage(tile.img, x+1, r.y+2, w-2, h);
   }
+  ED.tileWant=want;
+  edTilePump();
 }
 
+// the picture track as the Sync view draws it: synced segments in green, edit differences in yellow, picture
+// not confirmed in red; over it, a thin line between segments and the number and offset of each one
+function edUnverified(){ return ED.model ? ED.model.audio.filter(g=>g.measured==='unverified').map(g=>[g.start,g.end]) : []; }
 function edPicture(g, r){
-  const D=ED.data;
-  D.segments.forEach(([a,b,off],i)=>{
-    if(b<ED.a || a>ED.b) return;
+  const D=ED.data, on=(a,b)=>!(b<ED.a || a>ED.b);
+  D.segments.forEach(([a,b],i)=>{
+    if(!on(a,b)) return;
     const x0=edX(a), x1=edX(b);
-    g.fillStyle=i%2?ED_COLORS.segB:ED_COLORS.segA; g.fillRect(x0, r.y, Math.max(x1-x0,1), r.h);
-    const info=D.segments_info[i]||[];
-    const label=`${i+1} · ${(off>=0?'+':'')+off.toFixed(3)} s`+(x1-x0>220?` · ${info[0]!=null?(info[0]>=0?'+':'')+info[0]+' '+T('fr'):''}`:'');
-    if(x1-x0>g.measureText(label).width+10){ g.fillStyle='#e8eaed'; g.fillText(label, Math.max(x0, ED_LABEL)+6, r.y+r.h/2); }
+    g.fillStyle=ED_COLORS.ok; g.fillRect(x0, r.y, Math.max(x1-x0,1), r.h);
   });
-  for(const [a,b] of D.differences){
-    if(b<ED.a || a>ED.b) continue;
-    const x0=edX(a), x1=edX(Math.max(b,a+0.04));
-    g.fillStyle=ED_COLORS.diff; g.fillRect(x0, r.y, Math.max(x1-x0,2), r.h);
+  for(const [a,b] of D.differences){ if(!on(a,b)) continue; const x0=edX(a), x1=edX(Math.max(b,a+0.04)); g.fillStyle=ED_COLORS.diff; g.fillRect(x0, r.y, Math.max(x1-x0,2), r.h); }
+  for(const [a,b] of edUnverified()){ if(!on(a,b)) continue; const x0=edX(a), x1=edX(b); g.fillStyle=ED_COLORS.unverified; g.fillRect(x0, r.y, Math.max(x1-x0,2), r.h); }
+  D.segments.forEach(([a,b,off],i)=>{
+    if(!on(a,b)) return;
+    const x0=edX(a), x1=edX(b);
+    g.fillStyle='rgba(0,0,0,.55)'; g.fillRect(Math.round(x0), r.y, 1, r.h);
+    if(D.segments_edited[i]){ g.fillStyle='#f2f2f2'; g.fillRect(x0, r.y, Math.max(x1-x0,1), 3); }
+    const info=D.segments_info[i]||[];
+    const label=`${i+1} · ${(off>=0?'+':'')+off.toFixed(3)} s`+(x1-x0>220 && info[0]!=null?` · ${(info[0]>=0?'+':'')+Math.round(info[0]*100)/100} ${T('fr')}`:'');
+    if(x1-x0>g.measureText(label).width+10){ g.fillStyle='#ffffff'; g.fillText(label, Math.max(x0, ED_LABEL)+6, r.y+r.h/2); }
+  });
+}
+// the text of the Sync view for what is under the mouse
+function edHoverText(x, y){
+  const rows=edRows(), D=ED.data, t=edT(x); if(!D || x<ED_LABEL) return '';
+  const inside=(a,b)=>a<=t && t<b;
+  if(y>=rows.picture.y && y<rows.picture.y+rows.picture.h){
+    const u=edUnverified().find(([a,b])=>inside(a,b)); if(u) return `${tc(u[0])} – ${tc(u[1])} · ${T('Picture not confirmed')}`;
+    const df=D.differences.find(([a,b])=>inside(a,Math.max(b,a+0.04))); if(df) return `${tc(df[0])} – ${tc(Math.max(df[1],df[0]+0.04))} · ${T(DIFF_KINDS[df[2]]||df[2])}`;
+    const i=D.segments.findIndex(([a,b])=>inside(a,b)); if(i>=0){ const [a,b,off]=D.segments[i]; return `${T('Segment')} ${i+1} · ${tc(a)} – ${tc(b)} · ${T('offset')} ${off.toFixed(3)} s`; }
+    return T('No segment');
   }
+  if(y>=rows.source.y && y<rows.source.y+rows.source.h){
+    const LBL={ok:'Source audio, validated by the waveform', srcaudio:'Source audio, not validated by the waveform'};
+    const i=D.audio.findIndex(([a,b])=>inside(a,b));
+    if(i<0) return T('Target audio');
+    const [a,b,m,A]=D.audio[i], p=(D.audio_parts[i]||[]).find(([p0,p1])=>inside(p0,p1));
+    const cls=edClipClass(i);
+    return `${tc(a)} – ${tc(b)} · ${T(LBL[cls])} · ${T('offset')} ${A.toFixed(3)} s`+(p?` · ${tc(p[0])} – ${tc(p[1])}: ${T(p[2]==='unverified'?'Picture not confirmed':'Picture only')}`:'');
+  }
+  return '';
 }
 
 function edClipClass(i){
@@ -155,6 +205,16 @@ function edSourceAudio(g, r){
     const cls=edClipClass(i), x0=edX(a), x1=edX(b);
     g.fillStyle=ED_COLORS[cls]; g.fillRect(x0, r.y, Math.max(x1-x0,1), r.h);
     if(m==='unverified'){ g.fillStyle='rgba(184,74,74,.55)'; g.fillRect(x0, r.y, Math.max(x1-x0,1), 4); }
+    for(const [p0,p1,pm] of (D.audio_parts[i]||[])){   // parts of the clip that the waveform did not validate
+      const q0=edX(p0), q1=edX(p1); if(q1<ED_LABEL || q0>ED_LABEL+edWidth()) continue;
+      g.save(); g.beginPath(); g.rect(q0, r.y, Math.max(q1-q0,1), r.h); g.clip();
+      g.fillStyle='rgba(16,24,20,.45)'; g.fillRect(q0, r.y, q1-q0, r.h);
+      g.strokeStyle='rgba(255,255,255,.18)'; g.lineWidth=1;
+      for(let x=q0-r.h; x<q1; x+=7){ g.beginPath(); g.moveTo(x, r.y+r.h); g.lineTo(x+r.h, r.y); g.stroke(); }
+      g.restore();
+      if(pm==='unverified'){ g.fillStyle='rgba(184,74,74,.55)'; g.fillRect(q0, r.y, Math.max(q1-q0,1), 4); }
+    }
+    if(D.audio_edited[i]){ g.fillStyle='#f2f2f2'; g.fillRect(x0, r.y, Math.max(x1-x0,1), 3); }
     // the source audio of this clip: target time t is source time (t - A), in the timeline of its audio
     if(w){ const k=D.audio_speed/(w.speed||D.audio_speed); edWave(g, r, w, Math.max(a,ED.a), Math.min(b,ED.b), t=>(t-A)*k, 'rgba(230,240,235,.72)'); }
     g.fillStyle='rgba(0,0,0,.45)'; g.fillRect(x0, r.y, 1, r.h);   // the edges of each clip
@@ -172,19 +232,35 @@ function edItemAt(x, y){
   const rows=edRows(), t=edT(x), D=ED.data;
   if(!D || x<ED_LABEL) return null;
   if(y>=rows.picture.y && y<rows.picture.y+rows.picture.h){
-    const i=D.segments.findIndex(([a,b])=>a<=t && t<=b); return i<0?null:{kind:'segment', i};
+    const i=D.segments.findIndex(([a,b])=>a<=t && t<b);
+    if(i>=0) return {kind:'segment', obj:ED.model.segments[i]};
+    const g=edGaps(D.segments).find(([a,b])=>a<=t && t<b); return g?{kind:'gap', track:'picture', a:g[0], b:g[1]}:null;
   }
   if(y>=rows.source.y && y<rows.source.y+rows.source.h){
-    const i=D.audio.findIndex(([a,b])=>a<=t && t<=b); return i<0?null:{kind:'clip', i};
+    const i=D.audio.findIndex(([a,b])=>a<=t && t<b);
+    if(i>=0) return {kind:'clip', obj:ED.groups[i].frags[0]};
+    const g=edGaps(D.audio).find(([a,b])=>a<=t && t<b); return g?{kind:'gap', track:'audio', a:g[0], b:g[1]}:null;
   }
   return null;
 }
+function edSelRange(){
+  const D=ED.data, s=ED.sel; if(!s || !D) return null;
+  if(s.kind==='gap') return [s.a, s.b];
+  const i=edSelIndex(); if(i<0) return null;
+  return s.kind==='segment' ? D.segments[i].slice(0,2) : D.audio[i].slice(0,2);
+}
 function edSelection(g, rows){
-  if(!ED.sel) return;
-  const D=ED.data, [a,b]=ED.sel.kind==='segment'?D.segments[ED.sel.i]:D.audio[ED.sel.i];
-  const r=ED.sel.kind==='segment'?rows.picture:rows.source;
-  const x0=edX(a), x1=edX(b);
-  g.lineWidth=2; g.strokeStyle='#ffffff'; edRound(g, x0+1, r.y+1, Math.max(x1-x0-2,2), r.h-2, 4); g.stroke();
+  const range=edSelRange(); if(!range) return;
+  const r=(ED.sel.kind==='segment' || ED.sel.track==='picture')?rows.picture:rows.source;
+  const x0=edX(range[0]), x1=edX(range[1]);
+  g.lineWidth=2; g.strokeStyle='#ffffff'; if(ED.sel.kind==='gap') g.setLineDash([5,4]);
+  edRound(g, x0+1, r.y+1, Math.max(x1-x0-2,2), r.h-2, 4); g.stroke(); g.setLineDash([]);
+  // the edge under the mouse, ready to be dragged
+}
+function edEdgeLine(g, rows){
+  const e=ED.drag && ED.drag.edge ? ED.drag.edge : ED.edge; if(!e) return;
+  const r=e.track==='picture'?rows.picture:rows.source, x=Math.round(edX(e.t))+0.5;
+  g.fillStyle='#ffffff'; g.fillRect(x-1.5, r.y-3, 3, r.h+6);
 }
 function edLines(g, rows){
   const top=ED_RULER, bottom=rows.height-ED_GAP;
@@ -194,14 +270,19 @@ function edLines(g, rows){
 }
 function edInfo(){
   const el=$('ed-info'), D=ED.data;
+  edTools();
   if(!D || !ED.sel){ el.textContent=''; return; }
-  if(ED.sel.kind==='segment'){
-    const [a,b,off]=D.segments[ED.sel.i], [of,shots,conf,frames]=D.segments_info[ED.sel.i]||[];
-    el.textContent=`${T('Segment')} ${ED.sel.i+1} · ${tc(a)} – ${tc(b)} · ${T('offset')} ${(off>=0?'+':'')}${off.toFixed(3)} s (${of>=0?'+':''}${of} ${T('fr')}) · ${T('{0} shots',shots)} · ${T('{0} frames',frames)} · ${T('confidence')} ${(+conf).toFixed(2)}`;
+  const i=edSelIndex();
+  if(ED.sel.kind==='gap'){
+    el.textContent = `${T(ED.sel.track==='audio'?'Target audio here':'No synced picture here')} · ${tc(ED.sel.a)} – ${tc(ED.sel.b)} · ${(ED.sel.b-ED.sel.a).toFixed(2)} s`;
+  }else if(ED.sel.kind==='segment'){
+    const [a,b,off]=D.segments[i], [of,shots,conf,frames]=D.segments_info[i]||[];
+    el.textContent=`${T('Segment')} ${i+1} · ${tc(a)} – ${tc(b)} · ${T('offset')} ${(off>=0?'+':'')}${off.toFixed(3)} s (${of>=0?'+':''}${Math.round(of*100)/100} ${T('fr')}) · ${T('{0} shots',shots)} · ${T('{0} frames',frames)} · ${T('confidence')} ${(+conf).toFixed(2)}`+(D.segments_edited[i]?` · ${T('edited')}`:'');
   }else{
-    const [a,b,m,A]=D.audio[ED.sel.i], [conf]=D.audio_info[ED.sel.i]||[];
+    const [a,b,m,A]=D.audio[i], [conf]=D.audio_info[i]||[];
     const how={waveform:'validated by the waveform', image:'picture only', unverified:'unverified'}[m]||m;
-    el.textContent=`${T('Audio clip')} · ${tc(a)} – ${tc(b)} · ${T('offset')} ${(A*1000).toFixed(1)} ms · ${T(how)}`+(conf?` · ${T('reliability')} ${(+conf).toFixed(1)}`:'');
+    const notValidated=(D.audio_parts[i]||[]).reduce((t,[p0,p1])=>t+p1-p0,0);
+    el.textContent=`${T('Audio clip')} · ${tc(a)} – ${tc(b)} · ${T('offset')} ${(A*1000).toFixed(1)} ms · ${T(how)}`+(notValidated?` (${T('{0} s not validated', notValidated.toFixed(1))})`:'')+(conf?` · ${T('reliability')} ${(+conf).toFixed(1)}`:'')+(D.audio_edited[i]?` · ${T('edited')}`:'');
   }
 }
 
@@ -223,26 +304,38 @@ function edSetup(){
     if(e.shiftKey || Math.abs(e.deltaX)>Math.abs(e.deltaY)) edPan((e.deltaX||e.deltaY)/edWidth()*(ED.b-ED.a));
     else edZoom(Math.exp(Math.max(-2000,Math.min(2000,e.deltaY))*0.0019), edT(e.offsetX));   // one notch (120): x1.26
   }, {passive:false});
-  c.addEventListener('mousedown', e=>{ if(ED.data && e.button===0) ED.drag={x:e.offsetX, a:ED.a, moved:false}; });
+  c.addEventListener('mousedown', e=>{
+    if(!ED.data || e.button!==0) return;
+    const edge=edEdgeAt(e.offsetX, e.offsetY);
+    ED.drag={x:e.offsetX, a:ED.a, moved:false, edge, before: edge ? edSnapshot() : null};
+  });
   window.addEventListener('mousemove', e=>{
     if(!ED.on || !ED.data) return;
     const rect=c.getBoundingClientRect(), x=e.clientX-rect.left, y=e.clientY-rect.top;
     if(ED.drag){
       const dx=x-ED.drag.x; if(Math.abs(dx)>3) ED.drag.moved=true;
-      if(ED.drag.moved){ const span=ED.b-ED.a; let a=ED.drag.a-dx/edWidth()*span; a=Math.max(0,Math.min(ED.data.duration-span,a)); ED.a=a; ED.b=a+span; c.style.cursor='grabbing'; }
+      if(ED.drag.moved && ED.drag.edge){ edMoveEdge(ED.drag.edge, edSnap(edT(x), ED.drag.edge)); c.style.cursor='ew-resize'; }
+      else if(ED.drag.moved){ const span=ED.b-ED.a; let a=ED.drag.a-dx/edWidth()*span; a=Math.max(0,Math.min(ED.data.duration-span,a)); ED.a=a; ED.b=a+span; c.style.cursor='grabbing'; }
     }
     const inside=x>=ED_LABEL && x<=rect.width-8 && y>=0 && y<=rect.height;
-    ED.hover=inside?edT(x):null; if(!ED.drag) c.style.cursor=inside?'crosshair':'default';
+    ED.hover=inside?edT(x):null;
+    if(!ED.drag){ const tip=inside?edHoverText(x,y):''; if(c.title!==tip) c.title=tip; }
+    if(!ED.drag){ ED.edge=inside?edEdgeAt(x,y):null; c.style.cursor=ED.edge?'ew-resize':(inside?'crosshair':'default'); }
     edDraw();
   });
   window.addEventListener('mouseup', e=>{
     if(!ED.drag) return;
     const d=ED.drag; ED.drag=null; c.style.cursor='crosshair';
+    if(d.edge){
+      if(d.moved && JSON.stringify(d.before)!==JSON.stringify(edSnapshot())){ ED.undo.push(d.before); ED.redo=[]; edChanged(); }
+      else if(d.moved) edDraw();
+      if(d.moved) return;
+    }
     if(d.moved) return;
     const rect=c.getBoundingClientRect(), x=e.clientX-rect.left, y=e.clientY-rect.top;
     if(x<ED_LABEL) return;
     ED.sel=edItemAt(x,y);
-    edSeek(edT(x));
+    edSeek(edT(x)); edMeasure();
   });
   c.addEventListener('dblclick', e=>{ if(ED.data && e.offsetX>=ED_LABEL){ const t=edFrame(edT(e.offsetX)); ED.pos=t; edCmd({cmd:'play', t}); } });
   c.addEventListener('mouseleave', ()=>{ ED.hover=null; edDraw(); });
@@ -322,6 +415,7 @@ function openEditor(){
 }
 function closeEditor(){
   if(!ED.on) return;
+  if(ED.dirty) toast(T('The changes of the editor are not saved yet: the exports use the saved analysis.'), 6000);
   ED.on=false; $('editor-screen').hidden=true;
   edCmd({cmd:'close'});
   MARK=ED.pos; renderMarks();   // the main view keeps where the editor was
@@ -354,3 +448,336 @@ document.addEventListener('keydown', e=>{
   const fn=keys[e.key];
   if(fn){ e.preventDefault(); if(e.key===' ' && document.activeElement && document.activeElement.blur) document.activeElement.blur(); fn(); }
 });
+
+// --- editing (phase E2). The editor changes a copy of what the analysis keeps (ED.model): the picture
+// segments (source frames a0..a1 shown at target frame round(ratio·a + offset)) and the source audio clips
+// (target start..end, offset A: target time t plays source time t - A). The timeline is drawn from that copy;
+// Save writes it in the analysis, which works out the rest again (differences, joins between clips).
+function edN(s, a){ return Math.round(ED.data.raw.ratio*a + s.offset_frames); }
+function edSort(){
+  ED.model.segments.sort((x,y)=>edN(x,x.a0)-edN(y,y.a0));
+  ED.model.audio.sort((x,y)=>x.start-y.start);
+}
+function edDerive(){
+  const D=ED.data, fps=D.fps, R=D.raw, M=ED.model;
+  edSort();
+  D.segments=M.segments.map(s=>[edN(s,s.a0)/fps, (edN(s,s.a1)+1)/fps, s.offset_frames/fps]);
+  D.segments_info=M.segments.map(s=>[s.offset_frames, s.shots||0, s.confidence||0, s.a1-s.a0+1]);
+  D.segments_edited=M.segments.map(s=>!!s.edited);
+  // the analysis keeps the source audio in pieces (one per way it was checked: waveform, picture only,
+  // unverified); pieces in a row with the same offset are one clip in the editor (as in the project export).
+  // A split (S) marks the piece where a clip starts (cut), so the two halves stay apart.
+  const groups=[];
+  for(const g of M.audio){
+    const G=groups[groups.length-1], p=G && G.frags[G.frags.length-1];
+    if(p && Math.abs(g.start-p.end)<1e-6 && Math.abs(g.A-p.A)<=1e-6 && !g.cut) G.frags.push(g); else groups.push({frags:[g]});
+  }
+  ED.groups=groups;
+  const kind=f=>f.some(x=>x.measured==='waveform')?'waveform':f.every(x=>x.measured==='unverified')?'unverified':(f.find(x=>x.measured!=='unverified')||f[0]).measured;
+  D.audio=groups.map(G=>[G.frags[0].start, G.frags[G.frags.length-1].end, kind(G.frags), G.frags[0].A]);
+  D.audio_info=groups.map(G=>[Math.max(...G.frags.map(x=>x.confidence||0))]);
+  D.audio_edited=groups.map(G=>G.frags.some(x=>x.edited));
+  D.audio_parts=groups.map(G=>G.frags.length>1 ? G.frags.filter(x=>x.measured!=='waveform').map(x=>[x.start,x.end,x.measured]) : []);
+  // what lies between two segments (as the analysis classifies it, without looking at the pictures)
+  const diffs=[], segs=M.segments;
+  for(let k=0;k<=segs.length;k++){
+    const L=segs[k-1], Rt=segs[k];
+    const fa=(Rt?Rt.a0-1:R.source_frames-1)-(L?L.a1+1:0)+1;
+    const n0=L?edN(L,L.a1)+1:0, fn=(Rt?edN(Rt,Rt.a0)-1:R.target_frames-1)-n0+1;
+    if(fa<=0 && fn===0) continue;
+    const kind = fn<0 ? 'repeated_in_source' : fa<=0 ? 'missing_from_source' : fn<=0 ? 'extra_in_source' : 'replaced';
+    diffs.push([n0/fps, (n0+Math.max(fn,0))/fps, kind]);
+  }
+  D.differences=diffs;
+}
+function edGaps(items){
+  const D=ED.data, out=[], half=0.5/D.fps; let pos=0;
+  for(const [a,b] of [...items].sort((x,y)=>x[0]-y[0])){ if(a-pos>half) out.push([pos,a]); pos=Math.max(pos,b); }
+  if(D.duration-pos>half) out.push([pos,D.duration]);
+  return out;
+}
+function edSelIndex(){
+  const s=ED.sel; if(!s || !ED.model) return -1;
+  return s.kind==='segment' ? ED.model.segments.indexOf(s.obj) : s.kind==='clip' ? edGroupIndex(s.obj) : -1;
+}
+function edGroupIndex(frag){ return ED.groups ? ED.groups.findIndex(G=>G.frags.includes(frag)) : -1; }
+function edGroup(frag){ return ED.groups[edGroupIndex(frag)];
+}
+function edSnapshot(){ return JSON.stringify(ED.model); }
+
+// --- dragging the edges of segments and clips
+function edEdgeAt(x, y){
+  const rows=edRows(), D=ED.data; if(!D || x<ED_LABEL) return null;
+  let track=null;
+  if(y>=rows.picture.y && y<rows.picture.y+rows.picture.h) track='picture';
+  else if(y>=rows.source.y && y<rows.source.y+rows.source.h) track='source';
+  if(!track) return null;
+  const items = track==='picture' ? D.segments : D.audio;
+  const objOf=(i,side)=> track==='picture' ? ED.model.segments[i] : ED.groups[i].frags[side==='start'?0:ED.groups[i].frags.length-1];
+  let best=null;
+  items.forEach(([a,b],i)=>{
+    for(const [t,side] of [[a,'start'],[b,'end']]){
+      const d=Math.abs(edX(t)-x);
+      if(d>5) continue;
+      // two items that touch: the one on the side of the mouse
+      const pref = (side==='end' && x<edX(t)) || (side==='start' && x>edX(t)) ? -0.1 : 0;
+      if(!best || d+pref<best.d) best={d:d+pref, track:track==='picture'?'picture':'audio', obj:objOf(i,side), side, t};
+    }
+  });
+  return best;
+}
+function edSnap(t, edge){
+  const D=ED.data, near=8;
+  const cands=[ED.pos];
+  D.segments.forEach(([a,b],i)=>{ if(ED.model.segments[i]!==edge.obj){ cands.push(a,b); } });
+  D.audio.forEach(([a,b],i)=>{ if(!ED.groups[i].frags.includes(edge.obj)){ cands.push(a,b); } });
+  let best=null;
+  for(const c of cands){ const d=Math.abs(edX(c)-edX(t)); if(d<=near && (!best || d<best.d)) best={d,c}; }
+  return best ? best.c : Math.round(t*D.fps)/D.fps;
+}
+function edMoveEdge(edge, t){
+  // an edge shared with the next or previous item (they touch) moves both: the cut changes place
+  const D=ED.data, fps=D.fps, R=D.raw, M=ED.model;
+  let near;
+  if(edge.track==='picture'){ const j=M.segments.indexOf(edge.obj); near=[M.segments[j-1], M.segments[j], M.segments[j+1]].filter(Boolean); }
+  else{ const j=edGroupIndex(edge.obj); near=[ED.groups[j-1], ED.groups[j], ED.groups[j+1]].filter(Boolean).flatMap(G=>G.frags); }
+  const was=near.map(x=>JSON.stringify(x));
+  edMoveEdgeOnly(edge, t);
+  near.forEach((x,k)=>{ if(M.audio.includes(x) || M.segments.includes(x)){ if(JSON.stringify(x)!==was[k]) x.edited=true; } });   // only what really changed counts as edited
+  edDerive();
+  const k = edge.track==='picture' ? M.segments.indexOf(edge.obj) : edGroupIndex(edge.obj);
+  const items = edge.track==='picture' ? D.segments : D.audio;
+  edge.t = items[k][edge.side==='start'?0:1];
+  edDraw();
+}
+function edMoveEdgeOnly(edge, t){
+  const D=ED.data, fps=D.fps, R=D.raw, M=ED.model;
+  if(edge.track==='picture'){
+    const s=edge.obj, i=M.segments.indexOf(s), prev=M.segments[i-1], next=M.segments[i+1];
+    const r=R.ratio, aOf=(seg,n)=>Math.round((n - seg.offset_frames)/r);
+    if(edge.side==='start'){
+      const roll = prev && edN(prev,prev.a1)+1===edN(s,s.a0);
+      let a=aOf(s, Math.round(t*fps));
+      const lo = roll ? edN(prev,prev.a0) : (prev? edN(prev,prev.a1) : -1);
+      while(edN(s,a)<=lo) a++;
+      a=Math.max(0, Math.min(s.a1, a));
+      s.a0=a;
+      if(roll){ let b=aOf(prev, edN(s,a)-1); while(edN(prev,b)>=edN(s,a)) b--; prev.a1=Math.max(prev.a0, b); }
+    }else{
+      const roll = next && edN(s,s.a1)+1===edN(next,next.a0);
+      let a=aOf(s, Math.round(t*fps)-1);
+      const hi = roll ? edN(next,next.a1) : (next? edN(next,next.a0) : R.target_frames);
+      while(edN(s,a)>=hi) a--;
+      a=Math.min(R.source_frames-1, Math.max(s.a0, a));
+      s.a1=a;
+      if(roll){ let b=aOf(next, edN(s,a)+1); while(edN(next,b)<=edN(s,a)) b++; next.a0=Math.min(next.a1, b); }
+    }
+  }else{
+    // on whole clips (pieces in a row with the same offset): what the new edge leaves out of a clip goes away
+    const gi=edGroupIndex(edge.obj), G=ED.groups[gi], P=ED.groups[gi-1], N=ED.groups[gi+1], f=1/fps;
+    const first=X=>X.frags[0], last=X=>X.frags[X.frags.length-1];
+    const setStart=(X,v)=>{ const cut=first(X).cut;
+      for(const x of [...X.frags]) if(x.end<=v+1e-9 && x!==last(X)) M.audio.splice(M.audio.indexOf(x),1);
+      const y=X.frags.find(x=>M.audio.includes(x) && x.end>v+1e-9) || last(X); y.start=v; if(cut) y.cut=true; return y; };
+    const setEnd=(X,v)=>{ for(const x of [...X.frags]) if(x.start>=v-1e-9 && x!==first(X)) M.audio.splice(M.audio.indexOf(x),1);
+      const y=[...X.frags].reverse().find(x=>M.audio.includes(x) && x.start<v-1e-9) || first(X); y.end=v; return y; };
+    if(edge.side==='start'){
+      const roll = P && Math.abs(last(P).end-first(G).start)<1e-6;
+      const v=Math.max(roll ? first(P).start+f : (P?last(P).end:0), Math.min(last(G).end-f, t));
+      edge.obj=setStart(G, v);
+      if(roll) setEnd(P, v);
+    }else{
+      const roll = N && Math.abs(first(N).start-last(G).end)<1e-6;
+      const v=Math.min(roll ? last(N).end-f : (N?first(N).start:D.duration), Math.max(first(G).start+f, t));
+      edge.obj=setEnd(G, v);
+      if(roll) setStart(N, v);
+    }
+  }
+}
+
+// --- the changes: undo, redo, and what follows each one
+function edDo(fn){
+  const before=edSnapshot();
+  const msg=fn();
+  if(typeof msg==='string'){ toast(msg, 4000); return; }
+  if(edSnapshot()===before) return;
+  ED.undo.push(before); ED.redo=[];
+  edChanged();
+}
+function edChanged(){
+  edDerive(); ED.dirty=edSnapshot()!==ED.saved; ED.tools=''; edDraw(); edButtons(); edSendModel(); edMeasure();
+}
+function edUndo(){
+  if(!ED.undo.length) return;
+  ED.redo.push(edSnapshot()); ED.model=JSON.parse(ED.undo.pop()); ED.sel=null; edChangedNoSel();
+}
+function edRedo(){
+  if(!ED.redo.length) return;
+  ED.undo.push(edSnapshot()); ED.model=JSON.parse(ED.redo.pop()); ED.sel=null; edChangedNoSel();
+}
+function edChangedNoSel(){ edDerive(); ED.dirty=edSnapshot()!==ED.saved; ED.tools=''; edDraw(); edButtons(); edSendModel(); }
+let ED_MODEL_TIMER=null;
+function edSendModel(){   // the viewer plays the changes before they are saved
+  clearTimeout(ED_MODEL_TIMER);
+  ED_MODEL_TIMER=setTimeout(()=>{ if(ED.on && ED.model) edCmd({cmd:'model', segments:ED.model.segments, audio:ED.model.audio}); }, 350);
+}
+function edButtons(){
+  const has=!!ED.model;
+  $('ed-save').disabled=!(has && ED.dirty);
+  $('ed-undo').disabled=!ED.undo.length; $('ed-redo').disabled=!ED.redo.length;
+  $('ed-dirty').hidden=!ED.dirty;
+}
+
+// --- the operations on the selected segment or clip
+const ED_OPS={
+  slip(k){   // the picture of the segment k source frames later (+) or earlier (−), in the same place
+    return ()=>{ const s=ED.sel.obj, R=ED.data.raw;
+      if(s.a0-k<0 || s.a1-k>R.source_frames-1) return T('The source has no more frames there.');
+      s.a0-=k; s.a1-=k; s.offset_frames+=k*R.ratio; s.edited=true; };
+  },
+  shift(sec){   // the audio of the clip (all its pieces) later (+) or earlier (−)
+    return ()=>{ for(const g of edGroup(ED.sel.obj).frags){ g.A+=sec; g.edited=true; } };
+  },
+  split(){
+    const D=ED.data, fps=D.fps, t=Math.round(ED.pos*fps)/fps, M=ED.model;
+    if(ED.sel.kind==='segment'){
+      const s=ED.sel.obj, r=D.raw.ratio, n=Math.round(t*fps), a=Math.round((n - s.offset_frames)/r);
+      if(!(a>s.a0 && a<=s.a1)) return T('Place the playhead inside the segment to split it.');
+      const right=JSON.parse(JSON.stringify(s));
+      const inRange=(list,n0,n1)=>(list||[]).filter(v=>v[0]>=n0 && v[0]<=n1);
+      s.a1=a-1; right.a0=a; s.edited=right.edited=true;
+      for(const k of ['non_matching_shots','different_length_shots']){
+        if(s[k]){ s[k]=inRange(s[k], edN(s,s.a0), edN(s,s.a1)); right[k]=inRange(right[k], edN(right,right.a0), edN(right,right.a1)); }
+      }
+      M.segments.push(right);
+    }else{
+      const G=edGroup(ED.sel.obj), a=G.frags[0].start, b=G.frags[G.frags.length-1].end;
+      if(!(t>a+0.5/fps && t<b-0.5/fps)) return T('Place the playhead inside the clip to split it.');
+      const at=G.frags.find(x=>Math.abs(x.start-t)<0.5/fps);
+      if(at){ at.cut=true; at.edited=true; }   // already a piece boundary: the clip is cut there
+      else{
+        const g=G.frags.find(x=>x.start<t && t<x.end);
+        const right={...g, start:t, edited:true, cut:true}; g.end=t; g.edited=true;
+        M.audio.push(right);
+      }
+    }
+  },
+  remove(){
+    const M=ED.model, r=edSelRange(), track=ED.sel.kind==='segment'?'picture':'audio';
+    if(ED.sel.kind==='segment') M.segments.splice(M.segments.indexOf(ED.sel.obj),1);
+    else for(const x of edGroup(ED.sel.obj).frags) M.audio.splice(M.audio.indexOf(x),1);
+    ED.sel = r ? {kind:'gap', track, a:r[0], b:r[1]} : null;
+  },
+  fill(){   // the source audio in a range that had the target audio, at the offset of the nearest clip
+    const M=ED.model, {a,b}=ED.sel;
+    if(!M.audio.length) return T('There is no source audio clip to take the offset from.');
+    const near=M.audio.reduce((p,g)=>{ const d=Math.min(Math.abs(g.end-a), Math.abs(g.start-b)); return !p||d<p.d?{d,g}:p; }, null).g;
+    const clip={start:a, end:b, A:near.A, measured:'unverified', method:'added in the editor', confidence:0, visual:false, edited:true};
+    M.audio.push(clip); ED.sel={kind:'clip', obj:clip};
+  },
+  fit(){   // the offset the waveform measurement found
+    const m=ED.match; if(!m || m.obj!==ED.sel.obj || !m.res || m.res.deviation==null) return;
+    return ()=>{ for(const g of edGroup(ED.sel.obj).frags){ g.A=m.A+m.res.deviation; g.edited=true; } };
+  },
+};
+function edOp(name, ...args){
+  if(!ED.sel || !ED.model) return;
+  if(name==='slip' || name==='shift'){ edDo(ED_OPS[name](...args)); return; }
+  if(name==='fit'){ const f=ED_OPS.fit(); if(f) edDo(f); return; }
+  if(name==='remove' && ED.sel.kind==='gap') return;
+  edDo(()=>{ const before=ED.sel; const r=ED_OPS[name](...args); if(typeof r==='string') ED.sel=before; return r; });
+}
+
+// --- the tools of the selection (under the pictures) and the waveform check of an audio clip
+function edTools(){
+  const s=ED.sel, m=ED.match;
+  const sig=JSON.stringify([s&&s.kind, s&&s.track, edSelIndex(), m&&m.obj===(s&&s.obj)?[m.pending, m.res]:null, LANG]);
+  if(sig===ED.tools) return;
+  ED.tools=sig;
+  const el=$('ed-tools'), b=(op,label,tip)=>`<button data-op="${op}" title="${esc(T(tip||''))}">${esc(label)}</button>`;
+  let h='';
+  if(!s || !ED.model){ h=`<span class="ed-hint">${esc(T('Click a segment, an audio clip or a gap to edit it; drag their edges to move them.'))}</span>`; }
+  else if(s.kind==='segment'){
+    h=`<span class="ed-group"><span class="ed-label">${esc(T('Picture offset'))}</span>${b('slip:-1','−1 '+T('fr'),'The source picture one frame earlier (Alt+←)')}${b('slip:1','+1 '+T('fr'),'The source picture one frame later (Alt+→)')}</span>`
+      +`<span class="ed-group">${b('split',T('Split'),'Splits the segment at the playhead (S)')}${b('remove',T('Delete'),'Removes the segment: there, no source picture (Delete)')}</span>`;
+  }else if(s.kind==='clip'){
+    const f=1/ED.data.fps;
+    h=`<span class="ed-group"><span class="ed-label">${esc(T('Audio offset'))}</span>${b('shift:'+(-f),'−1 '+T('fr'),'Alt+←')}${b('shift:-0.01','−10 ms')}${b('shift:-0.001','−1 ms')}${b('shift:0.001','+1 ms')}${b('shift:0.01','+10 ms')}${b('shift:'+f,'+1 '+T('fr'),'Alt+→')}</span>`
+      +`<span class="ed-group">${b('split',T('Split'),'Splits the clip at the playhead (S)')}${b('remove',T('Use the target audio'),'Removes the clip: there, the target audio plays (Delete)')}</span>`;
+    let txt='';
+    if(m && m.obj===s.obj){
+      if(m.pending) txt=T('Measuring the waveform…');
+      else if(!m.res || !m.res.ok) txt=T(m.res && m.res.error==='short' ? 'Too short to measure the waveform' : 'The waveform cannot be measured (analyse again to keep the audio)');
+      else if(m.res.deviation==null) txt=T('The waveform does not match clearly here ({0} of {1} windows above the noise)', m.res.windows, m.res.measured);
+      else{
+        const dv=m.res.deviation*1000, ms=v=>(v>=0?'+':'')+(v*1000).toFixed(0);
+        txt=T('Waveform: deviation {0} ms · reliability {1} · {2} of {3} windows', (dv>=0?'+':'')+dv.toFixed(1), m.res.reliability.toFixed(1), m.res.windows, m.res.measured);
+        if(m.res.high-m.res.low>0.02) txt+=' · '+T('varies from {0} to {1} ms inside the clip', ms(m.res.low), ms(m.res.high));
+        if(Math.abs(dv)>=0.5) txt+=`</span>${b('fit',T('Adjust ({0} ms)', (dv>=0?'+':'')+dv.toFixed(1)),'Applies the offset that matches the waveform best over the whole clip')}<span>`;
+      }
+    }
+    h+=`<span class="ed-match"><span>${txt}</span></span>`;
+  }else if(s.track==='audio'){
+    h=`<span class="ed-group">${b('fill',T('Use the source audio'),'Fills this range with the source audio, at the offset of the nearest clip')}</span>`;
+  }else{
+    h=`<span class="ed-hint">${esc(T('No source picture in this range.'))}</span>`;
+  }
+  el.innerHTML=h;
+}
+let ED_MATCH_TIMER=null;
+function edMeasure(){
+  clearTimeout(ED_MATCH_TIMER);
+  const s=ED.sel; if(!ED.on || !s || s.kind!=='clip'){ ED.match=null; return; }
+  const G=edGroup(s.obj); if(!G){ ED.match=null; return; }
+  const g={start:G.frags[0].start, end:G.frags[G.frags.length-1].end, A:G.frags[0].A};
+  if(ED.match && ED.match.obj===s.obj && ED.match.A===g.A && ED.match.start===g.start && ED.match.end===g.end && !ED.match.pending) return;
+  ED.match={obj:s.obj, A:g.A, start:g.start, end:g.end, pending:true, res:null}; edInfo();
+  ED_MATCH_TIMER=setTimeout(async()=>{
+    const want=ED.match;
+    try{
+      const res=await (await fetch('/api/audio_match',{method:'POST',body:JSON.stringify({analysis:analysisPathValue(), source:V.source, target:V.target, start:g.start, end:g.end, A:g.A})})).json();
+      if(ED.match===want){ want.res=res; want.pending=false; edInfo(); }
+    }catch(e){ if(ED.match===want){ want.pending=false; want.res={ok:false}; edInfo(); } }
+  }, 300);
+}
+
+// --- save
+async function edSave(){
+  if(!ED.dirty || !ED.model) return;
+  $('ed-save').disabled=true;
+  try{
+    const j=await (await fetch('/api/editor_save',{method:'POST',body:JSON.stringify({analysis:analysisPathValue(), target:V.target, source:V.source, segments:ED.model.segments, audio:ED.model.audio})})).json();
+    if(!j.ok){ toast(T(j.error||'The analysis cannot be saved now.'), 6000); edButtons(); return; }
+    ED.saving=true; ED.dirty=false;
+    toast(j.original ? T('Saved in the analysis. The analysis as it was made is kept in {0}', j.original) : T('Saved in the analysis.'), 6000);
+    await checkAnalysis();   // the date of the analysis, the sync bar and what to review, from the saved analysis
+    ED.saving=false;
+  }catch(e){ toast(T('Cannot read: {0}', e.message), 6000); edButtons(); }
+}
+
+$('ed-tools').addEventListener('click', e=>{
+  const btn=e.target.closest('button[data-op]'); if(!btn) return;
+  const [op,arg]=btn.dataset.op.split(':');
+  edOp(op, arg!==undefined ? +arg : undefined);
+  btn.blur();
+});
+$('ed-save').onclick=edSave;
+$('ed-undo').onclick=edUndo;
+$('ed-redo').onclick=edRedo;
+document.addEventListener('keydown', e=>{
+  if(!ED.on || !ED.data || !ED.model) return;
+  if(e.target.closest && e.target.closest('input[type=text],select,textarea')) return;
+  const k=e.key.toLowerCase(), ctrl=e.ctrlKey||e.metaKey;
+  let done=true;
+  if(ctrl && k==='z' && !e.shiftKey) edUndo();
+  else if(ctrl && (k==='y' || (k==='z' && e.shiftKey))) edRedo();
+  else if(ctrl && k==='s') edSave();
+  else if(!ctrl && k==='s') edOp('split');
+  else if(k==='delete' || k==='backspace') edOp('remove');
+  else if(e.altKey && (k==='arrowleft' || k==='arrowright') && ED.sel){
+    const d=k==='arrowleft'?-1:1;
+    if(ED.sel.kind==='segment') edOp('slip', d); else if(ED.sel.kind==='clip') edOp('shift', d/ED.data.fps);
+  }
+  else done=false;
+  if(done){ e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);

@@ -23,6 +23,7 @@ from .qtplayer import HIDDEN, Player
 MODES = ("side", "pip", "wipe", "overlay", "diff")
 LABELS = {"en": ("SOURCE", "TARGET", "Loading…"), "es": ("ORIGEN", "DESTINO", "Cargando…")}
 ACTIVE = {}  # active picture area of each video (without black bars), measured once per file
+FRAMING = {}  # where the source sits on the target frame, per pair of videos
 
 
 def source_frame(d: dict, t: float) -> tuple:
@@ -380,10 +381,15 @@ class EditorPlayer(Player):
         crop = (f"scale='trunc(iw*sar/2)*2':ih,crop=trunc(iw*{sx1 - sx0:.4f}/2)*2:trunc(ih*{sy1 - sy0:.4f}/2)*2:"
                 f"trunc(iw*{sx0:.4f}):trunc(ih*{sy0:.4f})")  # fmt: skip
         crop_aspect = ((sx1 - sx0) * self._aspect(self.source)) / max(1e-6, sy1 - sy0)
-        try:
-            framed = self._framing(crop, crop_aspect)
-        except Exception:  # noqa: BLE001 - only a better fit; without it, the bars rule below
-            framed = None
+        key = (self.source, self.target)
+        if key in FRAMING:
+            framed = FRAMING[key]
+        else:
+            try:
+                framed = self._framing(crop, crop_aspect)
+            except Exception:  # noqa: BLE001 - only a better fit; without it, the bars rule below
+                framed = None
+            FRAMING[key] = framed
         if framed is not None:
             x, y, fw, fh = framed
             fw, fh = max(2, int(round(fw / 2)) * 2), max(2, int(round(fh / 2)) * 2)
@@ -489,7 +495,10 @@ class EditorPlayer(Player):
                                    capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
                 if len(r.stdout) >= fw * fh * 3:
                     src = QImage(r.stdout[: fw * fh * 3], fw, fh, fw * 3, QImage.Format_RGB888).copy()
-        self._still.emit(req, tgt, src)
+        try:
+            self._still.emit(req, tgt, src)
+        except RuntimeError:  # the viewer was replaced meanwhile (the editor's changes): nothing to show
+            pass
 
     def _show_still(self, req: int, tgt, src) -> None:
         if req != self.still_req:

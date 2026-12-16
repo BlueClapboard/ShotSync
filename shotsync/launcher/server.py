@@ -349,6 +349,23 @@ def analysis_model(path: str, target: str) -> dict:
         "source_path": d["source"].get("path", ""),
         "target_path": d["target"].get("path", ""),
         "audio_speed": float(d.get("audio_speed") or d.get("speed") or 1.0),
+        # what the editor changes, as the analysis keeps it
+        "raw": {
+            "path": found["path"],
+            "ratio": float(d["ratio"]),
+            "source_frames": int(d["source"]["frames"]),
+            "target_frames": int(d["target"]["frames"]),
+            "segments": [
+                {k: t[k] for k in ("a0", "a1", "offset_frames", "shots", "confidence", "non_matching_shots",
+                                   "different_length_shots", "edited") if k in t}
+                for t in d["segments"]
+            ],  # fmt: skip
+            "audio": [
+                {k: g[k] for k in ("start", "end", "A", "measured", "method", "confidence", "visual", "edited", "cut") if k in g}
+                for g in d["audio"]
+            ],
+            "edited": d.get("edited"),
+        },
     }
 
 
@@ -621,6 +638,27 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(PREVIEW.jump(float(body.get("delta", 0))))
             elif u.path == "/api/editor":
                 self._json(PREVIEW.editor(body, find_analysis))
+            elif u.path == "/api/audio_match":
+                from .editing import audio_match
+
+                found = find_analysis(body.get("analysis", ""), body.get("target", ""))
+                if not found["ok"]:
+                    self._json({"ok": False})
+                else:
+                    d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
+                    self._json(audio_match(d, body.get("source") or d["source"]["path"], body.get("target") or d["target"]["path"],
+                                           float(body["start"]), float(body["end"]), float(body["A"])))  # fmt: skip
+            elif u.path == "/api/editor_save":
+                from .editing import save_edits
+
+                found = find_analysis(body.get("analysis", ""), body.get("target", ""))
+                if not found["ok"] or JOB["running"]:
+                    self._json({"ok": False, "error": "The analysis cannot be saved now."})
+                else:
+                    try:
+                        self._json(save_edits(found["path"], body["segments"], body["audio"], body.get("source", "")))
+                    except (OSError, ValueError, KeyError) as e:
+                        self._json({"ok": False, "error": str(e)})
             elif u.path == "/api/cancel":
                 p = JOB.get("proc")
                 if p and p.poll() is None:

@@ -171,6 +171,25 @@ class EditorHost(QObject):
             self.player.step(int(c["k"]))
         elif k == "view":
             self.player.set_view(c.get("mode", "side"), float(c.get("alpha", 0.5)))
+        elif k == "model":  # the editor's changes, played before they are saved: a new player at the same point
+            old = self.player
+            d = {**old.d, "segments": c["segments"], "audio": c["audio"]}
+            pos, paused, view = old.pos, old.paused, (old.picture.mode, old.picture.alpha)
+            pip = (old.picture.pip_w, old.picture.pip_dx, old.picture.pip_dy, old.picture.wipe)
+            geo = old.geometry()
+            old.stop()
+            old.setParent(None)
+            old.deleteLater()
+            self.player = EditorPlayer(d, old.source, old.target, old.keep_pitch, old.silent_gaps, self.key[-1], self.view)
+            self.key = (json.dumps(d, sort_keys=True),) + self.key[1:]
+            self.player.set_view(*view)
+            p = self.player.picture
+            p.pip_w, p.pip_dx, p.pip_dy, p.wipe = pip
+            self.player.setGeometry(geo)
+            self.player.show()
+            self.player.raise_()
+            self.player.paused = paused
+            self.player.start(pos)
 
     def place(self, rect) -> None:
         if not rect or self.player is None:
@@ -251,6 +270,10 @@ class Page(QWebEnginePage):
     def __init__(self, home: str, parent=None):
         super().__init__(parent)
         self.home = home
+
+    def javaScriptConsoleMessage(self, level, message, line, source):  # errors of the page go to the log
+        if level != QWebEnginePage.JavaScriptConsoleMessageLevel.InfoMessageLevel or message.startswith("[shotsync]"):
+            print(f"[page] {message} ({Path(source).name}:{line})", flush=True)
 
     def acceptNavigationRequest(self, url, kind, main_frame):
         if not url.toString().startswith(self.home):

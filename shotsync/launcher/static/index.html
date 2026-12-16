@@ -150,7 +150,9 @@
   <header class="ed-bar">
     <button id="ed-back" data-t="← Back"></button>
     <span class="ed-title"><b data-t="Editor"></b> <span id="ed-name"></span></span>
+    <span id="ed-dirty" data-t="• Unsaved changes" hidden></span>
     <span id="ed-info"></span>
+    <button id="ed-undo" data-tt="Undo (Ctrl+Z)" disabled>↶</button><button id="ed-redo" data-tt="Redo (Ctrl+Y)" disabled>↷</button>
     <button id="ed-save" class="primary" data-t="Save" data-tt="Saves the changes made in the editor to the analysis (a copy of the original is kept)" disabled></button>
   </header>
   <div class="ed-viewbar">
@@ -166,10 +168,21 @@
     <span class="zoom" data-tt="Zoom: mouse wheel over the timeline or these buttons; drag the timeline to move">
       <button id="ed-zoom-out" data-tt="Zoom out">−</button><button id="ed-zoom-in" data-tt="Zoom in">+</button><button id="ed-zoom-frames" data-t="Frames" data-tt="Zoom in to single frames around the playhead or the marker"></button><button id="ed-zoom-all" data-t="Whole film"></button>
     </span>
-    <span id="ed-help" data-t="Space: play / pause · ←/→: 1 frame · Shift+←/→: 1 s · ↑/↓: previous / next cut · Home/End · +/−: zoom · Esc: back"></span>
+    <span id="ed-tools"></span>
+    <span id="ed-help" data-tt="Space: play / pause · ←/→: 1 frame · Shift+←/→: 1 s · ↑/↓: previous / next cut · Home/End · +/−: zoom · S: split · Delete: delete · Alt+←/→: offset of the selection · Ctrl+Z / Ctrl+Y: undo / redo · Ctrl+S: save · Esc: back">?</span>
     <button id="ed-play" class="primary" data-tt="Play / pause (space)">▶</button>
   </div>
-  <div id="editor-view"><canvas id="ed-canvas"></canvas></div>
+  <div id="editor-view"><canvas id="ed-canvas"></canvas>
+    <div class="legend ed-legend">
+      <span><i class="sw ok"></i><span data-t="Synced / validated by the waveform"></span></span>
+      <span><i class="sw srcaudio"></i><span data-t="Source audio not validated by the waveform"></span></span>
+      <span><i class="sw targetaudio"></i><span data-t="Target audio"></span></span>
+      <span><i class="sw unverified"></i><span data-t="Picture not confirmed"></span></span>
+      <span><i class="sw diff"></i><span data-t="Edit difference"></span></span>
+      <span><i class="sw hatch"></i><span data-t="Part not validated by the waveform"></span></span>
+      <span><i class="sw edited"></i><span data-t="Edited"></span></span>
+    </div>
+  </div>
 </div>
 <script src="i18n.js"></script>
 <script src="app.js"></script>
