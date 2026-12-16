@@ -2,7 +2,7 @@
 // Tracks: frames of the target, picture segments (and edit differences), source audio clips with their
 // waveform, target audio waveform. Nothing is generated: the frames are read from the original target as
 // they are needed and the waveforms come from the audio the analysis keeps next to each video.
-const ED={data:null, a:0, b:0, sel:null, wave:{source:null, target:null}, tiles:new Map(), drag:null, hover:null, on:false, key:'',
+const ED={data:null, a:0, b:0, sel:null, wave:{source:null, target:null}, drag:null, hover:null, on:false, key:'',
   model:null, undo:[], redo:[], dirty:false, edge:null, match:null, tool:'select', cutAt:null};
 // the tools' drawings, the same on every system: a razor blade (cut tool: button and cursor, its point on
 // the cut line drawn under it) and the trim cursor of the edges (two bars with arrows)
@@ -46,7 +46,7 @@ function editorData(j){
   ED.data = j && j.ok ? j : null;
   $('edit-open').disabled=!ED.data;
   if(!ED.data && ED.on) closeEditor();
-  ED.sel=null; ED.tiles.clear(); ED.wave={source:null,target:null}; ED.fine=new Map(); ED.match=null;
+  ED.sel=null; ED.wave={source:null,target:null}; ED.fine=new Map(); ED.match=null;
   ED.undo=[]; ED.redo=[]; ED.dirty=false; ED.saving=false;
   if(!ED.data){ ED.model=null; edDraw(); edButtons(); return; }
   if(key!==ED.key){ ED.key=key; ED.a=0; ED.b=ED.data.duration; }
@@ -98,10 +98,21 @@ function edDraw(){
   edLines(g, rows);
   edInOutTracks(g, rows);
   edMarkers(g, rows, W);
+  // everything but the playhead, kept: while playing only the playhead moves (edDrawPos)
+  if(!ED.cacheCv) ED.cacheCv=document.createElement('canvas');
+  if(ED.cacheCv.width!==c.width || ED.cacheCv.height!==c.height){ ED.cacheCv.width=c.width; ED.cacheCv.height=c.height; }
+  ED.cacheCv.getContext('2d').drawImage(c, 0, 0); ED.cacheKey=[c.width, c.height, ED.a, ED.b].join();
   edPlayhead(g, rows);
   edDragLabel(g);
   edInfo();
   edZoombar();
+}
+function edDrawPos(){   // only the playhead moved: the kept drawing and the playhead on it
+  const c=edCanvas();
+  if(!ED.on || !ED.data || !ED.cacheCv || ED.drag || ED.cacheKey!==[c.width, c.height, ED.a, ED.b].join()){ edDraw(); return; }
+  const g=c.getContext('2d'), dpr=window.devicePixelRatio||1;
+  g.setTransform(1,0,0,1,0,0); g.drawImage(ED.cacheCv, 0, 0); g.setTransform(dpr,0,0,dpr,0,0);
+  edPlayhead(g, edRows());
 }
 
 // --- the headers of the tracks: lock, name, and the eye (video) or M / S (audio); a click changes them
@@ -254,40 +265,9 @@ function edRulerSamples(g, W, pxPerS){
   for(let k=Math.ceil(ED.a*fps); k/fps<=ED.b; k++){ const x=Math.round(edX(k/fps))+0.5; g.beginPath(); g.moveTo(x, ED_RULER-10); g.lineTo(x, ED_RULER); g.stroke(); }
 }
 
-// the frames of the target track: read from the original target as they are needed, at most 4 at a time
-// (the visible ones first); one that fails is asked again a little later
-const ED_TILE_MAX=4;
-function edTile(key, t){
-  let x=ED.tiles.get(key);
-  if(!x){ x={t, img:null, state:'wait', tries:0, retry:0}; ED.tiles.set(key, x); if(ED.tiles.size>500) ED.tiles.delete(ED.tiles.keys().next().value); }
-  return x;
-}
-function edTilePump(){
-  let busy=0; for(const x of ED.tiles.values()) if(x.state==='load') busy++;
-  const now=Date.now();
-  for(const key of (ED.tileWant||[])){
-    if(busy>=ED_TILE_MAX) break;
-    const x=ED.tiles.get(key); if(!x || x.state==='ok' || x.state==='load' || (x.state==='err' && now<x.retry)) continue;
-    const img=new Image(); x.state='load'; busy++;
-    img.onload=()=>{ x.img=img; x.state='ok'; edDraw(); edTilePump(); };
-    img.onerror=()=>{ x.state='err'; x.tries++; x.retry=Date.now()+Math.min(8000, 500*2**x.tries); setTimeout(edTilePump, Math.min(8000, 500*2**x.tries)+50); edTilePump(); };
-    img.src='/api/tile?w=160&t='+x.t.toFixed(3)+'&path='+encodeURIComponent(V.target||ED.data.target_path);
-  }
-}
-function edFrames(g, r){
-  const D=ED.data, fps=D.fps, name=(V.target||D.target_path||'').split(/[\\/]/).pop();
-  const c=edClip(g, 0, D.duration, r, ED_CLIP.dst, name);
-  const h=c.h-3, w=Math.round(h*16/9);
-  const count=Math.ceil(edWidth()/w)+1, want=[];
-  for(let i=0;i<count;i++){
-    const x=ED_LABEL+i*w, t=Math.floor(edT(x)*fps)/fps;
-    if(t>D.duration) break;
-    const key=t.toFixed(3), tile=edTile(key, t);
-    want.push(key);
-    if(tile.state==='ok') g.drawImage(tile.img, x+1, c.y+1, w-2, h);
-  }
-  ED.tileWant=want;
-  edTilePump();
+function edFrames(g, r){   // the target track: a bar with its name (no frames: reading them took a lot of processor)
+  const D=ED.data, name=(V.target||D.target_path||'').split(/[\\/]/).pop();
+  edClip(g, 0, D.duration, r, ED_CLIP.dst, name);
 }
 
 // the picture track as the Sync view draws it: synced segments in green, edit differences in yellow, picture
@@ -915,7 +895,7 @@ function edTimes(src_t, inside){
   const tcIn=$('ed-tc'); if(tcIn && document.activeElement!==tcIn) tcIn.value=tc(ED.pos);
   if(src_t!==undefined){
     $('ed-src-t').textContent = src_t>=0 ? tc(src_t, MODEL.source_fps) : '–';
-    $('ed-note').textContent = inside===false ? T('This part of the target is not synced with the source. The source picture is only a guide.') : '';
+    $('ed-note').textContent = inside===false ? T('There is no source picture in this part.') : '';
   }
 }
 function edView(){
@@ -925,10 +905,16 @@ function edView(){
   try{ localStorage.setItem('shotsync_ed_mode', ED.mode); localStorage.setItem('shotsync_ed_alpha', ED.alpha); }catch(e){}
 }
 let ED_POLL=null;
-function edPoll(){
+function edPoll(){   // the position, the state and the meters of the viewer: 20 times a second playing, 4 paused
   if(ED_POLL) return;
-  ED_POLL=setInterval(async()=>{
-    if(!ED.on){ clearInterval(ED_POLL); ED_POLL=null; return; }
+  const loop=async()=>{
+    if(!ED.on){ ED_POLL=null; return; }
+    await edPollOnce();
+    ED_POLL=ED.on ? setTimeout(loop, ED.playing || ED.rev ? 50 : 250) : null;
+  };
+  ED_POLL=setTimeout(loop, 0);
+}
+async function edPollOnce(){
     let j={open:false};
     try{ j=await (await fetch('/api/editor')).json(); }catch(e){}
     if(!j.open || !ED.on) return;
@@ -938,10 +924,9 @@ function edPoll(){
       else if(!j.playing && Date.now()-ED.loop>1000) ED.loop=0;
     }
     $('ed-play').textContent = j.playing ? '❚❚' : '▶';
-    if(j.playing || Math.abs(j.pos-ED.pos)>0.5/ED.data.fps){ ED.pos=j.pos; edKeepInView(); edDraw(); }
+    if(j.playing || Math.abs(j.pos-ED.pos)>0.5/ED.data.fps){ ED.pos=j.pos; edKeepInView(); edDrawPos(); }
     edTimes(j.src_t, j.inside);
     edMeters(j.levels, j.channels);
-  }, 50);
 }
 
 // the level meters on the right of the timeline: one per channel of the audio being played (the layout of

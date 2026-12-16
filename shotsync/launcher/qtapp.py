@@ -117,6 +117,14 @@ class PreviewWindow(QWidget):
         return self.isVisible() and self.player is not None
 
 
+def _pace(timer: QTimer, player) -> None:
+    """The player's timer: every 4 ms while it plays (to feed the sound card and show the frames on time), only
+    10 times a second paused (there is nothing to do: it waits for the next play without using processor)."""
+    want = 100 if player.paused else 4
+    if timer.interval() != want:
+        timer.setInterval(want)
+
+
 class EditorHost(QObject):
     """The editor's viewer (qteditor), placed over the editor screen of the page where the page says (in
     page pixels). Its commands come from the page through the server (QtPreview.editor)."""
@@ -126,7 +134,12 @@ class EditorHost(QObject):
         self.view, self.preview, self.player, self.key = view, preview, None, None
         self.tracks = {}  # the eye and the mute of the editor's tracks (kept when the player is made again)
         self.timer = QTimer(self)
-        self.timer.timeout.connect(lambda: self.player and self.player.advance())
+        self.timer.timeout.connect(self._advance)
+
+    def _advance(self) -> None:
+        if self.player:
+            self.player.advance()
+            _pace(self.timer, self.player)
 
     def command(self, c: dict) -> None:
         from .qteditor import EditorPlayer
@@ -199,6 +212,8 @@ class EditorHost(QObject):
             self.player.raise_()
             self.player.paused = paused
             self.player.start(pos)
+        if self.timer.isActive():
+            _pace(self.timer, self.player)  # at once: a play does not wait for the next quiet tick
 
     def place(self, rect) -> None:
         if not rect or self.player is None:

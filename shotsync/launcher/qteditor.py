@@ -21,7 +21,10 @@ from PySide6.QtWidgets import QWidget
 from .qtplayer import HIDDEN, Player
 
 MODES = ("side", "pip", "wipe", "overlay", "diff")
-LABELS = {"en": ("SOURCE", "TARGET", "Loading…"), "es": ("ORIGEN", "DESTINO", "Cargando…")}
+LABELS = {
+    "en": ("SOURCE", "TARGET", "Loading…", "No source picture"),
+    "es": ("ORIGEN", "DESTINO", "Cargando…", "Sin imagen del origen"),
+}
 ACTIVE = {}  # active picture area of each video (without black bars), measured once per file
 FRAMING = {}  # where the source sits on the target frame, per pair of videos
 
@@ -156,6 +159,7 @@ class CompareView(QWidget):
         self.src_rect = None
         self.mode, self.alpha, self.wipe = "side", 0.5, 0.5
         self.show_src = self.show_dst = True  # the eye of the source (V2) and target (V1) tracks
+        self.src_off = False  # the target time is outside every segment: no source picture there
         self.pip_w, self.pip_dx, self.pip_dy = 0.32, 16.0, 16.0  # width (part of the picture), from the corner
         self.drag = None
         self.setMouseTracking(True)
@@ -213,26 +217,33 @@ class CompareView(QWidget):
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#0c0e12"))
-        src_label, dst_label, loading = self.labels
+        src_label, dst_label, loading, no_source = self.labels
+        source = None if self.src_off else self.source  # outside the segments: no source picture
         if self.target is None:
             p.setPen(QColor("#9aa1ad"))
             p.drawText(self.rect(), Qt.AlignCenter, loading)
             return
         if not (self.show_src and self.show_dst):  # one of the two hidden: the other one alone, whole
-            img, label = (self.source, src_label) if self.show_src else (self.target, dst_label) if self.show_dst else (None, "")
+            img, label = (source, src_label) if self.show_src else (self.target, dst_label) if self.show_dst else (None, "")
             if img is not None:
                 r = self._fit(img.width(), img.height(), QRectF(self.rect()))
                 p.drawImage(r, img)
                 self._chip(p, label, r.x() + 8, r.y() + 8)
+            elif self.show_src and self.src_off:
+                p.setPen(QColor("#9aa1ad"))
+                p.drawText(self.rect(), Qt.AlignCenter, no_source)
             return
         if self.mode == "side":
             half = (self.width() - 12) / 2
             left = QRectF(0, 0, half, self.height())
             right = QRectF(half + 12, 0, half, self.height())
-            if self.source is not None:
-                r = self._fit(self.source.width(), self.source.height(), left)
-                p.drawImage(r, self.source)
+            if source is not None:
+                r = self._fit(source.width(), source.height(), left)
+                p.drawImage(r, source)
                 self._chip(p, src_label, r.x() + 8, r.y() + 8)
+            elif self.src_off:
+                p.setPen(QColor("#9aa1ad"))
+                p.drawText(left, Qt.AlignCenter, no_source)
             r = self._fit(self.target.width(), self.target.height(), right)
             p.drawImage(r, self.target)
             self._chip(p, dst_label, r.x() + 8, r.y() + 8)
@@ -241,9 +252,9 @@ class CompareView(QWidget):
         p.drawImage(r, self.target)
         s = self._source_in(r)
         p.setClipRect(r)  # a source bigger than the target frame (the target is a part of it) is cut to it
-        if self.mode == "pip" and self.source is not None:
+        if self.mode == "pip" and source is not None:
             q = self._pip_rect()
-            p.drawImage(q, self.source)
+            p.drawImage(q, source)
             p.setPen(QPen(QColor("#e6e8ec"), 1.5))
             p.setBrush(Qt.NoBrush)
             p.drawRect(q)
@@ -252,12 +263,12 @@ class CompareView(QWidget):
             p.drawPolygon([q.topLeft(), q.topLeft() + QPointF(14, 0), q.topLeft() + QPointF(0, 14)])
             self._chip(p, src_label, q.x() + 8, q.bottom() - 28)
             self._chip(p, dst_label, r.x() + 8, r.y() + 8)
-        elif self.mode == "wipe" and self.source is not None:
+        elif self.mode == "wipe" and source is not None:
             x = r.x() + r.width() * self.wipe
             p.save()
             p.setClipRect(QRectF(r.x(), r.y(), x - r.x(), r.height()))
             p.fillRect(r, QColor("#000"))
-            p.drawImage(s, self.source)
+            p.drawImage(s, source)
             p.restore()
             p.setPen(QPen(QColor("#ffffff"), 2))
             p.drawLine(QPointF(x, r.y()), QPointF(x, r.bottom()))
@@ -265,21 +276,21 @@ class CompareView(QWidget):
             p.drawEllipse(QPointF(x, r.center().y()), 7, 7)
             self._chip(p, src_label, r.x() + 8, r.y() + 8)
             self._chip(p, dst_label, r.right() - 8, r.y() + 8, right=True)
-        elif self.mode == "overlay" and self.source is not None:
+        elif self.mode == "overlay" and source is not None:
             p.setOpacity(self.alpha)
-            p.drawImage(s, self.source)
+            p.drawImage(s, source)
             p.setOpacity(1)
             self._chip(p, f"{src_label} {round(self.alpha * 100)} % · {dst_label}", r.x() + 8, r.y() + 8)
-        elif self.mode == "diff" and self.source is not None:
+        elif self.mode == "diff" and source is not None:
             p.setCompositionMode(QPainter.CompositionMode_Difference)
-            p.drawImage(s, self.source)
+            p.drawImage(s, source)
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
             self._chip(p, f"{src_label} − {dst_label}", r.x() + 8, r.y() + 8)
 
     # --- mouse: the picture in picture moves and resizes; the wipe line moves
 
     def _hit(self, pos):
-        if self.mode == "pip" and self.source is not None:
+        if self.mode == "pip" and self.source is not None and not self.src_off:
             q = self._pip_rect()
             if (pos - q.topLeft()).manhattanLength() < 22:
                 return "resize"
@@ -476,6 +487,16 @@ class EditorPlayer(Player):
             finally:
                 p.kill()
 
+    def advance(self) -> None:
+        super().advance()
+        if not self.paused:  # playing: no source picture outside the segments
+            self._source_here(source_frame(self.d, self.pos)[1])
+
+    def _source_here(self, inside: bool) -> None:
+        if self.picture.src_off == inside:
+            self.picture.src_off = not inside
+            self.picture.update()
+
     # --- paused: the exact frames of both videos (read apart, the last one asked wins)
 
     def show_still(self, t: float) -> None:
@@ -503,6 +524,7 @@ class EditorPlayer(Player):
                                    capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
                 if len(r.stdout) >= fw * fh * 3:
                     src = QImage(r.stdout[: fw * fh * 3], fw, fh, fw * 3, QImage.Format_RGB888).copy()
+        self._still_inside = (req, source_frame(self.d, n / self.fps)[1])
         try:
             self._still.emit(req, tgt, src)
         except RuntimeError:  # the viewer was replaced meanwhile (the editor's changes): nothing to show
@@ -513,6 +535,9 @@ class EditorPlayer(Player):
             return
         if tgt is not None:
             self.picture.show_frame(tgt)
+        r, inside = getattr(self, "_still_inside", (None, True))
+        if r == req:
+            self._source_here(inside)
         self.picture.show_source(src)
 
     # --- for the page

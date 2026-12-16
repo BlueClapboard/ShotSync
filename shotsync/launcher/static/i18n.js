@@ -1,5 +1,6 @@
 // Spanish texts of the page (key: the English text used in app.js)
 const ES={
+ "There is no source picture in this part.": "En este tramo no hay imagen del origen.",
  "smp": "muestra",
  "One audio sample earlier (1/48000 s)": "Una muestra de audio antes (1/48000 s)",
  "One audio sample later (1/48000 s)": "Una muestra de audio después (1/48000 s)",
