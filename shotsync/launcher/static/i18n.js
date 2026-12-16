@@ -1,5 +1,8 @@
 // Spanish texts of the page (key: the English text used in app.js)
 const ES={
+ "smp": "muestra",
+ "One audio sample earlier (1/48000 s)": "Una muestra de audio antes (1/48000 s)",
+ "One audio sample later (1/48000 s)": "Una muestra de audio después (1/48000 s)",
  "Set an in point (I) and an out point (O) first.": "Pon antes una entrada (I) y una salida (O).",
  "Select a clip or a segment of the track first.": "Selecciona antes un clip o un segmento de la pista.",
  "The playhead is not inside a clip of that track.": "El cabezal no está dentro de un clip de esa pista.",

@@ -413,9 +413,10 @@ PEAKS_RATE = 100  # waveform points per second
 
 
 def waveform(path: str, target: str = "") -> tuple:
-    """Waveform of a video for the editor: the loudest point of every 10 ms (0-255, square root so that the
-    quiet parts are still seen), from the audio that the analysis keeps in the target's work folder (nothing is
-    decoded or written). Returns (bytes, speed of that audio), or (b"", 0) if there is none."""
+    """Waveform of a video for the editor, as Premiere draws it: for every 10 ms the lowest and the highest
+    point of the wave (int8 pairs, full scale = ±127, all channels mixed), from the audio that the analysis
+    keeps in the target's work folder (nothing is decoded or written). Returns (bytes, speed of that audio),
+    or (b"", 0) if there is none. Closer, the editor asks for the real samples (samples())."""
     import numpy as np
 
     from ..video.reader import cache_file
@@ -430,11 +431,126 @@ def waveform(path: str, target: str = "") -> tuple:
             x, sr, speed = d["x"], int(d["sr"]), float(d["speed"])
         n = max(1, sr // PEAKS_RATE)
         m = len(x) // n
-        peaks = np.abs(x[: m * n].reshape(m, n)).max(axis=1)
-        top = float(np.percentile(peaks, 99.9)) or 1.0
+        x = x[: m * n].reshape(m, n)
+        lo = np.clip(np.round(x.min(axis=1) * 127), -127, 127).astype(np.int8)
+        hi = np.clip(np.round(x.max(axis=1) * 127), -127, 127).astype(np.int8)
         PEAKS.clear()  # one film at a time is enough (the two versions of the open analysis)
-        PEAKS[key] = ((np.sqrt(np.clip(peaks / top, 0, 1)) * 255).astype(np.uint8).tobytes(), speed)
+        PEAKS[key] = (np.stack([lo, hi], axis=1).tobytes(), speed)
     return PEAKS[key]
+
+
+SAMPLES = {}
+SAMPLES_RATE = 48000  # the real waveform of the editor, at the sample
+
+
+def samples(path: str, target: str, t0: float, dur: float) -> tuple:
+    """The real wave of a video between t0 and t0 + dur (in the timeline of the audio of the analysis, i.e.
+    with its speed corrected), all channels mixed, int16 at 48 kHz, decoded from the original: the editor
+    asks for it when it is zoomed in closer than the 10 ms of waveform(). Returns (bytes, the exact start)."""
+    from ..video.reader import cache_file
+
+    p = Path(path)
+    cache = cache_file(p, ".measure_audio.npz", Path(target) if target else p)
+    if not p.is_file() or not cache.is_file():
+        return b"", t0
+    begin = max(0.0, t0)
+    key = (str(p), str(cache), begin, round(dur, 3))
+    if key not in SAMPLES:
+        if len(SAMPLES) > 120:
+            SAMPLES.pop(next(iter(SAMPLES)))
+        x, sr8, track, speed = _measure_audio(cache)
+        data = _decode_window(p, track, speed, begin / speed, dur / speed)
+        SAMPLES[key] = (data, float(begin + _lag(str(p), data, x, sr8, begin)))  # (a plain float for the header)
+    return SAMPLES[key]
+
+
+_MEASURE = {}
+_LAGS = {}
+
+
+def _measure_audio(cache: Path):
+    """The audio of the analysis (8 kHz, the timeline of every offset), kept while it is open."""
+    import numpy as np
+
+    k = (str(cache), cache.stat().st_mtime)
+    if k not in _MEASURE:
+        if len(_MEASURE) > 1:
+            _MEASURE.clear()
+        with np.load(cache) as d:
+            _MEASURE[k] = (d["x"], int(d["sr"]), int(d["track"]), float(d["speed"]))
+    return _MEASURE[k]
+
+
+def _lag(key: str, data: bytes, x, sr8: int, u0: float) -> float:
+    """How far the decoded piece is from the same sound in the audio of the analysis (s): that one decided
+    every offset and is what the export plays (decoded whole, with its timestamps corrected), and a piece
+    decoded on its own can be some ms away from it. Found by correlation, to a fraction of its samples; where
+    it cannot be found (silence), the last one found nearby in that film."""
+    import numpy as np
+
+    y = np.frombuffer(data, np.int16).astype(np.float32) / 32767
+    k = SAMPLES_RATE // sr8
+    y = y[: len(y) // k * k].reshape(-1, k).mean(axis=1)
+    m, i0 = int(0.06 * sr8), int(round(u0 * sr8))
+    ref = x[max(0, i0 - m) : i0 + len(y) + m]
+    lag = None
+    if len(y) > sr8 // 4 and len(ref) > len(y) and np.std(y) > 1e-3:
+        c = np.correlate(ref, y, mode="valid")
+        j = int(np.argmax(c))
+        r = c[j] / (np.linalg.norm(y) * np.linalg.norm(ref[j : j + len(y)]) + 1e-9)
+        if r > 0.6:
+            f = 0.0
+            if 0 < j < len(c) - 1:  # the peak between two samples
+                d = c[j - 1] - 2 * c[j] + c[j + 1]
+                f = 0.5 * (c[j - 1] - c[j + 1]) / d if d else 0.0
+            # (each mean of k samples stands for the middle of them: (k - 1) / 2 samples later)
+            lag = (j + f - (i0 - max(0, i0 - m))) / sr8 - (k - 1) / 2 / SAMPLES_RATE
+    known = _LAGS.setdefault(key, {})
+    if lag is not None:
+        known[round(u0)] = lag
+        return lag
+    near = sorted(known, key=lambda t: abs(t - u0))
+    return known[near[0]] if near and abs(near[0] - u0) < 120 else 0.0
+
+
+_START = {}
+
+
+def _decode_window(p: Path, track: int, speed: float, begin: float, length: float) -> bytes:
+    """Decodes [begin, begin + length] s of the video's track (its own timeline, from the start of the file),
+    exactly at the sample (a seek a little before, the timestamps kept as they are with -copyts and atrim at
+    the exact time), and puts it on the timeline of the audio of the analysis: SAMPLES_RATE samples per
+    second of time·speed (interpolated here: ffmpeg's speed filters lose or add a few ms on a short piece)."""
+    import subprocess
+
+    import numpy as np
+
+    from ..audio.extraction import audio_info
+
+    if str(p) not in _START:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", str(p)],
+            capture_output=True, text=True,
+        ).stdout.strip()  # fmt: skip
+        try:
+            _START[str(p)] = (float(out or 0), int(audio_info(p, track)[0]))
+        except (ValueError, TypeError):
+            _START[str(p)] = (0.0, 48000)
+    start, sr = _START[str(p)]
+    t0 = start + begin
+    seek = max(0.0, t0 - 2.0)
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{seek:.3f}", "-copyts", "-i", str(p), "-map", f"0:a:{track}", "-vn",
+           "-af", f"atrim=start={t0:.6f}:duration={length + 0.01:.6f},asetpts=PTS-STARTPTS",
+           "-ac", "1", "-f", "s16le", "-"]  # fmt: skip
+    try:
+        raw = np.frombuffer(subprocess.run(cmd, capture_output=True, timeout=30).stdout, np.int16)
+    except (OSError, subprocess.SubprocessError):
+        return b""
+    if not len(raw):
+        return b""
+    n = int(length * speed * SAMPLES_RATE)
+    pos = np.arange(n) / (SAMPLES_RATE * speed) * sr  # where each output sample falls in the decoded piece
+    return np.interp(pos, np.arange(len(raw)), raw.astype(np.float32)).astype(np.int16).tobytes()
 
 
 TILES = {}
@@ -589,6 +705,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(analysis_model(q.get("path", [""])[0], q.get("target", [""])[0], q.get("source", [""])[0]))
             elif u.path == "/api/thumb":
                 self._send(thumbnail(q["path"][0]), "image/jpeg")
+            elif u.path == "/api/samples":
+                data, start = samples(
+                    q["path"][0], q.get("target", [""])[0], float(q["t0"][0]), float(q.get("dur", ["1"])[0])
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Rate", str(SAMPLES_RATE))
+                self.send_header("X-Start", repr(float(start)))
+                self.end_headers()
+                self.wfile.write(data)
             elif u.path == "/api/waveform":
                 data, speed = waveform(q["path"][0], q.get("target", [""])[0])
                 self.send_response(200)

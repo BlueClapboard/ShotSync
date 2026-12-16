@@ -46,7 +46,7 @@ function editorData(j){
   ED.data = j && j.ok ? j : null;
   $('edit-open').disabled=!ED.data;
   if(!ED.data && ED.on) closeEditor();
-  ED.sel=null; ED.tiles.clear(); ED.wave={source:null,target:null}; ED.match=null;
+  ED.sel=null; ED.tiles.clear(); ED.wave={source:null,target:null}; ED.fine=new Map(); ED.match=null;
   ED.undo=[]; ED.redo=[]; ED.dirty=false; ED.saving=false;
   if(!ED.data){ ED.model=null; edDraw(); edButtons(); return; }
   if(key!==ED.key){ ED.key=key; ED.a=0; ED.b=ED.data.duration; }
@@ -60,8 +60,8 @@ async function edLoadWave(which){
   const path = which==='source' ? (V.source||ED.data.source_path) : (V.target||ED.data.target_path);
   try{
     const r=await fetch('/api/waveform?path='+encodeURIComponent(path)+'&target='+encodeURIComponent(V.target||ED.data.target_path||''));
-    const buf=new Uint8Array(await r.arrayBuffer());
-    if(buf.length) ED.wave[which]={peaks:buf, rate:+r.headers.get('X-Rate'), speed:+r.headers.get('X-Speed')};
+    const buf=new Int8Array(await r.arrayBuffer());
+    if(buf.length) ED.wave[which]={mm:buf, n:buf.length>>1, rate:+r.headers.get('X-Rate'), speed:+r.headers.get('X-Speed'), which, path};
   }catch(e){}
   edDraw();
 }
@@ -211,6 +211,7 @@ function edRuler(g, W){
   const steps=[1/fps,2/fps,5/fps,10/fps,0.5,1,2,5,10,15,30,60,120,300,600,900,1800,3600];
   const step=steps.find(s=>s*pxPerS>=90) || 3600;
   g.fillStyle='#1d1d1d'; g.fillRect(ED_LABEL, 0, W-ED_LABEL-8, ED_RULER);
+  if(pxPerS/fps>=240){ edRulerSamples(g, W, pxPerS); return; }
   g.fillStyle='#9a9a9a'; g.strokeStyle='#4a4a4a'; g.lineWidth=1;
   const first=Math.ceil(ED.a/step)*step;
   for(let t=first; t<=ED.b+1e-9; t+=step){
@@ -224,6 +225,33 @@ function edRuler(g, W){
     g.strokeStyle='#2c313a';
     for(let n=Math.ceil(ED.a*fps); n/fps<=ED.b; n++){ const x=Math.round(edX(n/fps))+0.5; g.beginPath(); g.moveTo(x, ED_RULER-3); g.lineTo(x, ED_RULER); g.stroke(); }
   }
+}
+
+// very close: the ruler in audio samples, as Premiere: hh:mm:ss:sample of that second (48 kHz)
+function edRulerSamples(g, W, pxPerS){
+  const pxS=pxPerS/ED_SR, steps=[1,2,5,10,20,50,100,200,500,1000,2000,5000,10000,24000];
+  const step=steps.find(s=>s*pxS>=110) || 48000;
+  g.fillStyle='#9a9a9a'; g.strokeStyle='#4a4a4a'; g.lineWidth=1;
+  const p2=v=>String(v).padStart(2,'0');
+  // the seconds as in the timecode (counted in whole frames, like the rest of the editor) and the samples
+  // since the start of that second, in round steps from it
+  const fps=ED.data.fps, nom=Math.round(fps), secLen=nom/fps;
+  for(let sec=Math.floor(Math.floor(ED.a*fps+1e-6)/nom); sec*secLen<=ED.b; sec++){
+    const base=sec*secLen;
+    for(let m=Math.max(0, Math.ceil((ED.a-base)*ED_SR/step)); base+m*step/ED_SR<=Math.min(ED.b, base+secLen)+1e-9; m++){
+      const t=base+m*step/ED_SR, x=Math.round(edX(t))+0.5, r=m*step;
+      if(r>0 && base+secLen-t<step/ED_SR/2) continue;   // too close to the next second
+      g.beginPath(); g.moveTo(x, ED_RULER-6); g.lineTo(x, ED_RULER); g.stroke();
+      const label=`${p2(Math.floor(sec/3600))}:${p2(Math.floor(sec/60)%60)}:${p2(sec%60)}:${String(r).padStart(5,'0')}`, w=g.measureText(label).width;
+      g.fillText(label, Math.min(Math.max(x-w/2, ED_LABEL), W-8-w), ED_RULER/2-2);
+    }
+  }
+  if(pxS>=6){
+    g.strokeStyle='#2c313a';
+    for(let n=Math.ceil(ED.a*ED_SR); n/ED_SR<=ED.b; n++){ const x=Math.round(edX(n/ED_SR))+0.5; g.beginPath(); g.moveTo(x, ED_RULER-3); g.lineTo(x, ED_RULER); g.stroke(); }
+  }
+  g.strokeStyle='#8a8f98';   // the frame edges stay visible, brighter
+  for(let k=Math.ceil(ED.a*fps); k/fps<=ED.b; k++){ const x=Math.round(edX(k/fps))+0.5; g.beginPath(); g.moveTo(x, ED_RULER-10); g.lineTo(x, ED_RULER); g.stroke(); }
 }
 
 // the frames of the target track: read from the original target as they are needed, at most 4 at a time
@@ -301,22 +329,72 @@ function edHoverText(x, y){
   return '';
 }
 
-// the waveform of one track between two target times, each pixel the loudest point under it
-function edWave(g, r, wave, t0, t1, map, color, gain_db){
-  const k=Math.sqrt(10**((gain_db||0)/20));   // the peaks are drawn on a square-root scale
-  if(!wave) return;
-  const x0=Math.max(ED_LABEL, Math.floor(edX(t0))), x1=Math.min(ED_LABEL+edWidth(), Math.ceil(edX(t1)));
-  const mid=r.y+r.h/2, half=r.h/2-3;
-  g.fillStyle=color;
-  for(let x=x0; x<x1; x++){
-    const a=map(edT(x)), b=map(edT(x+1));
-    let i0=Math.floor(Math.min(a,b)*wave.rate), i1=Math.ceil(Math.max(a,b)*wave.rate);
-    if(i1<=0 || i0>=wave.peaks.length) continue;
-    i0=Math.max(0,i0); i1=Math.min(wave.peaks.length, Math.max(i1,i0+1));
-    let p=0; for(let i=i0;i<i1;i++) if(wave.peaks[i]>p) p=wave.peaks[i];
-    const h=Math.max(1, Math.min(half, p/255*half*k));
-    g.fillRect(x, mid-h, 1, 2*h);
+// the waveform of one track between two target times, as Premiere draws it: the real wave around the middle
+// line, at its true level (and the gain set in the editor). Far away, from the 10 ms points the analysis keeps
+// (the lowest and highest of each); closer, from the real samples (48 kHz, read from the original as they are
+// needed), each pixel from its lowest to its highest sample; closer still, the wave itself through its
+// samples, with a dot on each one. Target time t is time (t - A)·k in the timeline of that audio.
+const ED_SR=48000, ED_CHUNK=1;   // samples: rate, seconds per request
+function edFineChunk(wave, c){
+  const key=wave.which+':'+c; let x=ED.fine.get(key);
+  if(x) return x.data ? x : null;
+  x={data:null, start:0}; ED.fine.set(key, x);
+  if(ED.fine.size>80) ED.fine.delete(ED.fine.keys().next().value);
+  fetch('/api/samples?path='+encodeURIComponent(wave.path)+'&target='+encodeURIComponent(V.target||ED.data.target_path||'')+'&t0='+(c*ED_CHUNK)+'&dur='+(ED_CHUNK+0.02))
+    .then(async r=>{ x.start=+r.headers.get('X-Start'); x.data=new Int16Array(await r.arrayBuffer()); edDraw(); })
+    .catch(()=>{ ED.fine.delete(key); });
+  return null;
+}
+function edFineRange(wave, u0, u1){   // [lowest, highest] sample (−1…1) between audio times u0 and u1, or null if not here yet
+  let lo=1, hi=-1;
+  for(let c=Math.floor(u0/ED_CHUNK); c<=Math.floor(u1/ED_CHUNK); c++){
+    const x=edFineChunk(wave, c); if(!x) return null;
+    const i0=Math.max(0, Math.floor((Math.max(u0, c*ED_CHUNK)-x.start)*ED_SR)), i1=Math.min(x.data.length, Math.ceil((Math.min(u1, (c+1)*ED_CHUNK)-x.start)*ED_SR));
+    for(let i=i0;i<Math.max(i1,i0+1) && i<x.data.length;i++){ const v=x.data[i]; if(v<lo*32767) lo=v/32767; if(v>hi*32767) hi=v/32767; }
   }
+  return hi<lo ? [0,0] : [lo, hi];
+}
+function edFineSample(wave, n){   // sample n (at 48 kHz from the start of that audio), or null
+  const u=n/ED_SR, c=Math.floor(u/ED_CHUNK), x=edFineChunk(wave, c); if(!x) return null;
+  const i=Math.round((u-x.start)*ED_SR); return i>=0 && i<x.data.length ? x.data[i]/32767 : 0;
+}
+function edWave(g, r, wave, t0, t1, A, k, color, gain_db){
+  if(!wave) return;
+  const gain=10**((gain_db||0)/20);
+  const x0=Math.max(ED_LABEL, Math.floor(edX(t0))), x1=Math.min(ED_LABEL+edWidth(), Math.ceil(edX(t1)));
+  if(x1<=x0) return;
+  const mid=r.y+r.h/2, half=r.h/2-3, y=v=>mid-Math.max(-1, Math.min(1, v*gain))*half;   // (r: the body of the clip, under its strip)
+  const U=t=>(t-A)*k, secPx=Math.abs(U(edT(x0+1))-U(edT(x0)));
+  g.save(); g.beginPath(); g.rect(x0, r.y, x1-x0, r.h); g.clip();
+  g.fillStyle=color; g.strokeStyle=color;
+  if(secPx<1/wave.rate){
+    g.globalAlpha=0.35; g.fillRect(x0, Math.round(mid), x1-x0, 1); g.globalAlpha=1;   // the middle line
+  }
+  if(secPx*ED_SR<1){   // closer than one sample per pixel: the wave through its samples
+    const n0=Math.floor(U(edT(x0))*ED_SR)-1, n1=Math.ceil(U(edT(x1))*ED_SR)+1, pts=[];
+    let ok=true;
+    for(let n=Math.min(n0,n1); n<=Math.max(n0,n1); n++){ const v=edFineSample(wave, n); if(v===null){ ok=false; break; } pts.push([edX(n/ED_SR/k+A), y(v)]); }
+    if(ok){
+      g.lineWidth=1.2; g.beginPath(); pts.forEach(([px,py],i)=>i?g.lineTo(px,py):g.moveTo(px,py)); g.stroke();
+      if(1/(secPx*ED_SR)>=6) for(const [px,py] of pts){ g.fillRect(px-1.5, py-1.5, 3, 3); }
+      g.restore(); return;
+    }
+  }
+  for(let x=x0; x<x1; x++){
+    const a=U(edT(x)), b=U(edT(x+1)), u0=Math.min(a,b), u1=Math.max(a,b);
+    let mm=null;
+    if(secPx<1/wave.rate) mm=edFineRange(wave, u0, u1);
+    if(!mm){
+      let i0=Math.floor(u0*wave.rate), i1=Math.ceil(u1*wave.rate);
+      if(i1<=0 || i0>=wave.n) continue;
+      i0=Math.max(0,i0); i1=Math.min(wave.n, Math.max(i1,i0+1));
+      let lo=127, hi=-127; for(let i=i0;i<i1;i++){ const l=wave.mm[2*i], h=wave.mm[2*i+1]; if(l<lo) lo=l; if(h>hi) hi=h; }
+      mm=[lo/127, hi/127];
+    }
+    const ya=y(mm[1]), yb=y(mm[0]);
+    g.fillRect(x, ya, 1, Math.max(1, yb-ya));
+  }
+  g.restore();
 }
 function edSourceAudio(g, r){
   const D=ED.data, w=ED.wave.source;
@@ -326,7 +404,7 @@ function edSourceAudio(g, r){
   const targetPart=(p0,p1)=>{
     const gg=ED.model ? edGapGain({a:p0, b:p1}) : 0;
     const c=edClip(g, p0, p1, r, ED_CLIP.target, T('Target audio')+(gg?` · ${gg>0?'+':''}${gg} dB`:''));
-    if(wt && ED.model) edWave(g, c, wt, Math.max(p0,ED.a), Math.min(p1,ED.b), t=>t, 'rgba(205,224,245,.75)', gg);
+    if(wt && ED.model) edWave(g, c, wt, Math.max(p0,ED.a), Math.min(p1,ED.b), 0, 1, 'rgba(205,224,245,.75)', gg);
   };
   let pos=0;
   const clips=D.audio.map((c,i)=>[c,i]).sort((x,y)=>x[0][0]-y[0][0]);
@@ -350,7 +428,7 @@ function edSourceAudio(g, r){
       for(const [hx] of edFadeHandles(i)){ g.fillStyle='#d9d9d9'; g.fillRect(hx-4, c.y+2, 8, 8); g.strokeStyle='#111'; g.lineWidth=1; g.strokeRect(hx-3.5, c.y+2.5, 7, 7); }
     }
     // the source audio of this clip: target time t is source time (t - A), in the timeline of its audio
-    if(w){ const k=D.audio_speed/(w.speed||D.audio_speed); edWave(g, cr, w, Math.max(a,ED.a), Math.min(b,ED.b), t=>(t-A)*k, 'rgba(230,240,235,.72)', gain); }
+    if(w){ const k=D.audio_speed/(w.speed||D.audio_speed); edWave(g, {y:cr.y, h:cr.h}, w, Math.max(a,ED.a), Math.min(b,ED.b), A, k, 'rgba(230,240,235,.72)', gain); }
   }
   if(D.duration-pos>0.02 && pos<ED.b) targetPart(pos, D.duration);
   edCrossfades(g, r, clips);
@@ -394,7 +472,7 @@ function edTargetAudio(g, r){
   const D=ED.data, w=ED.wave.target, name=(V.target||D.target_path||'').split(/[\\/]/).pop();
   const c=edClip(g, 0, D.duration, r, ED_CLIP.target, name);
   if(!w){ g.fillStyle='#d6e2ef'; g.fillText(T('No saved audio to draw the waveform (analyse again).'), ED_LABEL+10, c.y+c.h/2); return; }
-  edWave(g, c, w, ED.a, ED.b, t=>t, 'rgba(210,228,248,.8)');
+  edWave(g, c, w, ED.a, ED.b, 0, 1, 'rgba(210,228,248,.8)');
 }
 
 function edItemAt(x, y){
@@ -465,14 +543,14 @@ function edInfo(){
     const [a,b,m,A]=D.audio[i], [conf]=D.audio_info[i]||[];
     const how={waveform:'validated by the waveform', image:'picture only', unverified:'unverified'}[m]||m;
     const notValidated=(D.audio_parts[i]||[]).reduce((t,[p0,p1])=>t+p1-p0,0);
-    el.textContent=`${T('Audio clip')} · ${tc(a)} – ${tc(b)} · ${T('offset')} ${(A*1000).toFixed(1)} ms · ${T(how)}`+(notValidated?` (${T('{0} s not validated', notValidated.toFixed(1))})`:'')+(conf?` · ${T('reliability')} ${(+conf).toFixed(1)}`:'')+(D.audio_gain[i]?` · ${T('gain')} ${D.audio_gain[i]>0?'+':''}${D.audio_gain[i]} dB`:'')+(D.audio_edited[i]?` · ${T('edited')}`:'');
+    el.textContent=`${T('Audio clip')} · ${tc(a)} – ${tc(b)} · ${T('offset')} ${(A*1000).toFixed(2)} ms · ${T(how)}`+(notValidated?` (${T('{0} s not validated', notValidated.toFixed(1))})`:'')+(conf?` · ${T('reliability')} ${(+conf).toFixed(1)}`:'')+(D.audio_gain[i]?` · ${T('gain')} ${D.audio_gain[i]>0?'+':''}${D.audio_gain[i]} dB`:'')+(D.audio_edited[i]?` · ${T('edited')}`:'');
   }
 }
 
 // --- zoom and moving
 function edZoom(f, around){
   const D=ED.data; if(!D) return;
-  const minSpan=Math.max(edWidth()/40/D.fps, 0.5);   // down to ~40 px per frame
+  const minSpan=edWidth()/20/ED_SR;   // down to ~20 px per audio sample
   const t=around??(ED.a+ED.b)/2, span=Math.min(D.duration, Math.max(minSpan, (ED.b-ED.a)*f));
   let a=t-(t-ED.a)/(ED.b-ED.a)*span; a=Math.max(0, Math.min(D.duration-span, a));
   ED.a=a; ED.b=a+span; edDraw();
@@ -552,7 +630,7 @@ function edDragTo(d, x, e){
 // how much a drag moved, as the label next to the mouse shows it
 function edDeltaText(row, dt, what){
   const D=ED.data, sign=dt>0?'+':dt<0?'−':'±', a=Math.abs(dt);
-  const v = row==='picture' ? T('{0} fr.', Math.round(a*D.fps)) : a<1 ? `${(a*1000).toFixed(1)} ms` : `${a.toFixed(3)} s`;
+  const v = row==='picture' ? T('{0} fr.', Math.round(a*D.fps)) : a<1 ? `${(a*1000).toFixed(2)} ms · ${Math.round(a*ED_SR)} ${T('smp')}` : `${a.toFixed(3)} s`;
   return (what?T(what)+' ':'')+sign+v;
 }
 function edDragLabel(g){
@@ -616,7 +694,7 @@ function edMoveTo(d, x){
   const s0=Math.min(...spans.map(s=>s[0])), s1=Math.max(...spans.map(s=>s[1]));
   const clamp=v=>Math.max(-s0, Math.min(D.duration-s1, v));
   let dt=clamp(edSnapMove(clamp(edT(x)-edT(d.x)), spans, d.row, d.idx));
-  dt = d.row==='picture' ? Math.round(dt*D.fps)/D.fps : Math.round(dt*1000)/1000;
+  dt = d.row==='picture' ? Math.round(dt*D.fps)/D.fps : Math.round(dt*ED_SR)/ED_SR;   // audio: to the sample
   dt=clamp(dt);
   const objs=edObjs(d.row, d.idx);
   edShiftItems(d.row, d.idx, dt);
@@ -633,7 +711,7 @@ function edSlipTo(d, x){
     s.a0-=k; s.a1-=k; s.offset_frames+=k*r; dt=k*r/D.fps;
     ED.sel={kind:'segment', obj:s};
   }else{
-    dt=Math.round(dt*1000)/1000;
+    dt=Math.round(dt*ED_SR)/ED_SR;
     for(const f of ED.groups[i].frags) f.A+=dt;
     ED.sel={kind:'clip', obj:ED.groups[i].frags[0]};
   }
@@ -1537,7 +1615,7 @@ function edTools(){
       +`<span class="ed-group">${b('split',T('Split'),'Splits the segment at the playhead (Ctrl+K)')}${b('remove',T('Delete'),'Removes the segment: there, no source picture (Delete)')}</span>`;
   }else if(s.kind==='clip'){
     const f=1/ED.data.fps;
-    h=`<span class="ed-group"><span class="ed-label">${esc(T('Audio offset'))}</span>${b('shift:'+(-f),'−1 '+T('fr'),'Alt+←')}${b('shift:-0.01','−10 ms')}${b('shift:-0.001','−1 ms')}${b('shift:0.001','+1 ms')}${b('shift:0.01','+10 ms')}${b('shift:'+f,'+1 '+T('fr'),'Alt+→')}</span>`
+    h=`<span class="ed-group"><span class="ed-label">${esc(T('Audio offset'))}</span>${b('shift:'+(-f),'−1 '+T('fr'),'Alt+←')}${b('shift:-0.01','−10 ms')}${b('shift:-0.001','−1 ms')}${b('shift:'+(-1/ED_SR),'−1 '+T('smp'),'One audio sample earlier (1/48000 s)')}${b('shift:'+(1/ED_SR),'+1 '+T('smp'),'One audio sample later (1/48000 s)')}${b('shift:0.001','+1 ms')}${b('shift:0.01','+10 ms')}${b('shift:'+f,'+1 '+T('fr'),'Alt+→')}</span>`
       +edGainControls('Gain', D_gain())
       +edFadeControls()
       +`<span class="ed-group">${b('split',T('Split'),'Splits the clip at the playhead (Ctrl+K)')}${b('remove',T('Use the target audio'),'Removes the clip: there, the target audio plays (Delete)')}</span>`;
