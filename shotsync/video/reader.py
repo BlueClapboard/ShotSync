@@ -34,6 +34,7 @@ class Video:
     frames: np.ndarray  # (N, height, width) uint8, greyscale, reduced
     signatures: np.ndarray = None  # (N, D) float32, normalised
     valid: np.ndarray = None  # False on flat frames (black, white...)
+    detail: np.ndarray = None  # how much picture each frame has (1: the limit of valid; flat < 1)
     cuts: np.ndarray = None  # indices of the frames that start a new shot
 
     def __len__(self):
@@ -421,7 +422,8 @@ def compute_signatures(video: Video, trim, mode: str) -> None:
     rules_ = np.linalg.norm(signatures, axis=1, keepdims=True)
     progress_bar(_t("analysing picture of {0}").format(video.path.name), 1, 1)
     log.info("")
-    video.valid = rules_[:, 0] > 2.0 * np.sqrt(signatures.shape[1])
+    video.detail = (rules_[:, 0] / (2.0 * np.sqrt(signatures.shape[1]))).astype(np.float32)
+    video.valid = video.detail > 1.0
     video.signatures = signatures / np.maximum(rules_, 1e-6)
     # Shot changes: frames very different from the previous one.
     change = np.zeros(len(signatures), np.float32)

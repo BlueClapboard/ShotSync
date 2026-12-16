@@ -457,7 +457,7 @@ def _close_segment(current, shots_dst: list, ratio: float, matched=None) -> Segm
     return t
 
 
-def merge_segments(segments: list, ratio: float):
+def merge_segments(segments: list, ratio: float, source: Video = None, target: Video = None):
     """Merges consecutive segments with the same offset: what lies between them is a low-match range, not an
     edit change. This is what the report and the project show (one source clip per segment); the audio
     has already been decided earlier, with the unmerged segments, and the ranges are flagged as
@@ -467,12 +467,22 @@ def merge_segments(segments: list, ratio: float):
     one-frame change is a segment change. The offset of the merged segment is that of its longest part. A
     short segment between two with the same offset stays: where the offset of its neighbours kept matching,
     they have already been continued over it (see video.rescale.continue_offsets), so what is left is a
-    picture that only matches at its own offset."""
+    picture that only matches at its own offset.
+
+    Nor when the picture says that what lies between them is not the same: if the frames between them have
+    a picture in both versions and, at that offset, are clearly different (much less alike than the edges
+    of the two segments, which do match), it is an edit change (a cut one frame later in one version, a
+    replaced frame...), not a low-match range: the two segments stay apart and the difference is shown."""
     tol = 0.5
     res = []
     for t in segments:
         u = res[-1] if res else None
-        if u is not None and abs(u.offset_frames - t.offset_frames) < tol and t.a0 > u.a1:
+        if (
+            u is not None
+            and abs(u.offset_frames - t.offset_frames) < tol
+            and t.a0 > u.a1
+            and not _gap_differs(u, t, ratio, source, target)
+        ):
             longs = getattr(u, "_parts", [(u.a1 - u.a0 + 1, u.offset_frames)]) + [
                 (t.a1 - t.a0 + 1, t.offset_frames)
             ]
@@ -487,6 +497,40 @@ def merge_segments(segments: list, ratio: float):
         else:
             res.append(t)
     return res
+
+
+def _gap_differs(u, t, ratio: float, source: Video, target: Video) -> bool:
+    """Between segments u and t (same offset): are the target frames between them, at that offset, clearly
+    different from the source ones? Only frames with plenty of picture in both versions count (at least 3
+    times the minimum for a valid frame): on a blank wall, a white page, a blur or a fade the comparison
+    says nothing (another framing or the grain alone lower it). The range must touch a shot change of one of
+    the versions, and at least 3 out of 4 of those frames must be clearly different: hardly alike
+    (below 0.35, whatever the match threshold of the film) and well below the edges of u and t, which match."""
+    if source is None or target is None:
+        return False
+    n0, n1 = u.n(u.a1, ratio) + 1, t.n(t.a0, ratio) - 1
+    if n1 < n0:
+        return False
+    d = t.offset_frames
+    # an edit change starts or ends at a shot change: the range must touch a cut of one of the versions (inside
+    # a shot without cuts, a pan or a blur looks different with another framing, but it is the same picture)
+    cut_t = target.cuts is not None and np.any((target.cuts >= n0) & (target.cuts <= n1 + 1))
+    cut_s = source.cuts is not None and np.any((source.cuts >= u.a1 + 1) & (source.cuts <= t.a0))
+    if not (cut_t or cut_s):
+        return False
+    edge = min(source.sim(u.a1, target, u.n(u.a1, ratio)), source.sim(t.a0, target, t.n(t.a0, ratio)))
+    rich = lambda v, i: (v.detail[i] >= 3.0) if v.detail is not None else bool(v.valid[i])  # noqa: E731
+    vals = []
+    for f in range(n0, min(n1, n0 + 200) + 1):  # long ranges: the first 200 frames are enough
+        a = int(round((f - d) / ratio))
+        if 0 <= a < len(source) and 0 <= f < len(target) and rich(source, a) and rich(target, f):
+            vals.append(source.sim(a, target, f))
+    if not vals:
+        return False  # nothing to compare: a low-match range, as before
+    vals = np.array(vals)
+    # "clearly different" is fixed, not the match threshold (that one changes with the film: a picture can be
+    # well under it and still be the same one, with another framing or a blur)
+    return bool(np.mean((vals < 0.35) & (vals < edge - 0.30)) >= 0.75)
 
 
 def sort_segments(segments: list, ratio: float):

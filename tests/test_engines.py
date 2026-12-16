@@ -100,8 +100,11 @@ def run_checks(synthetic: Path) -> list:
     run_program(synthetic, "--analysis-only")
     d = json.loads(analysis.read_text(encoding="utf-8"))
     audio = [(g["start"], g["end"], g) for g in d["audio"]]
-    check(17, "by default, segments with the same offset are merged (P1-P7, P9, P10-P12)",
-          len(d["segments"]) == 3, f"{len(d['segments'])} segments")  # fmt: skip
+    # segments with the same offset are merged across a low-match range, but not across a clearly different
+    # picture (D/X and R/P11: replaced shots, edit differences), which stays apart as a replaced range
+    replaced = [x for x in d["differences"] if x["kind"] == "replaced"]
+    check(17, "by default, segments with the same offset are merged, except across a clearly different picture (D, R)",
+          len(d["segments"]) == 5 and len(replaced) == 2, f"{len(d['segments'])} segments, {len(replaced)} replaced ranges")  # fmt: skip
 
     def audio_at(t: float):
         for a, b, g in audio:
@@ -178,8 +181,10 @@ def run_checks(synthetic: Path) -> list:
             groups[-1][1] = g["end"]
         else:
             groups.append([g["start"], g["end"], g["A"]])
+    # consecutive segments with the same offset (apart only in the picture: a replaced shot) share one audio range
+    runs = [o for k, o in enumerate(offsets_v) if k == 0 or abs(o - offsets_v[k - 1]) > 1e-6]
     check(15, "a single audio range per visual segment (no gaps or overlaps)",
-          len(groups) == len(d["segments"]), f"{len(groups)} audio ranges, {len(d['segments'])} segments")  # fmt: skip
+          len(groups) == len(runs), f"{len(groups)} audio ranges, {len(runs)} segments with their own offset")  # fmt: skip
     r = _consensus([(c, 1.0 + np.random.default_rng(c).normal(0, 0.002), 6) for c in range(8)]
                    + [(9, 1.37, 6.5), (10, 0.81, 6.2)], 5.0)  # fmt: skip
     check(12, "consensus: isolated different measurements (noise) do not change the offset",

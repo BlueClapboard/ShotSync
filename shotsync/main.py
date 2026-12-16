@@ -398,9 +398,15 @@ def run() -> None:
                 )
                 analyse_audio = False
                 segs = segments_from_video(segments, target, not args.no_unverified)
+        audio_segments = segments
         if not args.no_unverified:
             before = len(segments)
-            segments = merge_segments(segments, ratio)
+            # the audio keeps the usual rule (same offset on both sides: the source audio goes on, flagged as
+            # unverified); the picture does not join what is clearly a different picture (an edit change)
+            import copy
+
+            audio_segments = merge_segments(copy.deepcopy(segments), ratio)
+            segments = merge_segments(segments, ratio, source, target)
             if len(segments) < before:
                 diffs = differences(segments, source, target, ratio)
                 log.info(
@@ -409,7 +415,7 @@ def run() -> None:
                     ).format(before, len(segments))
                 )
         if analyse_audio:
-            segs = one_offset_per_segment(segs, segments, target.fps)
+            segs = one_offset_per_segment(segs, audio_segments, target.fps)
             segs = refine_offsets(segs)
             segs = splice_joins(segs, args, x_src8, target.fps)
             if state.run.splices:
