@@ -54,7 +54,7 @@ const CHOICE_NAMES={
 };
 const DIALOGS={source:'video',target:'video',analysis:'analysis',csv:'save:.csv',snapshots:'folder',
   mkv:'save:.mkv',audio:'save:.wav',project:'folder',subs_output:'folder',mkvmerge:'exe',sub:'sub',target_sub:'sub'};
-const NAME_HINTS={analysis:'empty = the target one (<target>.analysis.json)',project:'empty = folder named after the format next to the target',subs_output:'empty = next to the target',mkv:'empty = <target>.synced.mkv',audio:'empty = automatic name next to the target'};
+const NAME_HINTS={analysis:'empty = the one of this pair of videos (<target>.analysis.<id>.json)',project:'empty = folder named after the format next to the target',subs_output:'empty = next to the target',mkv:'empty = <target>.synced.mkv',audio:'empty = automatic name next to the target'};
 const TRACKS={source_track:'source',target_track:'target'};
 const NO_BITRATE=['wav','flac'];
 const WITH_PIP=['fcp7xml','fcpxml'];   // formats that describe the picture-in-picture
@@ -461,7 +461,7 @@ function applyEvent(e){
 async function loadSavedModel(){
   if(running) return;
   try{
-    const j=await (await fetch(`/api/analysis_data?path=${encodeURIComponent(analysisPathValue())}&target=${encodeURIComponent(V.target||'')}`)).json();
+    const j=await (await fetch(`/api/analysis_data?path=${encodeURIComponent(analysisPathValue())}&target=${encodeURIComponent(V.target||'')}&source=${encodeURIComponent(V.source||'')}`)).json();
     resetModel();
     if(j.ok){ MODEL.fps=j.fps; MODEL.source_fps=j.source_fps; MODEL.duration=j.duration; MODEL.segments=j.segments; MODEL.differences=j.differences; MODEL.audio=j.audio; MODEL.markers=j.markers||[]; MODEL.splices=j.splices||[]; MODEL.audioFinal=true; }
     if(typeof editorData==='function') editorData(j);
@@ -476,7 +476,7 @@ async function checkAnalysis(){
   HAS_ANALYSIS=false; ANALYSIS_INFO=null;
   if(V.target){
     try{
-      const j=await (await fetch(`/api/analysis?path=${encodeURIComponent(analysisPathValue())}&target=${encodeURIComponent(V.target||'')}`)).json();
+      const j=await (await fetch(`/api/analysis?path=${encodeURIComponent(analysisPathValue())}&target=${encodeURIComponent(V.target||'')}&source=${encodeURIComponent(V.source||'')}`)).json();
       HAS_ANALYSIS=!!j.ok; ANALYSIS_INFO=j;
     }catch(e){}
   }
@@ -485,7 +485,8 @@ async function checkAnalysis(){
 function updateSubtitle(){
   const name=V.target? V.target.split(/[\\/]/).pop() : '';
   $('subtitle').textContent = !V.target ? T('Choose the two versions') :
-    HAS_ANALYSIS ? T('{0} · analysis saved {1}', name, ANALYSIS_INFO.date) : T('{0} · not analysed yet', name);
+    HAS_ANALYSIS ? (ANALYSIS_INFO.source ? T('{0} · analysis saved {1} (source: {2})', name, ANALYSIS_INFO.date, ANALYSIS_INFO.source) : T('{0} · analysis saved {1}', name, ANALYSIS_INFO.date))
+      : T('{0} · not analysed yet', name);
 }
 
 // --- general refresh

@@ -1,8 +1,13 @@
-"""Saving and loading the analysis ('<target>.analysis.json')."""
+"""Saving and loading the analysis ('<target>.analysis.<source id>.json', next to the target video).
+
+The name identifies the pair of videos: the same target can be analysed against several sources, each with its
+own analysis. The id comes from the name and size of the source video (moving the films to another folder does
+not change it)."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -33,9 +38,56 @@ ANALYSIS_OPTIONS = (
 )
 
 
+def source_id(source: Path) -> str:
+    """8 characters that identify the source video: from its name and size."""
+    source = Path(source)
+    size = source.stat().st_size if source.is_file() else 0
+    return hashlib.sha1(f"{source.name}|{size}".encode("utf-8")).hexdigest()[:8]
+
+
 def analysis_path(args: argparse.Namespace) -> Path:
-    """'<target>.analysis.json' next to the target video."""
-    return args.target.with_name(args.target.stem + ".analysis.json")
+    """Where the analysis of this pair of videos is saved: '<target>.analysis.<source id>.json' next to the
+    target video."""
+    target = Path(args.target)
+    return target.with_name(f"{target.stem}.analysis.{source_id(args.source)}.json")
+
+
+def find_saved(source: Path, target: Path) -> Path | None:
+    """The saved analysis of this pair of videos, or None:
+    - the one with this pair's name;
+    - else one of this target whose source has the same size (the source video was renamed);
+    - else the old single one of the target ('<target>.analysis.json'), only if it was made with this source
+      (same name and size)."""
+    source, target = Path(source), Path(target)
+    if not source.is_file():
+        return None
+    exact = target.with_name(f"{target.stem}.analysis.{source_id(source)}.json")
+    if exact.is_file():
+        return exact
+    size = source.stat().st_size
+
+    def saved_source(p: Path):
+        try:
+            return json.loads(p.read_text(encoding="utf-8")).get("source", {})
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    for p in sorted(target.parent.glob(f"{glob_escape(target.stem)}.analysis.*.json")):
+        if p.name.endswith(".original.json") or p == exact:
+            continue
+        if saved_source(p).get("size") == size:
+            return p
+    old = target.with_name(target.stem + ".analysis.json")
+    if old.is_file():
+        s = saved_source(old)
+        if s.get("size") == size and s.get("name") == source.name:
+            return old
+    return None
+
+
+def glob_escape(text: str) -> str:
+    """A file name as a literal inside a glob pattern ([ ] * ? are taken as they are)."""
+    return "".join(f"[{c}]" if c in "[]*?" else c for c in text)
 
 
 def _to_json(x):
@@ -73,7 +125,8 @@ def save_analysis(
     """Saves the analysis next to the target video, to generate outputs later without analysing again. Returns the path, or None if it could not be saved."""
     json_path = analysis_path(args)
     try:  # the markers put in the editor stay when the films are analysed again
-        markers = json.loads(Path(json_path).read_text(encoding="utf-8")).get("markers", [])
+        previous = find_saved(args.source, args.target)
+        markers = json.loads(Path(previous).read_text(encoding="utf-8")).get("markers", []) if previous else []
     except (OSError, ValueError, AttributeError):
         markers = []
     data = dict(

@@ -224,7 +224,7 @@ class QtPreview(QObject):
 
     def play(self, source: str, target: str, analysis: str, t: float, pitch: str = "keep", silent_gaps: bool = False,
              language: str = "en", find_analysis=None) -> dict:  # fmt: skip
-        found = find_analysis(analysis, target) if find_analysis else {"ok": bool(analysis), "path": analysis}
+        found = find_analysis(analysis, target, source) if find_analysis else {"ok": bool(analysis), "path": analysis}
         if not found.get("ok"):
             return {"ok": False, "error": "There is no analysis for these videos yet."}
         d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
@@ -243,7 +243,7 @@ class QtPreview(QObject):
         """A command of the editor's viewer (open, close, rect, toggle, play, pause, seek, step, view)."""
         if c.get("cmd") == "open":
             target = c.get("target", "")
-            found = find_analysis(c.get("analysis", ""), target) if find_analysis else {"ok": False}
+            found = find_analysis(c.get("analysis", ""), target, c.get("source", "")) if find_analysis else {"ok": False}
             if not found.get("ok"):
                 return {"ok": False, "error": "There is no analysis for these videos yet."}
             d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))

@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from . import events, state
-from .analysis_store import analysis_path, load_analysis, save_analysis
+from .analysis_store import analysis_path, find_saved, load_analysis, save_analysis
 from .audio.mixing import build_audio, quick_global_gain, splice_joins
 from .audio.sync import (
     audio_engine,
@@ -210,7 +210,7 @@ def run() -> None:
             )
     if args.analysis is not None:
         if args.analysis == Path("__DEFAULT__"):
-            args.analysis = analysis_path(args)
+            args.analysis = find_saved(args.source, args.target) or analysis_path(args)
         (
             source,
             target,

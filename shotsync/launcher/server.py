@@ -114,17 +114,30 @@ def probe(path: Path, language: str = "en") -> dict:
     )
 
 
-def find_analysis(path: str, target: str) -> dict:
-    """Is there a saved analysis? (empty path: the usual one, '<target>.analysis.json')."""
-    if not path and target:
-        path = str(Path(target).with_name(Path(target).stem + ".analysis.json"))
-    p = Path(path) if path else None
-    if not p or not p.is_file():
+def find_analysis(path: str, target: str, source: str = "") -> dict:
+    """Is there a saved analysis? (empty path: the one of this pair of videos, see analysis_store.find_saved:
+    without the source video it cannot be known which one it is)."""
+    from ..analysis_store import find_saved
+
+    if not path:
+        if not (target and source and Path(source).is_file()):
+            return {"ok": False, "path": ""}
+        found = find_saved(Path(source), Path(target))
+        if found is None:
+            return {"ok": False, "path": ""}
+        path = str(found)
+    p = Path(path)
+    if not p.is_file():
         return {"ok": False, "path": path}
+    try:
+        src = json.loads(p.read_text(encoding="utf-8")).get("source", {}).get("name", "")
+    except (OSError, ValueError, AttributeError):
+        src = ""
     return {
         "ok": True,
         "path": str(p),
         "name": p.name,
+        "source": src,
         "date": time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime)),
     }
 
@@ -323,10 +336,10 @@ def start_job(cmd: list, cwd: str | None) -> bool:
     return True
 
 
-def analysis_model(path: str, target: str) -> dict:
+def analysis_model(path: str, target: str, source: str = "") -> dict:
     """The saved analysis as the page draws it: target duration, video segments, differences and audio
     ranges, all in target seconds."""
-    found = find_analysis(path, target)
+    found = find_analysis(path, target, source)
     if not found["ok"]:
         return {"ok": False}
     d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
@@ -468,7 +481,7 @@ def compare_frames(source: str, target: str, t: float, analysis: str = "") -> di
     """'Ver': the target frame at t and the source frame the analysis pairs with it."""
     import base64
 
-    found = find_analysis(analysis, target)
+    found = find_analysis(analysis, target, source)
     out = {"t": t, "target": None, "source": None, "inside": False}
     d = json.loads(Path(found["path"]).read_text(encoding="utf-8")) if found["ok"] else None
     t_grab = t
@@ -551,9 +564,9 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/probe":
                 self._json(probe(Path(q["path"][0]), language))
             elif u.path == "/api/analysis":
-                self._json(find_analysis(q.get("path", [""])[0], q.get("target", [""])[0]))
+                self._json(find_analysis(q.get("path", [""])[0], q.get("target", [""])[0], q.get("source", [""])[0]))
             elif u.path == "/api/analysis_data":
-                self._json(analysis_model(q.get("path", [""])[0], q.get("target", [""])[0]))
+                self._json(analysis_model(q.get("path", [""])[0], q.get("target", [""])[0], q.get("source", [""])[0]))
             elif u.path == "/api/thumb":
                 self._send(thumbnail(q["path"][0]), "image/jpeg")
             elif u.path == "/api/waveform":
@@ -647,7 +660,7 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/audio_match":
                 from .editing import audio_match
 
-                found = find_analysis(body.get("analysis", ""), body.get("target", ""))
+                found = find_analysis(body.get("analysis", ""), body.get("target", ""), body.get("source", ""))
                 if not found["ok"]:
                     self._json({"ok": False})
                 else:
@@ -657,7 +670,7 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/editor_save":
                 from .editing import save_edits
 
-                found = find_analysis(body.get("analysis", ""), body.get("target", ""))
+                found = find_analysis(body.get("analysis", ""), body.get("target", ""), body.get("source", ""))
                 if not found["ok"] or JOB["running"]:
                     self._json({"ok": False, "error": "The analysis cannot be saved now."})
                 else:

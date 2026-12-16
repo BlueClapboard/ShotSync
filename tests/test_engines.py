@@ -11,10 +11,13 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
 from pathlib import Path
+
+from shotsync.analysis_store import analysis_path
 
 import numpy as np
 
@@ -53,7 +56,7 @@ def run_checks(synthetic: Path) -> list:
     print(
         "1) Synthetic case (target 23.976 fps / source 25 fps PAL, other resolution, colour, noise, EQ and level)"
     )
-    analysis = synthetic / "target.analysis.json"
+    analysis = analysis_path(argparse.Namespace(source=synthetic / "source.mkv", target=synthetic / "target.mkv"))
     # video engine: with --no-unverified the segments are seen as formed (segments with the same offset are
     # not merged)
     run_program(synthetic, "--analysis-only", "--no-unverified")

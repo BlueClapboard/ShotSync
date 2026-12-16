@@ -28,8 +28,10 @@ def test_fraction() -> None:
 
 
 def test_analysis_path() -> None:
-    args = argparse.Namespace(target=Path("/films/movie.mkv"))
-    assert analysis_path(args) == Path("/films/movie.analysis.json")
+    args = argparse.Namespace(target=Path("/films/movie.mkv"), source=Path("/films/other.mkv"))
+    p = analysis_path(args)
+    assert p.parent == Path("/films") and p.name.startswith("movie.analysis.") and p.name.endswith(".json")
+    assert len(p.name) == len("movie.analysis.12345678.json")
 
 
 def test_external_subtitle_name() -> None:
