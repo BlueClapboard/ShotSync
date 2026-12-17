@@ -54,6 +54,8 @@ from .options import (
     q,
     split_sub,
 )
+from .syncbar import FramesDialog, ReviewPanel, SyncPanel
+from .syncmodel import PHASES, SyncModel
 
 EXTRA_STYLE = f"""
 QFrame#card {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 10px; }}
@@ -76,6 +78,7 @@ QPushButton#lang {{ border: 0; border-radius: 0; background: transparent; color:
 QPushButton#lang:checked {{ background: #2b3440; color: #ffffff; }}
 QPushButton#tab {{ border: 0; border-radius: 0; background: transparent; color: {theme.MUTED}; padding: 7px 12px; }}
 QPushButton#tab:checked {{ color: #ffffff; border-bottom: 2px solid {theme.ACCENT}; }}
+QPushButton[primary="true"]:disabled {{ background: #26344a; border-color: #26344a; color: #7d8696; }}
 QPlainTextEdit {{ background: #101215; border: 1px solid {theme.BORDER}; border-radius: 8px;
     font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 12px; }}
 """
@@ -417,6 +420,12 @@ class RowsDialog(QDialog):
         self.lay.addWidget(scroll, 1)
         self.rows = []
 
+    def keyPressEvent(self, e) -> None:
+        # Enter in a text field only confirms it (QDialog would also press a button, e.g. "…")
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            return
+        super().keyPressEvent(e)
+
     def fill(self, ds: list) -> None:
         clear(self.body)
         self.rows = [OptionRow(self.view, d) for d in ds if d in self.view.opts.opts]
@@ -521,6 +530,12 @@ class AnalysisView(QMainWindow):
         for side in ("source", "target"):
             self.opts.V[side] = str(self.opts.V.get(side) or "").replace("\r", "").replace("\n", "")
         self.analysis_info = None
+        self.model = SyncModel()
+        self.job = None  # the analysis or export running
+        self.lines = []
+        self.last_replace = False
+        self.analysed = False
+        self.preview = None
         self.editor = None
         self.options_dlg = self.advanced_dlg = self.log_dlg = None
         self.previous = {s: (self.opts.V.get(s) or "").strip() for s in ("source", "target")}
@@ -549,17 +564,12 @@ class AnalysisView(QMainWindow):
         videos.setColumnStretch(0, 1)
         videos.setColumnStretch(1, 1)
         main.addLayout(videos)
-        for title, text in (("Sync", "The sync bar comes in the next step."), ("To review", "The points to review come in the next step.")):
-            panel = QFrame()
-            panel.setObjectName("panel")
-            pl = QVBoxLayout(panel)
-            pl.setContentsMargins(16, 16, 16, 16)
-            head = QLabel(T(title))
-            head.setProperty("heading", True)
-            pl.addWidget(head)
-            pl.addWidget(muted(T(text)))
-            main.addWidget(panel)
-        main.addStretch(1)
+        self.sync = SyncPanel(self, self.model)
+        self.sync.bar.mark_changed.connect(self.redraw)
+        self.sync.play.clicked.connect(lambda: self.play(self.sync.bar.mark or 0.0))
+        main.addWidget(self.sync)
+        self.review = ReviewPanel(self, self.model)
+        main.addWidget(self.review, 1)
         body.addWidget(self._side())
         self.toast_label = QLabel(self)
         self.toast_label.setStyleSheet(f"background:#262626; border:1px solid #3a3a3a; border-radius:8px; padding:8px 14px; color:{theme.TEXT};")
@@ -571,6 +581,13 @@ class AnalysisView(QMainWindow):
         self.save_timer.setSingleShot(True)
         self.save_timer.setInterval(400)
         self.save_timer.timeout.connect(self.save)
+        self.review_timer = QTimer(self)  # the list "To review" made again at most twice a second while it runs
+        self.review_timer.setSingleShot(True)
+        self.review_timer.setInterval(500)
+        self.review_timer.timeout.connect(self.review.render)
+        self.player_timer = QTimer(self)  # where the preview is playing (the yellow line)
+        self.player_timer.setInterval(400)
+        self.player_timer.timeout.connect(self._poll_player)
         self.opts.update_project_path()
         for s in ("source", "target"):
             if self.opts.V.get(s):
@@ -641,6 +658,7 @@ class AnalysisView(QMainWindow):
         self.cancel_btn = QPushButton(T("Cancel"))
         self.cancel_btn.setProperty("danger", True)
         self.cancel_btn.setEnabled(False)
+        self.cancel_btn.clicked.connect(self.cancel)
         self.analyse_btn = QPushButton()
         self.analyse_btn.clicked.connect(lambda: self.launch("analyse"))
         pair(self.cancel_btn, self.analyse_btn)
@@ -918,6 +936,17 @@ class AnalysisView(QMainWindow):
         else:
             text = T("{0} · not analysed yet", name)
         self.subtitle.setText(text)
+        if self.job is None:  # the saved analysis on the bar (loadSavedModel)
+            from ..launcher.server import analysis_model
+
+            try:
+                j = analysis_model(o.analysis_path(), V.get("target") or "", V.get("source") or "") if V.get("target") else {"ok": False}
+            except Exception:  # noqa: BLE001
+                j = {"ok": False}
+            self.sync.bar.mark = None
+            self.model.load(j)
+            self.review.render()
+        self.redraw()
         self.refresh()
 
     # --- buttons, command, saving
@@ -934,10 +963,12 @@ class AnalysisView(QMainWindow):
         else:
             text = T("Analyse and export 1 item" if n == 1 else "Analyse and export {0} items", n)
         self.export_btn.setText(text)
-        self.export_btn.setEnabled(not exp[1])
+        running = self.job is not None
+        self.export_btn.setEnabled(not exp[1] and not running)
         self.analyse_btn.setText(T("Analyse again" if o.has_analysis else "Analyse"))
-        self.analyse_btn.setEnabled(not ana[1])
-        self.edit_btn.setEnabled(o.has_analysis)
+        self.analyse_btn.setEnabled(not ana[1] and not running)
+        self.edit_btn.setEnabled(o.has_analysis and not running)
+        self.cancel_btn.setEnabled(running)
         args, errors = exp if n else ana
         self.command = " ".join(q(x) for x in [self.python, self.program] + args)
         self.errors = " · ".join(errors)
@@ -951,13 +982,151 @@ class AnalysisView(QMainWindow):
     def save(self) -> None:
         self.settings.setValue("options", json.dumps(self.opts.V))
 
+    # --- running the analysis or the export (launch, poll)
     def launch(self, mode: str) -> None:
+        from .jobs import program_command, qt_job
+
         args, errors = self.opts.build(mode)
         if errors:
             self.toast(" · ".join(errors), 5000)
             return
-        self.toast(T("Running the program comes in the next step: the command is in the log."), 5000)
-        self.open_log()
+        cmd, cwd, err = program_command(args)
+        if err:
+            self.toast(T(err[0], *err[1:]), 5000)
+            return
+        job = qt_job(cmd, cwd)
+        job.line.connect(self._line)
+        job.event.connect(self._event)
+        job.done.connect(self._done)
+        self.analysed = mode == "analyse" or not self.opts.has_analysis
+        self.command = " ".join(q(x) for x in [self.python, self.program] + args)
+        self.lines = []
+        if self.log_dlg is not None:
+            self.log_dlg.log.setPlainText("")
+        if not job.start():
+            self.toast(T("a process is already running"), 5000)
+            return
+        self.job = job
+        if self.analysed:
+            self.model.reset()
+            self.sync.bar.view = None
+            self.review.render()
+        self.model.live = True
+        self.sync.set_status(T("Running…"), "running")
+        self.redraw()
+        self.refresh()
+
+    def cancel(self) -> None:
+        if self.job is not None:
+            self.job.cancel()
+
+    def _line(self, text: str, replace: bool) -> None:
+        """A line of the program: a progress line (same step, with %) takes the place of the previous one."""
+
+        def step(x):
+            return x.split(":")[0] if "%" in x else None
+
+        last = self.lines[-1] if self.lines else None
+        if last is not None and ((replace and self.last_replace) or (step(text) and step(text) == step(last))):
+            self.lines[-1] = text
+        else:
+            self.lines.append(text)
+        self.last_replace = replace
+        if self.log_dlg is not None and self.log_dlg.isVisible():
+            lg = self.log_dlg.log
+            bar = lg.verticalScrollBar()
+            at_bottom = bar.value() >= bar.maximum() - 30
+            lg.setPlainText("\n".join(self.lines))
+            if at_bottom:
+                bar.setValue(bar.maximum())
+
+    def _event(self, ev: dict) -> None:
+        if self.model.apply_event(ev):
+            self.sync.bar.view = None
+        m = self.model
+        if m.progress and (m.progress.get("fraction") or 0) < 1:
+            label = i18n.program_text(m.progress.get("label") or "")
+            self.sync.set_status(f"{label} · {round((m.progress.get('fraction') or 0) * 100)} %", "running")
+        elif m.phase in PHASES:
+            self.sync.set_status(T(PHASES[m.phase]), "running")
+        if ev.get("kind") in ("video", "audio", "start"):
+            self.review_timer.start()
+        self.redraw()
+
+    def _done(self, code: int) -> None:
+        self.job = None
+        self.model.live = False
+        if code == 0:
+            self.sync.set_status(T("Finished"), "ok")
+        else:
+            self.sync.set_status(T("Finished with an error (code {0})", code), "bad")
+        self.check_analysis()
+        self.refresh()
+
+    # --- the bar, the preview, See and Listen
+    def redraw(self) -> None:
+        m, s = self.model, self.sync
+        s.summary.setText(m.summary())
+        s.play.setEnabled(bool(m.duration) and self.opts.has_analysis)
+        s.whole.setEnabled(s.bar.view is not None)
+        s.bar.update()
+
+    def bar_changed(self) -> None:
+        self.sync.whole.setEnabled(self.sync.bar.view is not None)
+
+    def highlight(self, a, b) -> None:
+        self.sync.bar.highlight = None if a is None else (a, b)
+        self.sync.bar.update()
+
+    def show_frames(self, t: float) -> None:
+        V = self.opts.V
+        FramesDialog(self, t, V.get("source") or "", V.get("target") or "", self.opts.analysis_path(), self.model).show()
+
+    def listen(self, t: float) -> None:
+        self.sync.bar.mark = t
+        self.play(t)
+
+    def play(self, t: float) -> None:
+        """The preview window plays the synced film from the original files, from t."""
+        from ..launcher.server import find_analysis
+
+        V = self.opts.V
+        if not V.get("target"):
+            return
+        found = find_analysis(self.opts.analysis_path(), V["target"], V.get("source") or "")
+        if not found.get("ok"):
+            self.toast(T("There is no analysis for these videos yet."), 6000)
+            return
+        d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
+        source = V.get("source") if V.get("source") and Path(V["source"]).is_file() else d["source"]["path"]
+        target = V["target"] if Path(V["target"]).is_file() else d["target"]["path"]
+        if self.editor is not None and self.editor.isVisible():
+            self.editor.close()  # one sound at a time
+        if self.preview is None:
+            from ..launcher.qtapp import PreviewWindow
+
+            self.preview = PreviewWindow(self)
+        self.preview.open(d, source, target, max(0.0, t), V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")), i18n.language())
+        self.sync.bar.playhead = max(0.0, t)
+        self.player_timer.start()
+        self._poll_player()
+
+    def play_jump(self, delta: float) -> None:
+        p = self.preview
+        if p is not None and p.running():
+            p.player.seek(p.player.now() + delta)
+
+    def _poll_player(self) -> None:
+        p = self.preview
+        on = p is not None and p.running()
+        bar = self.sync.bar
+        bar.playhead = p.player.pos if on else None
+        for b in self.sync.jumps:
+            b.setEnabled(on)
+        if not on:
+            self.player_timer.stop()
+            bar.mark = None  # the preview window closed: the marker goes too
+        bar.update()
 
     def open_editor(self) -> None:
         from ..launcher.server import analysis_model
@@ -972,6 +1141,8 @@ class AnalysisView(QMainWindow):
         if not data.get("ok"):
             self.toast(T("There is no analysis for these videos yet."), 5000)
             return
+        if self.preview is not None:
+            self.preview.close()  # one sound at a time
         w = EditorWindow(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")))
         w.setAttribute(Qt.WA_DeleteOnClose)
         w.saved.connect(self.check_analysis)
@@ -999,6 +1170,8 @@ class AnalysisView(QMainWindow):
             self.log_dlg = LogDialog(self)
         self.log_dlg.cmd.setPlainText(self.command)
         self.log_dlg.errors.setText(self.errors)
+        self.log_dlg.log.setPlainText("\n".join(self.lines))
+        self.log_dlg.log.verticalScrollBar().setValue(self.log_dlg.log.verticalScrollBar().maximum())
         self.log_dlg.show()
         self.log_dlg.raise_()
 
@@ -1027,6 +1200,10 @@ class AnalysisView(QMainWindow):
         self.toast_timer.start(ms)
 
     def closeEvent(self, e) -> None:
+        if self.job is not None:
+            self.job.cancel()
+        if self.preview is not None:
+            self.preview.close()
         self.save()
         for dlg in (self.options_dlg, self.advanced_dlg, self.log_dlg):
             if dlg is not None:
