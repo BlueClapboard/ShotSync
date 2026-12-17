@@ -60,6 +60,7 @@ const drive = `
     if(st.fade){ const [i,side,t]=st.fade; const base=edSnapshot(); const d={kind:'fade', row:'source', i, side, x:0, base};
       edDragTo(d, t*1000, {ctrlKey:false, metaKey:false}); if(edSnapshot()!==base){ ED.undo.push(base); ED.redo=[]; edChanged(); } }
     if(st.rtrim){ ED.pos=st.rtrim[2]; ED.sel=pick(st.rtrim[1]); edRippleTrim(st.rtrim[0]); }
+    if(st.mark!=null){ ED.pos=st.mark; edAddMarker(); }
     if(st.undo) edUndo();
     if(st.redo) edRedo();
     out.push(JSON.stringify(ED.model));

@@ -459,7 +459,7 @@ class EditModel:
     def op_remove(self):
         M, s = self.model, self.sel
         if s.kind == "marker":
-            lst = s.clip.obj["markers"] if s.clip else M["markers"]
+            lst = s.clip[1]["markers"] if s.clip else M["markers"]
             _remove(lst, s.obj)
             self.sel = None
             return None
@@ -1134,6 +1134,87 @@ class EditModel:
             m["color"] = color
         self.do(lambda: self.model["markers"].append(m))
         return m
+
+    MARKER_COLOR = "#f2c94c"
+
+    def clip_marker_t(self, row: str, obj: dict, m: dict) -> float:
+        return self.n(obj, m["a"]) / self.fps if row == "picture" else m["s"] + obj["A"]
+
+    def marker_t(self, sel: Item) -> float:
+        return self.clip_marker_t(sel.clip[0], sel.clip[1], sel.obj) if sel.clip else sel.obj["t"]
+
+    def clip_under(self, sel, t: float):
+        """The piece of the selected item under time t, where a marker of it goes: (row, piece) or None."""
+        if not sel:
+            return None
+        f = 0.5 / self.fps
+        if sel.kind == "segment":
+            s = sel.obj
+            return ("picture", s) if self.n(s, s["a0"]) / self.fps - f <= t < (self.n(s, s["a1"]) + 1) / self.fps else None
+        if sel.kind == "clip":
+            G = self.group(sel.obj)
+            x = next((x for x in G["frags"] if x["start"] - f <= t < x["end"]), None) if G else None
+            return ("source", x) if x else None
+        return None
+
+    def clip_marks(self) -> list:
+        """Every marker of a clip that can be seen (inside its clip): (t, marker, row, piece)."""
+        out = []
+        for s in self.model["segments"]:
+            for m in s.get("markers") or []:
+                if s["a0"] <= m["a"] <= s["a1"]:
+                    out.append((self.clip_marker_t("picture", s, m), m, "picture", s))
+        for x in self.model["audio"]:
+            for m in x.get("markers") or []:
+                t = self.clip_marker_t("source", x, m)
+                if x["start"] - 1e-9 <= t < x["end"]:
+                    out.append((t, m, "source", x))
+        return out
+
+    def all_markers(self) -> list:
+        """The markers of the film and of the clips, in time order: (t, selection)."""
+        out = [(m["t"], Item("marker", m)) for m in self.model["markers"]]
+        out += [(t, Item("marker", m, clip=(row, x))) for t, m, row, x in self.clip_marks()]
+        return sorted(out, key=lambda e: e[0])
+
+    def mark(self, t: float) -> Item:
+        """M (edAddMarker): with a clip selected and the playhead inside it, a marker of the clip (it goes
+        with what is seen or heard); else a marker of the film. An existing one there is selected."""
+        f = 0.5 / self.fps
+        cl = self.clip_under(self.sel, t)
+        if cl:
+            row, obj = cl
+            m = next((x for x in obj.get("markers") or [] if abs(self.clip_marker_t(row, obj, x) - t) < f), None)
+            if m is None:
+                m = ({"a": jround((jround(t * self.fps) - obj["offset_frames"]) / self.ratio)} if row == "picture"
+                     else {"s": jround((t - obj["A"]) * 1e6) / 1e6})  # fmt: skip
+                m.update(text="", color=self.MARKER_COLOR)
+                self.do(lambda: obj.setdefault("markers", []).append(m))
+            self.sel = Item("marker", m, clip=(row, obj))
+            return self.sel
+        m = next((x for x in self.model["markers"] if abs(x["t"] - t) < f), None)
+        if m is None:
+            m = {"t": t, "text": "", "color": self.MARKER_COLOR}
+            self.do(lambda: self.model["markers"].append(m))
+        self.sel = Item("marker", m)
+        return self.sel
+
+    def move_clip_marker(self, row: str, obj: dict, m: dict, t: float) -> None:
+        if row == "picture":
+            a = jround((jround(t * self.fps) - obj["offset_frames"]) / self.ratio)
+            m["a"] = max(obj["a0"], min(obj["a1"], a))
+        else:
+            m["s"] = jround((max(obj["start"], min(obj["end"] - 1 / self.fps, t)) - obj["A"]) * 1e6) / 1e6
+
+    def fit(self, A: float, deviation: float):
+        """Adjust to the waveform: the offset the measurement found, for the whole selected clip."""
+
+        def run():
+            for g in self.group(self.sel.obj)["frags"]:
+                g["A"] = A + deviation
+                g["edited"] = True
+
+        return self.do(run)
 
     # --- saving ------------------------------------------------------------------------------------------
 

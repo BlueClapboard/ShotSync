@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -24,6 +26,8 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,  # fmt: skip
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -63,6 +67,7 @@ class Viewer(QWidget):
 
 class EditorWindow(QMainWindow):
     saved = Signal()  # the edits were written in the analysis
+    _match_ready = Signal()
 
     def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False):
         super().__init__()
@@ -72,6 +77,7 @@ class EditorWindow(QMainWindow):
         self.source, self.target = data["source_path"], data["target_path"]
         self.mode, self.alpha = "side", 0.5
         self.rev_timer = None  # J: backwards, the picture every 100 ms
+        self.loop = False  # playing from in to out again and again (Ctrl+Shift+Space)
         self.setWindowTitle(f"{T('Editor')} · {self.target.replace(chr(92), '/').split('/')[-1]}[*]")
         page = QWidget()
         page.setObjectName("page")
@@ -87,9 +93,24 @@ class EditorWindow(QMainWindow):
         self.tools_lay.setSpacing(6)
         tools = QWidget()
         tools.setLayout(self.tools_lay)
-        tools.setFixedHeight(42)
-        lay.addWidget(tools)
+        # in a strip that scrolls sideways: a long row (an audio clip has many buttons) never widens the window
+        strip = QScrollArea()
+        strip.setWidget(tools)
+        strip.setWidgetResizable(True)
+        strip.setFrameShape(QFrame.NoFrame)
+        strip.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        strip.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        strip.setFixedHeight(50)
+        strip.setFocusPolicy(Qt.NoFocus)
+        strip.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        lay.addWidget(strip)
         self.inputs = {}
+        self.match = None  # the waveform check of the selected clip
+        self._measure_timer = QTimer(self)
+        self._measure_timer.setSingleShot(True)
+        self._measure_timer.setInterval(300)
+        self._measure_timer.timeout.connect(self._measure)
+        self._match_ready.connect(self._tools, Qt.QueuedConnection)
         self.timeline = Timeline(self.model, self.source, self.target, data.get("audio_speed", 1.0))
         lay.addWidget(self.timeline)
         lay.addWidget(ZoomBar(self.timeline))
@@ -179,6 +200,8 @@ class EditorWindow(QMainWindow):
         bar.addWidget(self.total)
         self.info = QLabel()
         self.info.setStyleSheet("padding-left:16px;")
+        self.info.setMinimumWidth(40)  # a long text is cut, it never widens the window
+        self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         bar.addWidget(self.info, 1)
         self.msg = QLabel()
         self.msg.setStyleSheet(f"color:{theme.WARN};")
@@ -240,6 +263,9 @@ class EditorWindow(QMainWindow):
         if p is None:
             return
         p.advance()
+        io = self.timeline.in_out()
+        if self.loop and io and not p.paused and p.pos >= io[1]:
+            p.play_from(io[0])  # the loop from the in point to the out point
         if not p.paused:
             self.model.pos = p.pos
             self.timeline.follow()
@@ -289,9 +315,12 @@ class EditorWindow(QMainWindow):
         elif s.kind == "xfade":
             b = m.xfade_of(s)
             text = f"{T('Crossfade')} · {tc(b['t0'], fps)} · {b['ms']:g} ms" if b else ""
+        elif s.kind == "marker":
+            text = f"{T('Clip marker' if s.clip else 'Marker')} · {tc(m.marker_t(s), fps)}" + (f" · {s.obj['text']}" if s.obj.get("text") else "")
         else:
             text = ""
         self.info.setText(text)
+        self._measure_timer.start()
         self._tools()
 
     def _times(self) -> None:
@@ -314,6 +343,7 @@ class EditorWindow(QMainWindow):
 
     def toggle(self) -> None:
         self.stop_rev()
+        self.loop = False
         if self.player:
             if self.player.paused:
                 self.player.play_from(self.model.pos)
@@ -543,6 +573,13 @@ class EditorWindow(QMainWindow):
             pass
         elif s.kind == "clip":
             i = m.group_index(s.obj)
+            f = 1 / m.fps
+            label("Audio offset")
+            for text, sec, tip in ((f"−1 {T('fr')}", -f, "Alt+←"), ("−10 ms", -0.01, ""), ("−1 ms", -0.001, ""),
+                                   (f"−1 {T('smp')}", -1 / 48000, "One audio sample earlier (1/48000 s)"),
+                                   (f"+1 {T('smp')}", 1 / 48000, "One audio sample later (1/48000 s)"), ("+1 ms", 0.001, ""),
+                                   ("+10 ms", 0.01, ""), (f"+1 {T('fr')}", f, "Alt+→")):  # fmt: skip
+                btn(text, lambda v=sec: self._op("shift", v), tip)
             gain_controls("Gain", m.d["audio_gain"][i])
             btn("Audio gain…", self.gain_dialog)
             G = m.group(s.obj)
@@ -556,6 +593,7 @@ class EditorWindow(QMainWindow):
             btn("Split", lambda: self._op("split"), "Splits the clip at the playhead (Ctrl+K)")
             btn("Delete", lambda: self._op("remove"), "Removes the clip: there, silence (Delete)")
             btn("Use the target audio", lambda: self._op("cliptarget"), "Removes the clip: there, the target audio plays")
+            self._match_controls(lay, btn)
         elif s.kind == "segment":
             label("Source picture")
             btn("−1 fr.", lambda: self._op("slip", -1), "Alt+←")
@@ -578,7 +616,7 @@ class EditorWindow(QMainWindow):
             btn("Use the source audio", lambda: self._op("fill"), "Fills this range with the source audio, at the offset of the nearest clip")
             btn("Silence", lambda: self._op("remove"), "Leaves this range silent: no target audio (Delete)")
         elif s.kind == "marker":
-            label("Marker")
+            label("Clip marker" if s.clip else "Marker")
             box = QLineEdit(s.obj.get("text", ""))
             box.setPlaceholderText(T("Text of the marker"))
             box.setFixedWidth(260)
@@ -603,6 +641,57 @@ class EditorWindow(QMainWindow):
                 lay.addWidget(sw)
             btn("Delete", lambda: self._op("remove"), "Removes the marker (Delete)")
         lay.addStretch(1)
+
+    # --- the waveform check of an audio clip (editing.audio_match), as the web editor -----------------------
+
+    def _measure(self) -> None:
+        """A moment after a clip is selected: how well its offset matches the waveform (in the background)."""
+        m, s = self.model, self.model.sel
+        if not s or s.kind != "clip" or len(m.sel_list()) > 1 or not m.group(s.obj):
+            return
+        G = m.group(s.obj)
+        g = (G["frags"][0]["start"], G["frags"][-1]["end"], G["frags"][0]["A"])
+        if self.match and self.match["obj"] is s.obj and self.match["g"] == g:
+            return
+        self.match = want = {"obj": s.obj, "g": g, "pending": True, "res": None}
+        self._tools()
+
+        def run():
+            try:
+                from ..launcher.editing import audio_match
+
+                res = audio_match(self.analysis, self.source, self.target, g[0], g[1], g[2])
+            except Exception:  # noqa: BLE001 (shown as not measured)
+                res = {"ok": False}
+            want["res"], want["pending"] = res, False
+            self._match_ready.emit()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _match_controls(self, lay, btn) -> None:
+        mt, s = self.match, self.model.sel
+        if not mt or not s or mt["obj"] is not s.obj:
+            return
+        res = mt["res"] or {}
+        if mt["pending"]:
+            text = T("Measuring the waveform…")
+        elif not res.get("ok"):
+            text = T("Too short to measure the waveform" if res.get("error") == "short" else "The waveform cannot be measured (analyse again to keep the audio)")
+        elif res.get("deviation") is None:
+            text = T("The waveform does not match clearly here ({0} of {1} windows above the noise)", res.get("windows"), res.get("measured"))
+        else:
+            dv = res["deviation"] * 1000
+            text = T("Waveform: deviation {0} ms · reliability {1} · {2} of {3} windows", f"{dv:+.1f}", f"{res['reliability']:.1f}",
+                     res["windows"], res["measured"])  # fmt: skip
+            if res["high"] - res["low"] > 0.02:
+                text += " · " + T("varies from {0} to {1} ms inside the clip", f"{res['low'] * 1000:+.0f}", f"{res['high'] * 1000:+.0f}")
+        lab = QLabel(text)
+        lab.setProperty("muted", True)
+        lay.addWidget(lab)
+        if res.get("ok") and res.get("deviation") is not None and abs(res["deviation"] * 1000) >= 0.5:
+            dv = res["deviation"]
+            btn(T("Adjust ({0} ms)", f"{dv * 1000:+.1f}"), lambda: self._done(self.model.fit(mt["g"][2], dv)),
+                "Applies the offset that matches the waveform best over the whole clip")  # fmt: skip
 
     def _focus(self, key: str) -> None:
         box = self.inputs.get(key)
@@ -696,8 +785,19 @@ class EditorWindow(QMainWindow):
             self.save()
         elif not ctrl and k == Qt.Key_G:
             self.gain_dialog()
+        elif k == Qt.Key_Space and ctrl and shift:
+            io = self.timeline.in_out()
+            if not io:
+                self._message(T("Set an in point (I) and an out point (O) first."))
+            elif self.player:
+                self.stop_rev()
+                self.loop = True
+                self.player.play_from(io[0])
+                self._pace()
         elif k == Qt.Key_Space:
             self.toggle()
+        elif k == Qt.Key_End:
+            self._seek(self._frame(self.model.duration - 1 / self.model.fps))
         elif k == Qt.Key_L:
             self.stop_rev()
             if self.player and self.player.paused:

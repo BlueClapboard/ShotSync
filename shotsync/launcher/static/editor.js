@@ -43,9 +43,9 @@ function edRows(){
 function editorData(j){
   const key = j && j.ok ? j.source_path+'|'+j.target_path+'|'+j.raw.path : '';
   // the same analysis read again with changes not saved yet: the changes stay
-  if(ED.dirty && ED.data && key===ED.key && !ED.saving){ $('edit-open').disabled=false; return; }
+  if(ED.dirty && ED.data && key===ED.key && !ED.saving){ $('edit-open').disabled=false; $('edit-qt').disabled=false; return; }
   ED.data = j && j.ok ? j : null;
-  $('edit-open').disabled=!ED.data;
+  $('edit-open').disabled=!ED.data; $('edit-qt').disabled=!ED.data;
   if(!ED.data && ED.on) closeEditor();
   ED.sel=null; ED.wave={source:null,target:null}; ED.fine=new Map(); ED.match=null;
   ED.undo=[]; ED.redo=[]; ED.dirty=false; ED.saving=false;
@@ -1059,6 +1059,25 @@ function closeEditor(){
 }
 edSetup();
 $('edit-open').onclick=openEditor;
+// the new editor, in Qt (ui/editor.py): a window of its own; when it saves, the page reads the analysis again
+let QT_SAVES=null, QT_POLL=null;
+async function qtEditorPoll(){
+  try{
+    const j=await (await fetch('/api/editor')).json();
+    if(QT_SAVES!==null && j.qt_saves!==QT_SAVES){ QT_SAVES=j.qt_saves; checkAnalysis(); }
+    QT_SAVES=j.qt_saves;
+    if(!j.qt_open){ clearInterval(QT_POLL); QT_POLL=null; }
+  }catch(e){}
+}
+$('edit-qt').onclick=async ()=>{
+  if(!ED.data) return;
+  if(ED.on) closeEditor();
+  if(ED.dirty) toast(T('The changes of the other editor are not saved: the new editor opens the saved analysis.'), 6000);
+  try{ QT_SAVES=(await (await fetch('/api/editor')).json()).qt_saves; }catch(e){ QT_SAVES=null; }
+  await edCmd({cmd:'qtopen', source:V.source, target:V.target, analysis:analysisPathValue(), pitch:V.pitch||'keep',
+    silent_gaps:!!V.silent_gaps, lang:LANG});
+  if(!QT_POLL) QT_POLL=setInterval(qtEditorPoll, 1000);
+};
 $('ed-back').onclick=closeEditor;
 $('ed-play').onclick=()=>{ if(ED.data) edCmd({cmd:'toggle'}); };
 document.querySelectorAll('#ed-modes button').forEach(b=>b.onclick=()=>{ ED.mode=b.dataset.mode; edView(); edCmd({cmd:'view', mode:ED.mode, alpha:ED.alpha}); });

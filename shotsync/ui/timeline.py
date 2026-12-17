@@ -147,6 +147,7 @@ class Timeline(QWidget):
         self.mouse = None
         self.edge = self.cut_at = self.track_sel = self.xf_hover = None
         self.hover_clip = -1
+        self.in_p = self.out_p = None  # the in and out points (I / O)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumHeight(self.rows()["height"])
@@ -471,6 +472,14 @@ class Timeline(QWidget):
             return
         if x < LABEL:
             return
+        cm = self.clip_marker_at(x, y) if self.tool == "select" else None
+        if cm is not None and not self.locked(cm[2]):  # a marker of a clip: selected; dragging it moves it in its clip
+            t, mk, row, obj = cm
+            self.m.sel, self.m.msel = Item("marker", mk, clip=(row, obj)), []
+            self.drag = {"x": x, "a": self.a, "moved": False, "cmark": cm, "base": self.m.snapshot()}
+            self.selection_changed.emit()
+            self.update()
+            return
         mk = self.marker_at(x, y)
         if mk is not None:  # a marker: selected; dragging its flag moves it
             self.m.sel, self.m.msel = Item("marker", mk), []
@@ -515,7 +524,12 @@ class Timeline(QWidget):
         if d:
             if abs(x - d["x"]) > 3:
                 d["moved"] = True
-            if d.get("marker") is not None:
+            if d.get("cmark") is not None:
+                if d["moved"]:
+                    _t, mk, row, obj = d["cmark"]
+                    self.m.move_clip_marker(row, obj, mk, self.m.snap_time(self.t(x), None, self.snap, self.px_per_s()))
+                    d["label"] = tc(self.m.clip_marker_t(row, obj, mk), self.m.fps)
+            elif d.get("marker") is not None:
                 if d["moved"]:
                     t = self.m.snap_time(self.t(x), None, self.snap, self.px_per_s())
                     d["marker"]["t"] = max(0.0, min(self.m.duration, t))
@@ -571,6 +585,15 @@ class Timeline(QWidget):
         if not d:
             return
         self._hover((x, y))
+        if d.get("cmark") is not None:
+            if d["moved"]:
+                self.m.end_drag(d["base"])
+                self._done(None)
+            else:
+                self.m.pos = self.frame(d["cmark"][0])
+                self.seek.emit(self.m.pos)
+            self.update()
+            return
         if d.get("marker") is not None:
             if d["moved"]:
                 self.m.model["markers"].sort(key=lambda mk: mk["t"])
@@ -663,6 +686,46 @@ class Timeline(QWidget):
         self.update()
         self.context.emit(it, self.frame(self.t(x)), e.globalPos())
 
+    def clip_marker_at(self, x: float, y: float):
+        rows, best = self.rows(), None
+        for c in self.m.clip_marks():
+            r = rows[c[2]]
+            if y < r["y"] or y > r["y"] + STRIP + 4:
+                continue
+            dd = abs(self.x(c[0]) - x)
+            if dd <= 6 and (best is None or dd < best[0]):
+                best = (dd, c)
+        return best[1] if best else None
+
+    def in_out(self):
+        if self.in_p is None and self.out_p is None:
+            return None
+        return [self.in_p if self.in_p is not None else 0.0, self.out_p if self.out_p is not None else self.m.duration]
+
+    def set_in_out(self, side: str) -> None:
+        t = self.frame(self.m.pos)
+        if side == "in":
+            self.in_p = t
+            if self.out_p is not None and self.out_p <= t:
+                self.out_p = None
+        else:
+            self.out_p = t + 1 / self.m.fps
+            if self.in_p is not None and self.in_p >= self.out_p:
+                self.in_p = None
+        self.update()
+
+    def go_marker(self, direction: int) -> None:
+        f = 0.5 / self.m.fps
+        lst = self.m.all_markers()
+        if direction > 0:
+            e = next((e for e in lst if e[0] > self.m.pos + f), None)
+        else:
+            e = next((e for e in reversed(lst) if e[0] < self.m.pos - f), None)
+        if e:
+            self.m.sel, self.m.msel = e[1], []
+            self.selection_changed.emit()
+            self._go(e[0])
+
     def marker_at(self, x: float, y: float):
         if y > RULER:
             return None
@@ -675,7 +738,7 @@ class Timeline(QWidget):
 
     def zoom_to_selection(self) -> None:
         s = self.m.sel
-        r = [s.obj["t"] - 2, s.obj["t"] + 2] if s and s.kind == "marker" else self.m.sel_range()
+        r = [self.m.marker_t(s) - 2, self.m.marker_t(s) + 2] if s and s.kind == "marker" else self.m.sel_range()
         if not r:
             return
         pad = max((r[1] - r[0]) * 0.05, 0.5)
@@ -813,8 +876,32 @@ class Timeline(QWidget):
         elif not ctrl and k == Qt.Key_F:
             self.zoom_to_selection()
         elif not ctrl and k == Qt.Key_M:
-            m.add_marker(self.frame(m.pos))
+            m.mark(self.frame(m.pos))
             self._done(None)
+            self.marker_edit.emit()
+        elif not ctrl and k == Qt.Key_I:
+            if shift:
+                if self.in_p is not None:
+                    self._go(self.in_p)
+            else:
+                self.set_in_out("in")
+        elif not ctrl and k == Qt.Key_O:
+            if shift:
+                if self.out_p is not None:
+                    self._go(self.out_p)
+            else:
+                self.set_in_out("out")
+        elif ctrl and shift and k == Qt.Key_X:
+            self.in_p = self.out_p = None
+            self.update()
+        elif not ctrl and e.text() == ",":
+            self.go_marker(-1)
+        elif not ctrl and e.text() == ".":
+            self.go_marker(1)
+        elif ctrl and e.text() in ("+", "=") or (ctrl and k in (Qt.Key_Plus, Qt.Key_Equal)):
+            self._done(m.op("gain", 1))
+        elif ctrl and (e.text() == "-" or k == Qt.Key_Minus):
+            self._done(m.op("gain", -1))
         elif k in (Qt.Key_Plus, Qt.Key_Equal):
             self.zoom(0.5, m.pos)
         elif k == Qt.Key_Minus:
@@ -937,9 +1024,14 @@ class Timeline(QWidget):
             y0 = rows["sync"]["y"]
             g.fillRect(QRectF(max(xe, LABEL), y0, W, rows["height"] - y0), rgba("rgba(0,0,0,.35)"))
             g.fillRect(QRectF(round(xe), y0, 1, rows["height"] - y0), rgba("rgba(255,255,255,.25)"))
+        self.draw_clip_marks(g, rows)
         self.draw_selection(g, rows)
         self.draw_markers(g, rows)
+        r_io = self.in_out()
+        if r_io:  # the range between the in and out points: lighter over the tracks
+            g.fillRect(QRectF(self.x(r_io[0]), RULER, self.x(r_io[1]) - self.x(r_io[0]), rows["height"] - RULER), rgba("rgba(255,255,255,.035)"))
         g.restore()
+        self.draw_in_out(g)
         self.draw_lines(g, rows)
         self.draw_playhead(g, rows)
         self.draw_drag_label(g)
@@ -993,6 +1085,51 @@ class Timeline(QWidget):
                     g.fillRect(QRectF(hx - 4, r["y"] + 1.5 + STRIP + 2, 8, 8), QColor("#d9d9d9"))
                     g.setPen(QPen(QColor("#111111"), 1))
                     g.drawRect(QRectF(hx - 3.5, r["y"] + 1.5 + STRIP + 2.5, 7, 7))
+
+    def draw_in_out(self, g) -> None:
+        r = self.in_out()
+        if not r:
+            return
+        x0, x1 = max(LABEL, self.x(r[0])), min(LABEL + self.track_width(), self.x(r[1]))
+        if x1 > x0:
+            g.fillRect(QRectF(x0, RULER - 9, x1 - x0, 9), rgba("rgba(255,255,255,.16)"))
+        g.setPen(QPen(QColor("#e8e8e8"), 1.5))
+
+        def bracket(t, direction):
+            if t < self.a or t > self.b:
+                return
+            x = round(self.x(t)) + 0.5
+            g.drawPolyline(QPolygonF([QPointF(x + direction * 5, RULER - 10), QPointF(x, RULER - 10), QPointF(x, RULER), QPointF(x + direction * 5, RULER)]))
+
+        if self.in_p is not None:
+            bracket(self.in_p, 1)
+        if self.out_p is not None:
+            bracket(self.out_p, -1)
+
+    def draw_clip_marks(self, g, rows: dict) -> None:
+        sel = self.m.sel
+        for t, mk, row, _obj in self.m.clip_marks():
+            if t < self.a or t > self.b:
+                continue
+            r = rows[row]
+            x = round(self.x(t)) + 0.5
+            col = QColor(mk.get("color") or theme.MARKER_COLORS[0])
+            chosen = sel is not None and sel.kind == "marker" and sel.obj is mk
+            line = QColor(col)
+            line.setAlphaF(0.9 if chosen else 0.5)
+            g.setPen(QPen(line, 1))
+            g.drawLine(QPointF(x, r["y"] + STRIP + 2), QPointF(x, r["y"] + r["h"] - 2))
+            y = r["y"] + 2.5
+            g.setPen(QPen(QColor("#ffffff"), 1.5) if chosen else Qt.NoPen)
+            g.setBrush(col)
+            g.drawPolygon(QPolygonF([QPointF(x - 5, y), QPointF(x + 5, y), QPointF(x + 5, y + 7), QPointF(x, y + 11), QPointF(x - 5, y + 7)]))
+            if mk.get("text"):
+                g.setFont(self.font_small)
+                w = g.fontMetrics().horizontalAdvance(mk["text"])
+                if self.x(t) + 10 + w < self.width() - 10:
+                    g.fillRect(QRectF(x + 7, y, w + 8, 12), rgba("rgba(20,22,26,.85)"))
+                    g.setPen(col)
+                    g.drawText(QPointF(x + 11, y + 10), mk["text"])
 
     def draw_lines(self, g, rows: dict) -> None:
         """The edge ready to be dragged (or being dragged), where the cut tool would cut, the box being dragged."""

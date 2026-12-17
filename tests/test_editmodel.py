@@ -81,6 +81,9 @@ SCENARIOS = {
         {"slip": ["picture", 1, 0.5]}, {"slip": ["source", 2, -0.0123]}, {"fade": [0, "in", 1.37]},
         {"fade": [0, "out", 13.2]}, {"fade": [0, "in", 0.5015]},
         {"rtrim": ["end", ["clip", 3], 60.0]}, {"rtrim": ["start", ["segment", 1], 30.0]}],
+    "markers of the film and of the clips (M)": [
+        {"mark": 5.0}, {"sel": ["segment", 1]}, {"mark": 33.3}, {"sel": ["clip", 1]}, {"mark": 20.02},
+        {"mark": 20.02}, {"sel": ["clip", 1]}, {"op": "split", "pos": 21.0}],
     "undo and redo": [{"sel": ["clip", 2]}, {"op": "remove"}, {"sel": ["segment", 0]}, {"op": "remove"},
                       {"undo": 1}, {"undo": 1}, {"redo": 1}],
 }
@@ -149,6 +152,9 @@ def run_py(raw, steps):
             side, sel, pos = st["rtrim"]
             m.pos, m.sel = pos, pick(m, sel)
             m.ripple_trim(side, "picture" if sel[0] == "segment" else "source")
+        if st.get("mark") is not None:
+            m.pos = st["mark"]
+            m.mark(max(0.0, min(DURATION - 1 / FPS, math.floor(st["mark"] * FPS + 1e-6) / FPS)))
         if st.get("undo"):
             m.undo()
         if st.get("redo"):

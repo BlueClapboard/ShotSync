@@ -274,6 +274,8 @@ class EditorHost(QObject):
         self.view, self.preview, self.player, self.key = view, preview, None, None
         self.tracks = {}  # the eye and the mute of the editor's tracks (kept when the player is made again)
         self.gain_result = None  # what the Audio gain window decided, read by the page (status)
+        self.qt_window = None  # the editor in Qt (ui/editor.py), a window of its own
+        self.qt_saves = 0  # how many times it saved: the page reads the analysis again when it changes
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._advance)
 
@@ -306,6 +308,9 @@ class EditorHost(QObject):
             self.player.paused = True
             self.player.start(float(c.get("t", 0.0)))
             self.timer.start(4)
+            return
+        if k == "qtopen":  # the editor in Qt, in a window of its own (the editor of the page stays as reserve)
+            self.open_qt(c)
             return
         if k == "gaindlg":  # the Audio gain window, above the viewer
             def done(r):
@@ -376,11 +381,42 @@ class EditorHost(QObject):
         self.player.setGeometry(x, y, max(10, w), max(10, h))
         self.player.raise_()
 
+    def open_qt(self, c: dict) -> None:
+        from ..ui import i18n, theme
+        from ..ui.editor import EditorWindow
+        from .server import analysis_model
+
+        w = self.qt_window
+        if w is not None and w.isVisible():
+            w.raise_()
+            w.activateWindow()
+            return
+        i18n.set_language(c.get("lang", "en"))
+        data = analysis_model(c["analysis_path"], c["target"], c["source"])
+        if not data.get("ok"):
+            return
+        self.preview.close()  # one sound at a time
+        if self.player is not None and self.player.isVisible():
+            self.command({"cmd": "close"})
+        w = EditorWindow(data, c["keep_pitch"], c["silent_gaps"])
+        w.setStyleSheet(theme.STYLE)  # only this window: the page keeps its look
+        w.setAttribute(Qt.WA_DeleteOnClose)
+        w.saved.connect(self._qt_saved)
+        w.destroyed.connect(lambda *_: setattr(self, "qt_window", None))
+        self.qt_window = w
+        w.show()
+        w.raise_()
+        w.activateWindow()
+
+    def _qt_saved(self) -> None:
+        self.qt_saves += 1
+
     def status(self) -> dict:
         p = self.player
+        qt = {"gain": self.gain_result, "qt_saves": self.qt_saves, "qt_open": self.qt_window is not None}
         if p is None or not p.isVisible():
-            return {"open": False, "gain": self.gain_result}
-        return {"open": True, **p.status(), "gain": self.gain_result}
+            return {"open": False, **qt}
+        return {"open": True, **p.status(), **qt}
 
 
 class QtPreview(QObject):
@@ -418,7 +454,7 @@ class QtPreview(QObject):
 
     def editor(self, c: dict, find_analysis=None) -> dict:
         """A command of the editor's viewer (open, close, rect, toggle, play, pause, seek, step, view)."""
-        if c.get("cmd") == "open":
+        if c.get("cmd") in ("open", "qtopen"):
             target = c.get("target", "")
             found = find_analysis(c.get("analysis", ""), target, c.get("source", "")) if find_analysis else {"ok": False}
             if not found.get("ok"):
@@ -429,7 +465,7 @@ class QtPreview(QObject):
                  "source": source if source and Path(source).is_file() else d["source"]["path"],
                  "target": target if target and Path(target).is_file() else d["target"]["path"],
                  "keep_pitch": c.get("pitch", "keep") == "keep", "silent_gaps": bool(c.get("silent_gaps")),
-                 "lang": c.get("lang", "en")}  # fmt: skip
+                 "lang": c.get("lang", "en"), "analysis_path": found["path"]}  # fmt: skip
         self._editor.emit(c)
         return {"ok": True}
 
