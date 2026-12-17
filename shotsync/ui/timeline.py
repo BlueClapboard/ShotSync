@@ -126,6 +126,8 @@ class Timeline(QWidget):
     selection_changed = Signal()
     tool_changed = Signal(str)
     message = Signal(str)  # a short note for the person (a toast in the web editor)
+    context = Signal(object, float, object)
+    marker_edit = Signal()  # a double click on a marker: its text  # the right button: what is under it, the time, the global position
     view_changed = Signal()
     _waves_ready = Signal()  # (from the threads that read the waveforms)
 
@@ -469,6 +471,13 @@ class Timeline(QWidget):
             return
         if x < LABEL:
             return
+        mk = self.marker_at(x, y)
+        if mk is not None:  # a marker: selected; dragging its flag moves it
+            self.m.sel, self.m.msel = Item("marker", mk), []
+            self.drag = {"x": x, "a": self.a, "moved": False, "marker": mk, "base": self.m.snapshot()}
+            self.selection_changed.emit()
+            self.update()
+            return
         if y < self.rows()["picture"]["y"]:  # the ruler and the Sync bar: the playhead follows the mouse
             self._scrub = True
             self._seek_to(x)
@@ -506,7 +515,12 @@ class Timeline(QWidget):
         if d:
             if abs(x - d["x"]) > 3:
                 d["moved"] = True
-            if d.get("toggle") or d.get("tool") == "zoom" or d.get("cut"):
+            if d.get("marker") is not None:
+                if d["moved"]:
+                    t = self.m.snap_time(self.t(x), None, self.snap, self.px_per_s())
+                    d["marker"]["t"] = max(0.0, min(self.m.duration, t))
+                    d["label"] = tc(d["marker"]["t"], self.m.fps)
+            elif d.get("toggle") or d.get("tool") == "zoom" or d.get("cut"):
                 pass
             elif d.get("box"):
                 if d["moved"]:
@@ -557,6 +571,16 @@ class Timeline(QWidget):
         if not d:
             return
         self._hover((x, y))
+        if d.get("marker") is not None:
+            if d["moved"]:
+                self.m.model["markers"].sort(key=lambda mk: mk["t"])
+                self.m.end_drag(d["base"])
+                self._done(None)
+            else:
+                self.m.pos = self.frame(d["marker"]["t"])
+                self.seek.emit(self.m.pos)
+            self.update()
+            return
         if d.get("tool") == "zoom":
             if not d["moved"]:
                 self.zoom(2 if e.modifiers() & Qt.AltModifier else 0.5, self.t(x))
@@ -616,8 +640,58 @@ class Timeline(QWidget):
         self.selection_changed.emit()
         self.update()
 
+    def contextMenuEvent(self, e) -> None:
+        x, y = e.pos().x(), e.pos().y()
+        if x < LABEL:
+            return
+        mk = self.marker_at(x, y)
+        if mk is not None:
+            self.m.sel, self.m.msel = Item("marker", mk), []
+            self.context.emit(self.m.sel, self.frame(self.t(x)), e.globalPos())
+            return
+        if y <= RULER + 2:
+            self.context.emit(None, self.frame(self.t(x)), e.globalPos())
+            return
+        it = self.item_at(x, y)
+        if it is None:
+            return
+        if not any(q.same(it) for q in self.m.sel_list()) or len(self.m.sel_list()) <= 1:
+            self.m.sel = it
+            if len(self.m.sel_list()) <= 1:
+                self.m.msel = []
+        self.selection_changed.emit()
+        self.update()
+        self.context.emit(it, self.frame(self.t(x)), e.globalPos())
+
+    def marker_at(self, x: float, y: float):
+        if y > RULER:
+            return None
+        best = None
+        for mk in self.m.model["markers"]:
+            dd = abs(self.x(mk["t"]) - x)
+            if dd <= 6 and (best is None or dd < best[0]):
+                best = (dd, mk)
+        return best[1] if best else None
+
+    def zoom_to_selection(self) -> None:
+        s = self.m.sel
+        r = [s.obj["t"] - 2, s.obj["t"] + 2] if s and s.kind == "marker" else self.m.sel_range()
+        if not r:
+            return
+        pad = max((r[1] - r[0]) * 0.05, 0.5)
+        span = min(self.m.duration, max(r[1] - r[0] + 2 * pad, self.track_width() / 40 / self.m.fps))
+        self.a = self.view_a((r[0] + r[1]) / 2 - span / 2, span)
+        self.b = self.a + span
+        self.view_changed.emit()
+        self.update()
+
     def mouseDoubleClickEvent(self, e) -> None:
         x = e.position().x()
+        mk = self.marker_at(x, e.position().y())
+        if mk is not None:
+            self.m.sel = Item("marker", mk)
+            self.marker_edit.emit()
+            return
         if self.tool != "cut" and x >= LABEL and e.position().y() >= self.rows()["picture"]["y"]:
             self.play_at.emit(self.frame(self.t(x)))
 
@@ -736,6 +810,8 @@ class Timeline(QWidget):
                 self.seek.emit(m.pos)
         elif k == Qt.Key_Tab or k == Qt.Key_Backtab:
             self._next_item(-1 if (shift or k == Qt.Key_Backtab) else 1)
+        elif not ctrl and k == Qt.Key_F:
+            self.zoom_to_selection()
         elif not ctrl and k == Qt.Key_M:
             m.add_marker(self.frame(m.pos))
             self._done(None)
@@ -1324,12 +1400,13 @@ class Timeline(QWidget):
                 continue
             x = round(self.x(t)) + 0.5
             col = QColor(m.get("color") or theme.MARKER_COLORS[0])
+            chosen = self.m.sel is not None and self.m.sel.kind == "marker" and self.m.sel.obj is m
             line = QColor(col)
             line.setAlphaF(0.55)
             g.setPen(QPen(line, 1))
             g.drawLine(QPointF(x, RULER), QPointF(x, rows["height"] - GAP))
             flag = QPolygonF([QPointF(x - 5, 2), QPointF(x + 5, 2), QPointF(x + 5, 10), QPointF(x, 15), QPointF(x - 5, 10)])
-            g.setPen(Qt.NoPen)
+            g.setPen(QPen(QColor("#ffffff"), 1.5) if chosen else Qt.NoPen)
             g.setBrush(col)
             g.drawPolygon(flag)
 
