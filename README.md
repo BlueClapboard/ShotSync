@@ -87,7 +87,7 @@ used before the ones in the `PATH`.
 ### Performance and the graphics card
 
 *Advanced settings → Performance* sets how ShotSync uses the computer (the same options exist on the command
-line: `--hw-decode`, `--gpu-compute`, `--threads`, `--priority`):
+line: `--hw-decode`, `--gpu-compute`, `--priority`):
 
 - **Hardware decoding** (automatic by default): long runs of video (the analysis, playback) are decoded by the
   graphics card's video decoder when it supports the format (NVIDIA, AMD, Intel, Apple), otherwise by the
@@ -96,8 +96,6 @@ line: `--hw-decode`, `--gpu-compute`, `--threads`, `--priority`):
   optional CUDA component is installed. It is not in the zips (more than 1 GB, and only for NVIDIA): on
   Windows and Linux with an NVIDIA card, the Performance tab offers to download it into the program folder
   (`addons/cuda`, CuPy with NVIDIA's CUDA libraries). From the source code: `pip install "cupy-cuda12x[ctk]"`.
-- **Processor threads**: the most threads the analysis uses at the same time (automatic: half of the logical
-  processors).
 - **Analysis priority**: normal by default; low makes the analysis give way to the other programs.
 
 The AAF export uses [pyaaf2](https://github.com/markreidvfx/pyaaf2) (MIT license), bundled in

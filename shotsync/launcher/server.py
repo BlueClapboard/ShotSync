@@ -361,15 +361,11 @@ SYSTEM: dict = {}
 
 
 def set_performance(body: dict) -> None:
-    """The Performance settings of the page for what the window itself decodes (preview and editor): hardware
-    decoding and the processor thread limit (resources). The analysis gets them as its options."""
+    """The Performance setting of the page for what the window itself decodes (preview and editor): hardware
+    decoding (resources). The analysis gets it as its option."""
     from .. import resources
 
     os.environ[resources.DECODE] = "off" if body.get("hw_decode") == "off" else "auto"
-    try:
-        os.environ[resources.THREADS] = str(max(0, int(body.get("threads") or 0)))
-    except (TypeError, ValueError):
-        os.environ[resources.THREADS] = "0"
 
 
 def system_info() -> dict:
@@ -379,7 +375,7 @@ def system_info() -> dict:
     from .. import resources
 
     if not SYSTEM:
-        SYSTEM.update(processors=resources.logical_processors(), auto_threads=resources.auto_threads(),
+        SYSTEM.update(processors=resources.logical_processors(),
                       gpus=[], decoders=[], cuda=None, cuda_addon=False, cuda_offer=False, ready=False)  # fmt: skip
         threading.Thread(target=_find_system, daemon=True).start()
     return dict(SYSTEM)

@@ -11,18 +11,16 @@ from __future__ import annotations
 import subprocess
 import sys
 
-from ..resources import ffmpeg_threads, hw_decode
+from ..resources import hw_decode
 
 _FMT: dict = {}
 _HIDDEN = 0x08000000 if sys.platform == "win32" else 0  # no console window
 
 
-def hw(workers: int = 1) -> list:
-    """The ffmpeg input options (before -i) for decoding a run of video: the thread limit shared by `workers`
-    ffmpeg processes running at the same time (resources), and the graphics card's decoder if hardware decoding
-    is on. Not for single frames: starting the card's decoder takes longer than decoding one frame."""
-    out = ffmpeg_threads(workers)
-    return out + ["-hwaccel", "auto"] if hw_decode() else out
+def hw() -> list:
+    """The ffmpeg input options (before -i) for decoding a run of video on the graphics card's decoder, if hardware
+    decoding is on. Not for single frames: starting the card's decoder takes longer than decoding one frame."""
+    return ["-hwaccel", "auto"] if hw_decode() else []
 
 
 def native(path) -> str:

@@ -12,7 +12,6 @@ from .. import events, state
 from ..i18n import _t
 from ..log import log
 from ..cpuuse import section
-from ..resources import threads
 from ..cuda import gpu, host, on_card
 from ..utils import CUT_THRESHOLD
 from .hwdec import hw, native
@@ -91,7 +90,7 @@ def _hires_decode(v: Video, f0: int, count: int) -> list:
     # ffmpeg gives the frames that start at the time asked or later: half a frame before frame f0 so that the
     # first one is f0 itself (asking for its middle gave f0 + 1); setpts: one output frame per decoded frame
     t = max(0.0, (f0 - 0.5) / v.fps)
-    cmd = ["ffmpeg", "-v", "error", *hw(hires_workers()), "-ss", f"{t:.4f}", "-i", str(v.path), "-frames:v", str(count), "-vf",
+    cmd = ["ffmpeg", "-v", "error", *hw(), "-ss", f"{t:.4f}", "-i", str(v.path), "-frames:v", str(count), "-vf",
            native(v.path) + f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={HIRES_WIDTH}:-2:flags=area",
            "-f", "image2pipe", "-vcodec", "pgm", "-"]  # fmt: skip
     with section(_t("high-resolution frames (sum of the readings)")):
@@ -119,8 +118,8 @@ def _hires_decode(v: Video, f0: int, count: int) -> list:
 
 
 def hires_workers() -> int:
-    """ffmpeg reads at the same time: up to 8, within the thread limit (resources)."""
-    return max(1, min(8, threads()))
+    """ffmpeg reads at the same time: up to 8, half of the logical processors at most."""
+    return max(1, min(8, (os.cpu_count() or 2) // 2))
 _WANTED = None  # while collecting (see _prefetched): (video, frame) of the high-resolution frames asked for
 
 

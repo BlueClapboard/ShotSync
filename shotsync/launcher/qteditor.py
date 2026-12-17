@@ -482,7 +482,7 @@ class EditorPlayer(Player):
             if last < first:
                 continue
             p = subprocess.Popen(
-                ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(2), "-ss", f"{max(0.0, (first - 0.5) / self.src_fps):.4f}",
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{max(0.0, (first - 0.5) / self.src_fps):.4f}",
                  "-i", self.source, "-map", "0:v:0", "-frames:v", str(last - first + 1), "-vf", native(self.source) + self.src_filter,
                  "-f", "rawvideo", "pipe:1"],
                 stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,

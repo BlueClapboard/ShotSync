@@ -55,7 +55,7 @@ class _Frames:
             return
         self.last = (f0, f0 + count)
         # half a frame before f0: ffmpeg gives the frames that start at that time or later (see _hires_read)
-        cmd = ["ffmpeg", "-v", "error", *hw(hires_workers()), "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
+        cmd = ["ffmpeg", "-v", "error", *hw(), "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
                "0:v:0", "-an", "-sn", "-frames:v", str(count), "-vf",
                native(v.path) + f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={WIDTH}:-2:flags=area",
                "-f", "rawvideo", "-"]  # fmt: skip

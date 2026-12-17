@@ -213,10 +213,9 @@ def run() -> None:
     from .cuda import gpu
 
     log.info(
-        _t("  performance: hardware decoding {0}, GPU calculations {1}, {2} processor threads, {3} priority").format(
+        _t("  performance: hardware decoding {0}, GPU calculations {1}, {2} priority").format(
             _t("automatic") if resources.hw_decode() else _t("off"),
             _t("on (CuPy)") if gpu() is not None else (_t("off") if not resources.gpu_compute() else _t("not available")),
-            resources.threads(),
             _t("low") if os.environ.get(resources.PRIORITY) == "low" else _t("normal"),
         )
     )

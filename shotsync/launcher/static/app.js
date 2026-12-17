@@ -17,12 +17,12 @@ const TABS=[
   ['Audio sync', ['waveform_sync','correct_drift','splice_max','splice_search']],
   ['Audio building', ['silent_gaps','target_fade','crossfade']],
   ['Reports', ['csv','snapshots']],
-  ['Performance', ['hw_decode','gpu_compute','threads','priority']],
+  ['Performance', ['hw_decode','gpu_compute','priority']],
 ];
 // what goes into the analysis is chosen on the video cards; the export windows only have how to save it
 const ON_CARDS=['source','target','source_track','target_track','external_subs_only','sub','target_sub','pitch'];  // + pitch: under the Export title
 const HIDDEN=['analysis_only','subs'];   // analysis_only: the Analyse button; subs: implied by any subtitle output
-const LABELS={hw_decode:'Hardware decoding',gpu_compute:'GPU calculations (CUDA)',threads:'Processor threads',priority:'Analysis priority',
+const LABELS={hw_decode:'Hardware decoding',gpu_compute:'GPU calculations (CUDA)',priority:'Analysis priority',
   source:'Source version',target:'Target version',source_track:'Source audio track',target_track:'Target audio track',
   audio_language:'Source audio language',analysis:'Use a saved analysis (do not analyse)',
   framing:'Framing',speed:'Speed',ivtc:'Remove telecine (IVTC)',analog:'Analogue source',no_unverified:'Target audio in the unverified ranges',
@@ -133,9 +133,6 @@ function renderControl(d){
     h=`<div class="line"><input type="text" data-d="${d}" value="${esc(v)}" placeholder="${T('video path')}">${pick}</div>`;
   } else if(c==='bool'){
     h=`<label class="line"><input type="checkbox" data-d="${d}" ${v?'checked':''}> ${T('enable')}</label>`;
-  } else if(d==='threads'){   // 0: automatic (half of the logical processors of this computer)
-    const max=Math.max(SYS.processors||1, +v||0);
-    h=`<div class="line"><input type="range" min="0" max="${max}" step="1" data-d="threads" value="${esc(v)}" style="flex:1" aria-label="${esc(T(LABELS[d]))}"><span id="threads_out" class="threads-out">${esc(threadsText(v))}</span></div>`;
   } else if(c==='value'){
     const changed = String(v)!==String(o.default);
     let input;
@@ -550,11 +547,10 @@ function refresh(){
 }
 function save(){ try{ localStorage.setItem('shotsync', JSON.stringify(V)); }catch(e){} sendPerformance(); }
 // --- Performance: what this computer has, and the settings for what the window itself decodes (preview, editor)
-let SYS={processors:0, auto_threads:0, gpus:[], decoders:[], cuda:null, ready:false}, PERF_SENT='';
-function threadsText(v){ v=+v||0; return v>0 ? String(v) : T('Automatic ({0})', SYS.auto_threads||'…'); }
+let SYS={processors:0, gpus:[], decoders:[], cuda:null, ready:false}, PERF_SENT='';
 function sendPerformance(){
   if(!('hw_decode' in V)) return;
-  const b=JSON.stringify({hw_decode:V.hw_decode, threads:V.threads}); if(b===PERF_SENT) return; PERF_SENT=b;
+  const b=JSON.stringify({hw_decode:V.hw_decode}); if(b===PERF_SENT) return; PERF_SENT=b;
   fetch('/api/performance',{method:'POST',body:b}).catch(()=>{});
 }
 function systemHTML(){
@@ -563,7 +559,7 @@ function systemHTML(){
   const rows=[[T('Graphics card'), (SYS.gpus||[]).join(' · ')||(SYS.ready?T('not found'):T('checking…'))],
     [T('Hardware decoders'), hw.join(', ')||(SYS.ready?T('none'):T('checking…'))],
     [T('CUDA calculations'), cuda],
-    [T('Logical processors'), `${SYS.processors||'…'} · ${T('automatic: {0} threads', SYS.auto_threads||'…')}`]];
+    [T('Logical processors'), String(SYS.processors||'…')]];
   let addon='';   // the optional CUDA component (only offered with an NVIDIA card on Windows or Linux)
   if(SYS.ready && SYS.cuda_addon) addon=`<div class="addon"><span>${esc(T('CUDA component installed in the program folder.'))}</span><button data-cuda="remove">${esc(T('Remove'))}</button></div>`;
   else if(SYS.ready && SYS.cuda_offer && !SYS.cuda) addon=`<div class="addon"><span>${esc(T('Optional component for NVIDIA cards: measures the audio and compares the signatures on the graphics card. Download of about 1.3 GB.'))}</span><button data-cuda="install">${esc(T('Install CUDA acceleration'))}</button></div>`;
@@ -682,7 +678,6 @@ document.addEventListener('input', e=>{
     refresh(); return; }
   const d=t.dataset.d; if(!d) return;
   if(t.type==='checkbox') V[d]=t.checked; else setValue(d, t.value);
-  if(d==='threads' && $('threads_out')) $('threads_out').textContent=threadsText(V[d]);
   if(t.tagName==='SELECT' || t.type==='checkbox'){ renderControl(d); if(EXPORTS.some(x=>x.opts.includes(d))) renderExports(); if($('drawer').hidden===false) renderTabs(); }
   if(d==='project_format') updateProjectPath();
   refresh();

@@ -377,12 +377,6 @@ def build_parser() -> argparse.ArgumentParser:
         help=_t("GPU calculations (CUDA, NVIDIA with CuPy): auto (when available, default) or off"),
     )
     p.add_argument(
-        "--threads",
-        type=int,
-        default=0,
-        help=_t("most processor threads used at the same time (0: automatic, half of the logical processors)"),
-    )
-    p.add_argument(
         "--priority",
         choices=["normal", "low"],
         default="normal",

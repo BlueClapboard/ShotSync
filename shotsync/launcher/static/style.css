@@ -286,7 +286,6 @@ aside#export{flex:none;width:340px;min-height:0;padding:16px 20px 20px;display:f
 .sysinfo{display:grid;gap:4px;padding:2px 0 10px;font-size:12px;color:var(--muted)}
 .sysinfo div{display:flex;justify-content:space-between;gap:12px}
 .sysinfo div span:last-child{color:var(--text);text-align:right;overflow-wrap:anywhere}
-.threads-out{min-width:96px;text-align:right;color:var(--muted)}
 .sysinfo .addon{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:6px;padding-top:8px;border-top:1px solid #272b32}
 .sysinfo .addon span{color:var(--muted)!important;text-align:left!important}
 /* confirmation dialog of the program (instead of the browser's) */

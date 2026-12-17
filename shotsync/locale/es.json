@@ -381,11 +381,10 @@
  "on (CuPy)": "activados (CuPy)",
  "hardware video decoding: auto (the graphics card when it supports the format, default) or off (the processor)": "decodificación de vídeo por hardware: auto (la tarjeta gráfica cuando admite el formato, por defecto) u off (el procesador)",
  "GPU calculations (CUDA, NVIDIA with CuPy): auto (when available, default) or off": "cálculos en la GPU (CUDA, NVIDIA con CuPy): auto (cuando estén disponibles, por defecto) u off",
- "most processor threads used at the same time (0: automatic, half of the logical processors)": "máximo de hilos del procesador usados a la vez (0: automático, la mitad de los procesadores lógicos)",
- "  performance: hardware decoding {0}, GPU calculations {1}, {2} processor threads, {3} priority": "  rendimiento: decodificación por hardware {0}, cálculos en la GPU {1}, {2} hilos del procesador, prioridad {3}",
  "automatic": "automática",
  "not available": "no disponibles",
  "low": "baja",
  "normal": "normal",
- "priority of the analysis: normal (default) or low (gives way to the other programs)": "prioridad del análisis: normal (por defecto) o low (baja, cede el paso a los demás programas)"
+ "priority of the analysis: normal (default) or low (gives way to the other programs)": "prioridad del análisis: normal (por defecto) o low (baja, cede el paso a los demás programas)",
+ "  performance: hardware decoding {0}, GPU calculations {1}, {2} priority": "  rendimiento: decodificación por hardware {0}, cálculos en la GPU {1}, prioridad {2}"
 }
