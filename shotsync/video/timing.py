@@ -8,7 +8,34 @@ from ..errors import ShotSyncError
 from ..i18n import _t
 from ..log import log
 from ..utils import ANCHOR_THRESHOLD, progress_bar
+from ..cuda import gpu, host, on_card
 from .reader import Video
+
+
+def _anchors_on_card(source: Video, target: Video, indices, window: int, xp) -> list:
+    """global_anchors' search on the graphics card: the same, but only the best match of each source frame,
+    its value and the best one outside its window come back from the card."""
+    fn = on_card(target) * xp.asarray(target.valid[:, None])
+    src = on_card(source)
+    cols = xp.arange(fn.shape[0])
+    anchors = []
+    for k in range(0, len(indices), 256):
+        batch = indices[k : k + 256]
+        sim = src[xp.asarray(batch)] @ fn.T
+        j = sim.argmax(axis=1)
+        best = sim[xp.arange(len(batch)), j]
+        near = xp.abs(cols[None, :] - j[:, None]) <= window
+        second = xp.where(near, -1, sim).max(axis=1)
+        j, best, second = host(j), host(best), host(second)
+        for row, i in enumerate(batch):
+            if best[row] >= ANCHOR_THRESHOLD and best[row] - second[row] >= 0.04:  # not repeated or ambiguous
+                anchors.append((i, int(j[row])))
+        progress_bar(
+            _t("coarse map (searching each scene in the other version)"),
+            min(k + 256, len(indices)),
+            len(indices),
+        )
+    return anchors
 
 
 def global_anchors(source: Video, target: Video, every_s: float = 0.5):
@@ -17,6 +44,14 @@ def global_anchors(source: Video, target: Video, every_s: float = 0.5):
     step = max(1, round(source.fps * every_s))
     indices = [i for i in range(0, len(source), step) if source.valid[i]]
     window = int(target.fps * 2)
+    xp = gpu()
+    if xp is not None:
+        try:
+            anchors = _anchors_on_card(source, target, indices, window, xp)
+            log.info("")
+            return increasing_chain(anchors)
+        except Exception as e:  # noqa: BLE001 - out of card memory, driver...: the processor
+            log.info(_t("\n  (graphics card failed: {0}; using the processor)").format(e))
     fn = np.where(target.valid[:, None], target.signatures, 0)
     anchors = []
     for k in range(0, len(indices), 256):

@@ -18,6 +18,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from ..video.hwdec import hw, native
 from . import editcache
 from .qtplayer import HIDDEN, Player
 
@@ -87,8 +88,8 @@ def active_area(path: str, target: str | None = None) -> tuple:
     except ValueError:
         duration = 0.0
     for k in range(1, 10):
-        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{duration * k / 10:.2f}", "-i", path, "-frames:v", "1",
-                            "-vf", f"scale={w}:{h},format=gray", "-f", "rawvideo", "pipe:1"],
+        r = subprocess.run(["ffmpeg", "-v", "error", *hw(), "-ss", f"{duration * k / 10:.2f}", "-i", path, "-frames:v", "1",
+                            "-vf", native(path) + f"scale={w}:{h},format=gray", "-f", "rawvideo", "pipe:1"],
                            capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         if len(r.stdout) >= w * h:
             f = np.frombuffer(r.stdout[: w * h], np.uint8).reshape(h, w)
@@ -367,8 +368,8 @@ class EditorPlayer(Player):
     # --- the source, cut to its picture and sized to the target's picture
 
     def _gray(self, path: str, t: float, vf: str, w: int, h: int):
-        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.3f}", "-i", path, "-map", "0:v:0", "-frames:v", "1",
-                            "-vf", vf + f",scale={w}:{h},format=gray", "-f", "rawvideo", "pipe:1"],
+        r = subprocess.run(["ffmpeg", "-v", "error", *hw(), "-ss", f"{max(0.0, t):.3f}", "-i", path, "-map", "0:v:0", "-frames:v", "1",
+                            "-vf", native(path) + vf + f",scale={w}:{h},format=gray", "-f", "rawvideo", "pipe:1"],
                            capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         return np.frombuffer(r.stdout[: w * h], np.uint8).reshape(h, w) if len(r.stdout) >= w * h else None
 
@@ -481,8 +482,8 @@ class EditorPlayer(Player):
             if last < first:
                 continue
             p = subprocess.Popen(
-                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, (first - 0.5) / self.src_fps):.4f}",
-                 "-i", self.source, "-map", "0:v:0", "-frames:v", str(last - first + 1), "-vf", self.src_filter,
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{max(0.0, (first - 0.5) / self.src_fps):.4f}",
+                 "-i", self.source, "-map", "0:v:0", "-frames:v", str(last - first + 1), "-vf", native(self.source) + self.src_filter,
                  "-f", "rawvideo", "pipe:1"],
                 stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
             )  # fmt: skip
@@ -527,8 +528,8 @@ class EditorPlayer(Player):
     def _grab_still(self, req: int, t: float) -> None:
         w, h = self._frame_size()
         n = int(t * self.fps + 1e-6)  # the frame that starts at or before t (half a frame earlier: see compare_frames)
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, (n - 0.5) / self.fps):.4f}",
-                            "-i", self.target, "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgb24",
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{max(0.0, (n - 0.5) / self.fps):.4f}",
+                            "-i", self.target, "-map", "0:v:0", "-frames:v", "1", "-vf", native(self.target) + f"scale={w}:{h},format=rgb24",
                             "-f", "rawvideo", "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         tgt = QImage(r.stdout[: w * h * 3], w, h, w * 3, QImage.Format_RGB888).copy() if len(r.stdout) >= w * h * 3 else None
         src = None
@@ -536,9 +537,9 @@ class EditorPlayer(Player):
             a = int(round(source_frame(self.d, n / self.fps)[0]))
             fw, fh = self.src_size
             if a >= 0:
-                r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss",
+                r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss",
                                     f"{max(0.0, (a - 0.5) / self.src_fps):.4f}", "-i", self.source, "-map", "0:v:0",
-                                    "-frames:v", "1", "-vf", self.src_filter, "-f", "rawvideo", "pipe:1"],
+                                    "-frames:v", "1", "-vf", native(self.source) + self.src_filter, "-f", "rawvideo", "pipe:1"],
                                    capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
                 if len(r.stdout) >= fw * fh * 3:
                     src = QImage(r.stdout[: fw * fh * 3], fw, fh, fw * 3, QImage.Format_RGB888).copy()

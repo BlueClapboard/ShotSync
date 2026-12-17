@@ -11,7 +11,10 @@ import numpy as np
 from .. import events, state
 from ..i18n import _t
 from ..log import log
+from ..cpuuse import section
+from ..cuda import gpu, host, on_card
 from ..utils import CUT_THRESHOLD
+from .hwdec import hw, native
 from .reader import Video
 from .segments import (
     DETAIL_BLUR,
@@ -82,10 +85,11 @@ def _hires_decode(v: Video, f0: int, count: int) -> list:
     # ffmpeg gives the frames that start at the time asked or later: half a frame before frame f0 so that the
     # first one is f0 itself (asking for its middle gave f0 + 1); setpts: one output frame per decoded frame
     t = max(0.0, (f0 - 0.5) / v.fps)
-    cmd = ["ffmpeg", "-v", "error", "-ss", f"{t:.4f}", "-i", str(v.path), "-frames:v", str(count), "-vf",
-           f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={HIRES_WIDTH}:-2:flags=area",
+    cmd = ["ffmpeg", "-v", "error", *hw(), "-ss", f"{t:.4f}", "-i", str(v.path), "-frames:v", str(count), "-vf",
+           native(v.path) + f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={HIRES_WIDTH}:-2:flags=area",
            "-f", "image2pipe", "-vcodec", "pgm", "-"]  # fmt: skip
-    r = subprocess.run(cmd, capture_output=True, check=False)
+    with section(_t("high-resolution frames (sum of the readings)")):
+        r = subprocess.run(cmd, capture_output=True, check=False)
     data, pos, k, out = r.stdout if r.returncode == 0 else b"", 0, 0, []
     y0, y1, x0, x1 = v.trim
     while k < count and pos < len(data):
@@ -549,6 +553,25 @@ def _chance_level(T, blocks, source: Video, target: Video, ratio: float, U: floa
     return max(one, float(np.quantile(w, 0.99) if len(w) >= 100 else w.max()))
 
 
+
+def _best_in_range(source: Video, target: Video, lo: int, hi: int, f):
+    """For each target frame f, the most similar source frame in lo..hi (as an index from lo) and its
+    similarity (invalid source frames do not count). On the graphics card if there is one (cuda)."""
+    xp = gpu()
+    if xp is not None and (hi - lo + 1) * len(f) > 200_000:  # small ones: uploading costs more
+        try:
+            S = on_card(source)[lo : hi + 1] @ on_card(target)[xp.asarray(f)].T
+            S[xp.asarray(~source.valid[lo : hi + 1])] = -1
+            best = S.argmax(axis=0)
+            return host(best), host(S[best, xp.arange(len(f))])
+        except Exception:  # noqa: BLE001 - out of card memory...: the processor
+            pass
+    S = source.signatures[lo : hi + 1] @ target.signatures[f].T  # (source frames, samples)
+    S[~source.valid[lo : hi + 1]] = -1
+    best = S.argmax(axis=0)
+    return best, S[best, np.arange(len(f))]
+
+
 def global_alignment(segments: list, source: Video, target: Video, ratio: float):
     """Final frame-by-frame alignment of the whole film (see the explanation above). Returns the new segments."""
     if abs(ratio - 1) > 1e-6 or not segments:
@@ -594,10 +617,8 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
         if hi < lo or not len(f):
             return set()
         f = f[np.unique(np.linspace(0, len(f) - 1, min(len(f), SEARCH_SAMPLES)).round().astype(int))]
-        S = source.signatures[lo : hi + 1] @ target.signatures[f].T  # (source frames, samples)
-        S[~source.valid[lo : hi + 1]] = -1
-        best = S.argmax(axis=0)
-        ok = S[best, np.arange(len(f))] >= state.run.match_threshold
+        best, top = _best_in_range(source, target, lo, hi, f)
+        ok = top >= state.run.match_threshold
         # a frame with little content (letters on black) found only with the normal comparison: the detail
         # must not clearly deny it, or it is not its picture (checking that at higher resolution for every
         # offset found would be slow, and a real match also matches in the detail)

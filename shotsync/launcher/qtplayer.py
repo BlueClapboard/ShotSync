@@ -33,6 +33,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
 
+from ..video.hwdec import hw, native
 from . import player as graphs
 
 SR = 48000
@@ -343,8 +344,8 @@ class Player(QWidget):
             f.write(";\n".join(lines).replace("[out1]", "[out0]"))
         w, h = self._frame_size()
         video = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", self.target, "-map", "0:v:0",
-             "-vf", f"scale={w}:{h},format=rgb24", "-f", "rawvideo", "pipe:1"],
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{t:.3f}", "-i", self.target, "-map", "0:v:0",
+             "-vf", native(self.target) + f"scale={w}:{h},format=rgb24", "-f", "rawvideo", "pipe:1"],
             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
         )  # fmt: skip
         sound = subprocess.Popen(
@@ -503,8 +504,8 @@ class Player(QWidget):
 
     def show_still(self, t: float) -> None:
         w, h = self._frame_size()
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.4f}", "-i", self.target,
-                            "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgb24", "-f", "rawvideo",
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{t:.4f}", "-i", self.target,
+                            "-map", "0:v:0", "-frames:v", "1", "-vf", native(self.target) + f"scale={w}:{h},format=rgb24", "-f", "rawvideo",
                             "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         if len(r.stdout) >= w * h * 3:
             self.picture.show_frame(QImage(r.stdout[: w * h * 3], w, h, w * 3, QImage.Format_RGB888).copy())

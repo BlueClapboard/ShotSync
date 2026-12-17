@@ -10,7 +10,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .hwdec import hw, native
 from .. import state
+from ..cpuuse import section
 from ..i18n import _t
 from ..log import log, progress
 from ..utils import (
@@ -181,6 +183,7 @@ def read_video(
     if ivtc:
         vfilter = "fieldmatch,yadif=deint=interlaced,decimate," + vfilter
         fps = 24000 / 1001
+    vfilter = native(path) + vfilter  # the card's frames in the video's own pixel format (video.hwdec)
     # Timestamps 1, 2, 3... s: rawvideo does not use them, but this way ffmpeg does not complain about
     # repeated timestamps (happens with MPEG-2 flag-based telecine).
     vfilter += ",setpts=N/TB"
@@ -188,6 +191,7 @@ def read_video(
         "ffmpeg",
         "-v",
         "error",
+        *hw(),  # decoded on the graphics card if it can (video.hwdec)
         "-i",
         str(path),
         "-map",
@@ -202,7 +206,8 @@ def read_video(
         "rawvideo",
         "-",
     ]
-    first = subprocess.run(cmd[:7] + ["-frames:v", "1"] + cmd[7:], capture_output=True, check=True)
+    k = cmd.index("0:v:0") + 1
+    first = subprocess.run(cmd[:k] + ["-frames:v", "1"] + cmd[k:], capture_output=True, check=True)
     height = len(first.stdout) // ANALYSIS_WIDTH
     size = height * ANALYSIS_WIDTH
 
@@ -220,7 +225,8 @@ def read_video(
             "-y",
             str(audio_copy),
         ]
-    frames = _decode_with_resume(path, cmd, size, height, fps, copy)
+    with section(_t("decoding the videos (signatures)")):
+        frames = _decode_with_resume(path, cmd, size, height, fps, copy)
     if copy and _decode_with_resume.copied:
         state.run.audio_copies[(str(path), audio_track)] = audio_copy
     expected_frames = duration(path) * fps
@@ -240,7 +246,8 @@ def read_video(
         )
         i = cmd.index("-vf") + 1
         cmd[i] = f"fps={_fps_text(fps)}," + cmd[i]
-        frames = _decode_with_resume(path, cmd, size, height, fps)
+        with section(_t("decoding the videos (signatures)")):
+            frames = _decode_with_resume(path, cmd, size, height, fps)
     try:
         log.info(_t("  saving cache of {0}...").format(path.name))
         np.savez(cache_write(path, ".signatures.ivtc.npz" if ivtc else ".signatures.npz"), fps=fps, frames=frames)
@@ -280,7 +287,8 @@ def _decode_with_resume(path: Path, cmd: list, size: int, height: int, fps: floa
         pos = len(read_count)
         c = list(cmd)
         if single_thread:
-            c = c[:3] + ["-threads", "1"] + c[3:5] + ["-threads", "1", "-filter_threads", "1"] + c[5:]
+            i = c.index("-i") + 2  # after "-i path" (the graphics card options, video.hwdec, come before it)
+            c = c[:3] + ["-threads", "1"] + c[3:i] + ["-threads", "1", "-filter_threads", "1"] + c[i:]
         begin = max(0, pos - RESUME_OVERLAP)
         if begin > 0:
             c = c[:3] + ["-ss", f"{begin / fps:.6f}"] + c[3:]

@@ -366,5 +366,20 @@
  "  no subtitles were chosen": "  no se ha elegido ningún subtítulo",
  "  level lowered in {0} ranges so that the audio does not clip:": "  nivel bajado en {0} tramos para que el audio no sature:",
  "    {0} -> {1}  {2:+.1f} dB -> {3:+.1f} dB": "    {0} -> {1}  {2:+.1f} dB -> {3:+.1f} dB",
- "Clip marker of the editor": "Marcador de clip del editor"
+ "Clip marker of the editor": "Marcador de clip del editor",
+ "measuring the audio offset (graphics card)": "midiendo el desplazamiento del audio (tarjeta gráfica)",
+ "\n  (graphics card measurement failed: {0}; using the processor)": "\n  (falló la medición en la tarjeta gráfica: {0}; se usa el procesador)",
+ "\n  (graphics card failed: {0}; using the processor)": "\n  (falló la tarjeta gráfica: {0}; se usa el procesador)",
+ "high-resolution frames (sum of the readings)": "fotogramas en alta resolución (suma de las lecturas)",
+ "decoding the videos (signatures)": "decodificar los vídeos (firmas)",
+ " (processor: {0} on average)": " (procesador: {0} de media)",
+ "  processor use by part (the whole computer's average load while it runs):": "  uso del procesador por partes (carga media de todo el equipo mientras se hace):",
+ "    {0}: {1}, processor {2}": "    {0}: {1}, procesador {2}",
+ "signatures from the frames": "firmas de los fotogramas",
+ "comparing the signatures (coarse map)": "comparar las firmas (mapa general)",
+ "  graphics card: video decoding {0}, calculations {1}": "  tarjeta gráfica: decodificación de vídeo {0}, cálculos {1}",
+ "on (if ffmpeg can)": "activada (si ffmpeg puede)",
+ "off": "desactivada",
+ "on (CuPy)": "activados (CuPy)",
+ "off (CuPy is not installed)": "desactivados (CuPy no está instalado)"
 }

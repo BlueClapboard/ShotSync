@@ -110,7 +110,15 @@ def _mw_batch(batch):
     ]
 
 
-def measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_lag: int, sr: int, quiet=False):
+def measure_windows(*args, **kw):
+    """_measure_windows, counted in the processor use log (cpuuse)."""
+    from ..cpuuse import section
+
+    with section(_t("measuring the audio offset")):
+        return _measure_windows(*args, **kw)
+
+
+def _measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_lag: int, sr: int, quiet=False):
     """Measures all the windows, spread over the processor cores (the audio is shared in memory, not
     copied). If that is not possible, one at a time as before. quiet: without a progress bar."""
     import time
@@ -119,6 +127,19 @@ def measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_l
     show = (lambda *a, **k: None) if quiet else progress_bar
     end = (lambda: None) if quiet else (lambda: log.info(""))
     total = len(jobs)
+    from .gpu import gpu, measure_windows_batched
+
+    xp = gpu()
+    if xp is not None and total:
+        try:
+            out = measure_windows_batched(
+                x_src, x_dst, jobs, long, max_lag, sr, xp,
+                show=lambda d, n: show(_t("measuring the audio offset (graphics card)"), d, n, begin_t),
+            )
+            end()
+            return out
+        except Exception as e:  # noqa: BLE001 - out of card memory, driver...: the processor
+            log.info(_t("\n  (graphics card measurement failed: {0}; using the processor)").format(e))
     cores = (os.cpu_count() or 1) if PARALLEL else 1
     if cores > 1 and total > 200:
         try:

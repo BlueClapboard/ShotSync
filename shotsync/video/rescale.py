@@ -22,8 +22,10 @@ import numpy as np
 
 from .. import state
 from ..i18n import _t
+from ..cpuuse import section
 from ..log import log
 from .alignment import FADE_STEP, TRANSITION_CLEAR_MISMATCH, TRANSITION_MIN_CONTRAST, _hires_similarity, _mostly_black
+from .hwdec import hw, native
 from .reader import Video
 from .segments import _active, _detail_signature
 
@@ -45,11 +47,12 @@ class _Frames:
         if count <= 0 or getattr(v, "ivtc", False) or not hasattr(v, "trim"):
             return
         # half a frame before f0: ffmpeg gives the frames that start at that time or later (see _hires_read)
-        cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
+        cmd = ["ffmpeg", "-v", "error", *hw(), "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
                "0:v:0", "-an", "-sn", "-frames:v", str(count), "-vf",
-               f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={WIDTH}:-2:flags=area",
+               native(v.path) + f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={WIDTH}:-2:flags=area",
                "-f", "rawvideo", "-"]  # fmt: skip
-        r = subprocess.run(cmd, capture_output=True, check=False)
+        with section(_t("high-resolution frames (sum of the readings)")):
+            r = subprocess.run(cmd, capture_output=True, check=False)
         if r.returncode != 0 or not r.stdout:
             return
         aspect = (

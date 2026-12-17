@@ -22,6 +22,7 @@ from .audio.sync import (
     segments_from_video,
 )
 from .cli import build_parser
+from .cpuuse import section
 from .errors import ShotSyncError
 from .i18n import _t
 from .log import log, setup_logging
@@ -96,19 +97,29 @@ def phase(name: str | None) -> None:
     previous one took."""
     import time
 
-    now = time.monotonic()
+    from . import cpuuse
+
+    now, cpu = time.monotonic(), cpuuse._counters()
     if _PHASE["begin"] is None:
         _PHASE["begin"] = now
     if _PHASE["name"] is not None:
+        c0 = _PHASE.get("cpu")
+        load = f"{100 * (cpu[0] - c0[0]) / max(1, cpu[1] - c0[1]):.0f} %" if cpu and c0 else "?"
         log.info(
             _t("  time of {0}: {1}").format(_t(PHASE_NAMES[_PHASE["name"]]), _duration(now - _PHASE["start"]))
+            + _t(" (processor: {0} on average)").format(load)
         )
     if name is None:
         if _PHASE["begin"] is not None and _PHASE["name"] is not None:
             log.info(_t("  total time: {0}").format(_duration(now - _PHASE["begin"])))
-        _PHASE.update(name=None, start=None, begin=None)
+            parts = cpuuse.report()
+            if parts:
+                log.info(_t("  processor use by part (the whole computer's average load while it runs):"))
+                for part, sec, part_load, n in parts:
+                    log.info(_t("    {0}: {1}, processor {2}").format(part, _duration(sec), part_load))
+        _PHASE.update(name=None, start=None, begin=None, cpu=None)
         return
-    _PHASE.update(name=name, start=now)
+    _PHASE.update(name=name, start=now, cpu=cpu)
     events.emit("phase", name=name)
 
 
@@ -197,6 +208,15 @@ def run() -> None:
             args.audio = temp_dir(args) / f"audio.{language}.wav"
 
     log.info(_t("Reading videos..."))
+    from .cuda import gpu
+    from .video.hwdec import hw
+
+    log.info(
+        _t("  graphics card: video decoding {0}, calculations {1}").format(
+            _t("on (if ffmpeg can)") if hw() else _t("off"),
+            _t("on (CuPy)") if gpu() is not None else _t("off (CuPy is not installed)"),
+        )
+    )
     fa, fn = fps_of(args.source), fps_of(args.target)
 
     def needs_ivtc(f, other):
@@ -287,12 +307,14 @@ def run() -> None:
             )
         )
         log.info(_t("  comparing in '{0}' mode").format(mode))
-        compute_signatures(source, ra, mode)
-        compute_signatures(target, rn, mode)
+        with section(_t("signatures from the frames")):
+            compute_signatures(source, ra, mode)
+            compute_signatures(target, rn, mode)
 
         # STEP 1: speed. The metadata gives the possibilities and the video decides.
         log.info(_t("\nSTEP 1 - SPEED"))
-        coarse = global_anchors(source, target)
+        with section(_t("comparing the signatures (coarse map)")):
+            coarse = global_anchors(source, target)
         if len(coarse) < 5:
             raise ShotSyncError(_t("Not enough matches found. Is it the same film?"))
         if args.speed == "auto":
@@ -938,5 +960,6 @@ def main() -> int:
         phase(None)
     except ShotSyncError as e:
         log.error(str(e))
+        phase(None)  # the times and processor use up to here
         return 1
     return 0
