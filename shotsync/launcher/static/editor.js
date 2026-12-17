@@ -1065,7 +1065,7 @@ $('ed-alpha').oninput=e=>{ ED.alpha=e.target.value/100; edView(); edCmd({cmd:'vi
 new ResizeObserver(()=>{ if(ED.on) edCmd({cmd:'rect', rect:edStageRect()}); }).observe($('ed-stage'));
 window.addEventListener('resize', ()=>{ if(ED.on) edCmd({cmd:'rect', rect:edStageRect()}); });
 document.addEventListener('keydown', e=>{
-  if(!ED.on || !ED.data) return;
+  if(!ED.on || !ED.data || $('ed-gaindlg')) return;
   if(e.target.closest && e.target.closest('input,select,textarea')) return;
   if(document.querySelector('#modal:not([hidden])')) return;
   const D=ED.data, f=1/D.fps;
@@ -1610,6 +1610,70 @@ function edRippleDelete(){
     ED.sel=null; edDerive(); edClampFilm(row);
   });
 }
+// the Audio gain window (as in Premiere), for the selected source clips: set, adjust, normalize the highest
+// peak of all of them (the same change for all) or each one's peak; the peaks of the original audio, measured
+// when the window opens
+function edGainDialog(){
+  const D=ED.data; if(!D || !ED.model) return;
+  if(edLocked('source')){ toast(T('The track is locked.')); return; }
+  const clips=edSelList().filter(q=>q.kind==='clip'); if(!clips.length) return;
+  const old=$('ed-gaindlg'); if(old) old.remove();
+  const groups=clips.map(q=>edGroup(q.obj)), gains=groups.map(G=>+(G.frags[0].gain_db||0));
+  const w=ED.wave.source, k=w ? D.audio_speed/(w.speed||D.audio_speed) : 1;
+  const ranges=[], owner=[];
+  groups.forEach((G,i)=>{ for(const x of G.frags){ ranges.push([(x.start-x.A)*k, (x.end-x.A)*k]); owner.push(i); } });
+  const el=document.createElement('div'); el.id='ed-gaindlg';
+  el.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;font:13px "Segoe UI",system-ui,sans-serif;color:#ddd';
+  const row=(v, label, val)=>`<label style="display:flex;align-items:center;gap:10px;margin:10px 0;cursor:pointer"><input type="radio" name="gm" value="${v}"${v==='adjust'?' checked':''}><span style="flex:1">${esc(T(label))}</span><input type="number" step="0.1" data-v="${v}" value="${val}" style="width:64px;background:#111;color:#fff;border:1px solid #555;border-radius:4px;padding:3px 6px"><span>dB</span></label>`;
+  const same=gains.every(g=>g===gains[0]);
+  el.innerHTML=`<div style="background:#232323;border:1px solid #444;border-radius:8px;min-width:380px;box-shadow:0 10px 40px rgba(0,0,0,.6)">
+    <div style="display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid #383838;font-size:15px"><span style="flex:1">${esc(T('Audio gain'))}</span><button data-x="cancel" style="background:none;border:0;color:#bbb;font-size:18px;cursor:pointer">✕</button></div>
+    <div style="padding:8px 20px 4px">
+      ${row('set','Set gain to:', same?gains[0]:0)}${row('adjust','Adjust gain by:', 0)}${row('max','Normalize max peak to:', 0)}${row('all','Normalize all peaks to:', 0)}
+      <div style="margin:14px 0 6px;color:#aaa">${esc(T('Peak amplitude:'))} <span id="ed-gd-peak">${esc(T('Calculating…'))}</span></div>
+      <div id="ed-gd-note" style="color:#e0b050;min-height:16px;font-size:12px"></div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;padding:10px 16px 16px">
+      <button data-x="ok" style="background:#2d8ceb;color:#fff;border:0;border-radius:16px;padding:6px 20px;cursor:pointer">${esc(T('OK'))}</button>
+      <button data-x="cancel" style="background:none;color:#ddd;border:1px solid #666;border-radius:16px;padding:6px 18px;cursor:pointer">${esc(T('Cancel'))}</button></div></div>`;
+  document.body.appendChild(el);
+  let peaks=null;   // the peak of each clip with its gain (dBFS; null: silence)
+  const radios=[...el.querySelectorAll('input[name=gm]')];
+  const mode=()=>radios.find(r=>r.checked).value, val=m=>parseFloat(String(el.querySelector(`input[data-v=${m}]`).value).replace(',','.'));
+  const refresh=()=>{ for(const r of radios) if(r.value==='max' || r.value==='all'){ r.disabled=!peaks; el.querySelector(`input[data-v=${r.value}]`).disabled=!peaks; } };
+  refresh();
+  for(const inp of el.querySelectorAll('input[data-v]')) inp.addEventListener('focus', ()=>{ const r=radios.find(q=>q.value===inp.dataset.v); if(!r.disabled) r.checked=true; inp.select(); });
+  const close=()=>{ el.remove(); document.removeEventListener('keydown', keys, true); };
+  const apply=()=>{
+    const m=mode(), v=val(m); if(isNaN(v)) return;
+    let want;
+    if(m==='set') want=gains.map(()=>v);
+    else if(m==='adjust') want=gains.map(g=>g+v);
+    else if(!peaks) return;
+    else if(m==='max'){ const top=Math.max(...peaks.filter(p=>p!=null)); want=gains.map(g=>g+(v-top)); }
+    else want=gains.map((g,i)=>peaks[i]==null ? g : g+(v-peaks[i]));
+    const out=want.map(g=>Math.round(Math.max(-20, Math.min(20, g))*10)/10);
+    const clamped=want.some((g,i)=>Math.abs(g-out[i])>0.05);
+    edDo(()=>{ groups.forEach((G,i)=>{ for(const x of G.frags){ if(out[i]) x.gain_db=out[i]; else delete x.gain_db; x.edited=true; } }); });
+    if(clamped) toast(T('Some clips needed more than ±20 dB: they were left at the limit.'), 5000);
+    ED.tools=''; edInfo(); edDraw(); close();
+  };
+  const keys=e=>{ if(e.key==='Escape'){ close(); e.preventDefault(); e.stopImmediatePropagation(); } else if(e.key==='Enter'){ apply(); e.preventDefault(); e.stopImmediatePropagation(); } else e.stopImmediatePropagation(); };
+  document.addEventListener('keydown', keys, true);
+  el.addEventListener('click', e=>{ const b=e.target.closest('button[data-x]'); if(b){ if(b.dataset.x==='ok') apply(); else close(); } else if(e.target===el) close(); });
+  setTimeout(()=>{ const i=el.querySelector('input[data-v=adjust]'); i.focus(); i.select(); }, 0);
+  fetch('/api/clip_peaks', {method:'POST', body:JSON.stringify({path:V.source||D.source_path, target:V.target||D.target_path||'', ranges})})
+    .then(r=>r.json()).then(j=>{
+      if(!document.body.contains(el)) return;
+      const per=groups.map(()=>null);
+      (j.peaks||[]).forEach((p,n)=>{ if(p!=null){ const i=owner[n]; per[i]=per[i]==null ? p : Math.max(per[i], p); } });
+      peaks=per.map((p,i)=>p==null ? null : Math.round((p+gains[i])*10)/10);
+      const vals=peaks.filter(p=>p!=null);
+      $('ed-gd-peak').textContent = vals.length ? `${Math.max(...vals).toFixed(1).replace('.',',')} dB` : T('silence');
+      if(!vals.length) peaks=null;
+      refresh();
+    }).catch(()=>{ const p=$('ed-gd-peak'); if(p) p.textContent=T('could not be measured'); });
+}
 function edFocusGain(){ const el=$('ed-gain'); if(el){ el.focus(); el.select(); } }
 
 // --- the menu of the right button
@@ -1634,7 +1698,13 @@ function edMenu(ev){
     const it=edItemAt(x, y); if(!it) return;
     ED.sel=it; ED.tools=''; edDraw(); edMeasure();
     const row=edSelRow(), locked=edLocked(row), r=edSelRange(), inside=r && ED.pos>r[0]+0.5/D.fps && ED.pos<r[1]-0.5/D.fps;
-    if(it.kind==='clip'){
+    if(edMulti()){   // the item is one of several selected: what applies to all of them
+      const l=edSelList(), lk=['picture','source'].some(k=>l.some(q=>(q.kind==='segment')===(k==='picture')) && edLocked(k));
+      add('Audio gain…', 'G', edGainDialog, l.some(q=>q.kind==='clip') && !edLocked('source'));
+      sep();
+      add('Delete (silence)', 'Supr', ()=>edOp('remove'), !lk);
+      add('Ripple delete', 'Mayús+Supr', edRippleDelete, !lk);
+    }else if(it.kind==='clip'){
       const G=edGroup(it.obj), fi=G.frags[0].fade_in, fo=G.frags[G.frags.length-1].fade_out;
       add('Split at the playhead', 'Ctrl+K', ()=>edOp('split'), inside && !locked);
       add('Add clip marker', 'M', edAddMarker, inside);
@@ -1642,7 +1712,7 @@ function edMenu(ev){
       add(fi?'Remove fade in':'Fade in', '', ()=>edOp('fadetoggle', 0), !locked);
       add(fo?'Remove fade out':'Fade out', '', ()=>edOp('fadetoggle', 1), !locked);
       add('Remove fades', '', ()=>edDo(()=>{ edSetFade('in', null); edSetFade('out', null); }), (fi!=null || fo!=null) && !locked);
-      add('Gain…', 'G', edFocusGain, !locked);
+      add('Audio gain…', 'G', edGainDialog, !locked);
       sep();
       const m=ED.match, fit=m && m.obj===it.obj && m.res && m.res.deviation!=null && Math.abs(m.res.deviation)>=0.0005;
       add('Delete (silence)', 'Supr', ()=>edOp('remove'), !locked);
@@ -1974,7 +2044,7 @@ document.querySelectorAll('#ed-tool button').forEach(b=>b.onclick=()=>{ edSetToo
 $('ed-undo').onclick=edUndo;
 $('ed-redo').onclick=edRedo;
 document.addEventListener('keydown', e=>{
-  if(!ED.on || !ED.data || !ED.model) return;
+  if(!ED.on || !ED.data || !ED.model || $('ed-gaindlg')) return;
   if(e.target.closest && e.target.closest('input,select,textarea')) return;
   const k=e.key.toLowerCase(), ctrl=e.ctrlKey||e.metaKey;
   let done=true;
@@ -2011,7 +2081,7 @@ document.addEventListener('keydown', e=>{
   else if(ctrl && e.shiftKey && k==='x'){ ED.inP=ED.outP=null; ED.loop=0; edDraw(); }
   else if(!ctrl && k==='q') edRippleTrim('start');
   else if(!ctrl && k==='w') edRippleTrim('end');
-  else if(!ctrl && k==='g') edFocusGain();
+  else if(!ctrl && k==='g'){ if(edSelList().some(q=>q.kind==='clip')) edGainDialog(); else edFocusGain(); }
   else if(e.altKey && (k==='arrowleft' || k==='arrowright') && ED.sel){
     const d=k==='arrowleft'?-1:1;
     if(edMulti()){ const l=edSelList(); if(l.some(it=>it.kind==='segment')) edOp('slip', d); if(l.some(it=>it.kind==='clip')) edOp('shift', d/ED.data.fps); }

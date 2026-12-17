@@ -628,6 +628,52 @@ def _lag(key: str, data: bytes, x, sr8: int, u0: float) -> float:
 _START = {}
 
 
+def clip_peaks(path: str, target: str, ranges: list) -> list:
+    """The peak of the original audio of a video in each range [u0, u1] (s, in the timeline of the audio of
+    the analysis), all its channels, in dBFS (None: silence or not read): the editor's Audio gain window.
+    Decoded from the original, only those ranges; nothing is kept on disk."""
+    import math
+    import subprocess
+
+    import numpy as np
+
+    from ..video.reader import cache_file
+    from . import editcache
+
+    p = Path(path)
+    cache = cache_file(p, ".measure_audio.npz", Path(target) if target else p)
+    if not p.is_file() or not cache.is_file():
+        return [None] * len(ranges)
+    _x, _sr8, track, speed = _measure_audio(cache)
+    if str(p) not in _START:
+        from ..audio.extraction import audio_info
+
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", str(p)],
+                             capture_output=True, text=True).stdout.strip()  # fmt: skip
+        try:
+            _START[str(p)] = (float(out or 0), int(audio_info(p, track)[0]))
+        except (ValueError, TypeError):
+            _START[str(p)] = (0.0, 48000)
+    start = _START[str(p)][0]
+    peaks = []
+    with editcache.HEAVY:  # (the editor's one-off jobs, one at a time)
+        for u0, u1 in ranges:
+            t0, length = start + max(0.0, float(u0)) / speed, max(0.0, float(u1) - max(0.0, float(u0))) / speed
+            if length <= 0:
+                peaks.append(None)
+                continue
+            seek = max(0.0, t0 - 2.0)
+            cmd = ["ffmpeg", "-v", "error", "-ss", f"{seek:.3f}", "-copyts", "-i", str(p), "-map", f"0:a:{track}", "-vn",
+                   "-af", f"atrim=start={t0:.6f}:duration={length:.6f}", "-f", "f32le", "-"]  # fmt: skip
+            try:
+                raw = np.frombuffer(subprocess.run(cmd, capture_output=True, timeout=600).stdout, np.float32)
+            except (OSError, subprocess.SubprocessError):
+                raw = np.zeros(0, np.float32)
+            m = float(np.max(np.abs(raw))) if len(raw) else 0.0
+            peaks.append(round(20 * math.log10(m), 2) if m > 1e-6 else None)
+    return peaks
+
+
 def _decode_window(p: Path, track: int, speed: float, begin: float, length: float) -> bytes:
     """Decodes [begin, begin + length] s of the video's track (its own timeline, from the start of the file),
     exactly at the sample (a seek a little before, the timestamps kept as they are with -copyts and atrim at
@@ -935,6 +981,8 @@ class Handler(BaseHTTPRequestHandler):
                     d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
                     self._json(audio_match(d, body.get("source") or d["source"]["path"], body.get("target") or d["target"]["path"],
                                            float(body["start"]), float(body["end"]), float(body["A"])))  # fmt: skip
+            elif u.path == "/api/clip_peaks":
+                self._json({"peaks": clip_peaks(body.get("path", ""), body.get("target", ""), body.get("ranges", []))})
             elif u.path == "/api/editor_save":
                 from .editing import save_edits
 

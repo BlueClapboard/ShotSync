@@ -1,5 +1,17 @@
 // Spanish texts of the page (key: the English text used in app.js)
 const ES={
+ "Audio gain…": "Ganancia de audio…",
+ "Audio gain": "Ganancia de audio",
+ "Set gain to:": "Definir ganancia a:",
+ "Adjust gain by:": "Ajustar ganancia en:",
+ "Normalize max peak to:": "Normalizar pico máx. a:",
+ "Normalize all peaks to:": "Normalizar todos los picos a:",
+ "Peak amplitude:": "Amplitud de pico:",
+ "Calculating…": "Calculando…",
+ "OK": "Aceptar",
+ "silence": "silencio",
+ "could not be measured": "no se pudo medir",
+ "Some clips needed more than ±20 dB: they were left at the limit.": "Algunos clips necesitaban más de ±20 dB: se han quedado en el límite.",
  "{0} items selected": "{0} elementos seleccionados",
  "{0} segments": "{0} segmentos",
  "{0} audio clips": "{0} clips de audio",
