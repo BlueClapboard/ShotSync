@@ -18,6 +18,7 @@ class RunState:
     temp_dir: Path | None = None  # temporary folder of this run
     target: Path | None = None  # target video: its '<target>.shotsync' folder keeps what is computed (see video.reader.cache_file)
     splices: list = field(default_factory=list)  # source audio joins moved to a quiet point
+    audio_found: list = field(default_factory=list)  # [start, end] of unused source audio placed in its gap
     markers: list = field(default_factory=list)  # the user's markers (editor): {t, text, color}
     clip_markers: list = field(default_factory=list)  # markers of the editor's clips: {kind: video/audio, t, text}
     gap_gains: list = field(default_factory=list)  # level over the automatic one in a target audio range (editor): {t, gain_db}

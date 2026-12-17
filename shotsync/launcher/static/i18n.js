@@ -26,6 +26,8 @@ const ES={
  "none": "ninguno",
  "CUDA calculations": "Cálculos CUDA",
  "Logical processors": "Procesadores lógicos",
+ "Audio found in its gap": "Audio encontrado en su hueco",
+ "Unused source audio placed here because its waveform matches ({0}); listen to it": "Audio del origen sin usar colocado aquí porque su forma de onda coincide ({0}); escúchalo",
  "There is no source picture in this part.": "En este tramo no hay imagen del origen.",
  "smp": "muestra",
  "One audio sample earlier (1/48000 s)": "Una muestra de audio antes (1/48000 s)",

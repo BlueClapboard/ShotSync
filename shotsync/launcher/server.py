@@ -465,6 +465,7 @@ def analysis_model(path: str, target: str, source: str = "") -> dict:
             for x in d["differences"]
         ],
         "splices": [[e["t"], e["D"], bool(e["silence"])] for e in d.get("splices", [])],
+        "found": d.get("audio_found", []),
         "audio": [[g["start"], g["end"], g["measured"], g["A"]] for g in d["audio"]],
         # for the editor: more about each segment and audio clip, and what its waveforms need
         "segments_info": [

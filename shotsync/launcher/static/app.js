@@ -475,6 +475,9 @@ function reviewItems(){
       what:T('Neither the picture nor the audio confirm it; same offset as around it ({0})', dur(x.b-x.a))});
     else hidden.push({a:x.a,b:x.b,cls:x.m,type:T('Picture only'),what:T('Synced picture; nothing in common in the audio to measure ({0})', dur(x.b-x.a))});
   }
+  // source audio that nothing used, placed in its gap by waveform match: worth listening to
+  for(const [a,b] of (MODEL.found||[])) items.push({a, b, cls:'found', type:T('Audio found in its gap'),
+    what:T('Unused source audio placed here because its waveform matches ({0}); listen to it', dur(b-a))});
   return {items:items.sort((x,y)=>x.a-y.a), hidden:hidden.sort((x,y)=>x.a-y.a)};
 }
 function renderReview(){
@@ -504,7 +507,7 @@ async function loadSavedModel(){
   try{
     const j=await (await fetch(`/api/analysis_data?path=${encodeURIComponent(analysisPathValue())}&target=${encodeURIComponent(V.target||'')}&source=${encodeURIComponent(V.source||'')}`)).json();
     resetModel();
-    if(j.ok){ MODEL.fps=j.fps; MODEL.source_fps=j.source_fps; MODEL.duration=j.duration; MODEL.segments=j.segments; MODEL.differences=j.differences; MODEL.audio=j.audio; MODEL.markers=j.markers||[]; MODEL.splices=j.splices||[]; MODEL.audioFinal=true; }
+    if(j.ok){ MODEL.fps=j.fps; MODEL.source_fps=j.source_fps; MODEL.duration=j.duration; MODEL.segments=j.segments; MODEL.differences=j.differences; MODEL.audio=j.audio; MODEL.markers=j.markers||[]; MODEL.splices=j.splices||[]; MODEL.found=j.found||[]; MODEL.audioFinal=true; }
     if(typeof editorData==='function') editorData(j);
   }catch(e){ resetModel(); if(typeof editorData==='function') editorData(null); }
   renderTimeline();

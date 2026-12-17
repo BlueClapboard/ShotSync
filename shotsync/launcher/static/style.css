@@ -188,7 +188,7 @@ aside#export{flex:none;width:340px;min-height:0;padding:16px 20px 20px;display:f
 .review-row .when{font-variant-numeric:tabular-nums;color:#c9ced6}
 .chip{font-size:12px;font-weight:600}
 .chip.diff{color:#d9bf5f} .chip.unverified{color:#e58b8b} .chip.image{color:#8fbfa3}
-.chip.audible{color:#f0a35a} .chip.ok{color:#7fc79c}
+.chip.audible{color:#f0a35a} .chip.ok{color:#7fc79c} .chip.found{color:#7fb8e6}
 .review-row.validated{opacity:.6}
 #review-count a{color:var(--muted);text-decoration:underline}
 #review-count a:hover{color:var(--text)}

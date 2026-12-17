@@ -476,6 +476,7 @@ def audio_engine(
     log.info(_t("  audio noise level of this film (reliability of a wrong offset): {0:.1f}").format(noise))
     log.info(_t("  ... and of the 2 s chunks that place the edges of the audio outside the picture: {0:.1f}").format(noise_edge))
     state.run.measure_audio["noise"] = noise
+    state.run.measure_audio["noise_edge"] = noise_edge
 
     # The windows of each segment are kept: they give its offset, the target audio gain and the drift.
     per_segment = [[] for _ in vis]
@@ -812,12 +813,16 @@ def _cut_between(x_src: np.ndarray, x_dst: np.ndarray, sr: int, a, b, A1, A2):
 
 def _precise_edge(
     x_src: np.ndarray, x_dst: np.ndarray, sr: int, A, start_from, until, towards_end: bool, cuts=(),
-    noise: float = 0.0, same: float = 0.02,
+    noise: float = 0.0, same: float = 0.02, agree: int = 0,
 ):
     """Edge of a range that faces an unmatched range. It is validated in 2 s chunks every 0.25 s from the
     safe part towards the edge; a chunk matches if it is above the noise level of 2 s chunks in this film
     and at the same offset (less than `same` seconds away); the last chunk that still matches leaves the
-    true end within its 2 s. If
+    true end within its 2 s. With `agree`, a chunk below the noise level also matches when it and the `agree`
+    chunks before it all find the same offset (within `same` of A and within AGREE_SPREAD of each other): quiet
+    music under other sound gives each chunk a low reliability, but a wrong place does not give the same delay
+    again and again; a quiet chunk that finds that offset does not count against either, and if the chunks keep
+    finding it up to the edge given, the range reaches that edge. If
     there is a target shot change there, the edge goes to that cut (edit changes are made at cuts);
     otherwise, to the middle of the chunk."""
     long = int(2 * sr)
@@ -828,6 +833,8 @@ def _precise_edge(
     )
     last_ok = None
     failures = 0
+    recent = []  # offsets found by the last chunks (for `agree`)
+    to_the_end = True  # (with `agree`) no chunk after the last match went against it
     for t in steps:
         p = int((t - 2.0) * sr) if towards_end else int(t * sr)
         if p < 0 or p + long > len(x_dst):
@@ -835,14 +842,22 @@ def _precise_edge(
         v = _validate(x_src, x_dst, p, A, long, sr, int(same * sr))
         if v is None:  # silence: does not decide, continue
             continue
-        if v[1] > noise and abs(v[0] - A) <= same:
-            last_ok, failures = t, 0
+        near = v[1] > 0 and abs(v[0] - A) <= same
+        recent = (recent + [v[0]])[-(agree + 1):] if near else []
+        steady = agree and len(recent) == agree + 1 and max(recent) - min(recent) <= AGREE_SPREAD
+        if near and (v[1] > noise or steady):
+            last_ok, failures, to_the_end = t, 0, True
+        elif near and agree:
+            pass  # the same offset, still too quiet to tell: neither for nor against
         else:
             failures += 1
+            to_the_end = False
             if failures >= 3:
                 break
     if last_ok is None:
         return start_from
+    if agree and to_the_end:
+        return until  # the offset holds up to the previous edge
     z0, z1 = (last_ok - 2.0, last_ok) if towards_end else (last_ok, last_ok + 2.0)
     inside = [c for c in cuts if z0 <= c <= z1]
     if inside:
@@ -851,3 +866,134 @@ def _precise_edge(
     if last_ok == steps[-1]:
         return until  # matches up to the previous edge
     return (z0 + z1) / 2
+
+
+FOUND_MIN = 2.0  # (s) shorter pieces are not searched: the waveform alone does not tell them apart
+# (s) how far apart the offsets of the chunks of a found piece may be. Wider than in the rest of the program
+# (half a frame): the piece is placed with one offset, and a long piece of the source can run slightly faster
+# or slower than the target (opening credits: 0.4 % in a film, 0.34 s over 90 s); one offset then stays within
+# this of the exact one. Wrong offsets of repeated music (a bar or more away) remain far outside it.
+FOUND_TOLERANCE = 0.2
+AGREE_SPREAD = 0.1  # (s) see _precise_edge: chunks that agree on the offset this closely
+FOUND_AGREE = 8  # (chunks of 0.25 s: 2 s) see _precise_edge: at the edges of a found piece
+
+
+def place_unused_audio(segs: list, x_src: np.ndarray, x_dst: np.ndarray, sr: int, fps: float, cuts=()) -> list:
+    """After the analysis: source audio that nothing uses, placed in the gap of the target (where the target
+    audio plays) that lies between the same neighbours, if its waveform matches there clearly (e.g. the same
+    music under opening credits that are different in each version).
+
+    The order of the film is kept: an unused piece of the source that comes between the source audio of clips
+    P and N can only go into the gap of the target between P and N, never elsewhere even if it matches; and
+    no source audio is used twice. Pieces and gaps shorter than FOUND_MIN are not searched. The match is
+    looked for with 2 s chunks every 0.5 s of the gap against that part of the source, kept only if at
+    least two of them agree on one offset well above the noise level of 2 s chunks of this film and no other
+    offset comes close; then its edges are found as those of any range (_precise_edge)."""
+    noise = float(state.run.measure_audio.get("noise_edge", 0.0))
+    same = FOUND_TOLERANCE
+    long = int(2 * sr)
+    found, failed = [], set()  # (gap, piece) already searched without a match: not again
+    for _ in range(20):  # each placement leaves new gaps and unused pieces: again, until nothing is added
+        added = False
+        src = sorted((g for g in segs if g.A is not None), key=lambda g: g.start)
+        used = sorted((g.start - g.A, g.end - g.A) for g in src)
+        total = len(x_dst) / sr
+        covered, pos, gaps = sorted((g.start, g.end) for g in src), 0.0, []
+        for a, b in covered:
+            if a - pos >= FOUND_MIN:
+                gaps.append((pos, a))
+            pos = max(pos, b)
+        if total - pos >= FOUND_MIN:
+            gaps.append((pos, total))
+        for h0, h1 in gaps:
+            before = [g for g in src if g.end <= h0 + 1e-3]
+            after = [g for g in src if g.start >= h1 - 1e-3]
+            s_lo = (before[-1].end - before[-1].A) if before else 0.0
+            s_hi = (after[0].start - after[0].A) if after else len(x_src) / sr
+            pieces = [(s_lo, s_hi)]  # that part of the source, without what is used
+            for u0, u1 in used:
+                pieces = [x for p0, p1 in pieces for x in ((p0, min(p1, u0)), (max(p0, u1), p1)) if x[1] - x[0] > 1e-3]
+            for p0, p1 in [x for x in pieces if x[1] - x[0] >= FOUND_MIN]:
+                key = (round(h0, 3), round(h1, 3), round(p0, 3), round(p1, 3))
+                hit = None if key in failed else _match_gap(x_src, x_dst, sr, h0, h1, p0, p1, long, noise, same)
+                if hit is None:
+                    failed.add(key)
+                    continue
+                A, c0, c1 = hit
+                lo, hi = max(h0, p0 + A), min(h1, p1 + A)  # inside the gap, with its source inside the piece
+                e0 = _precise_edge(x_src, x_dst, sr, A, min(max(c0 + 1.0, lo), hi), lo, False, cuts, noise, same, FOUND_AGREE)
+                e1 = _precise_edge(x_src, x_dst, sr, A, max(min(c1 - 1.0, hi), lo), hi, True, cuts, noise, same, FOUND_AGREE)
+                e0, e1 = max(lo, min(e0, c0)), min(hi, max(e1, c1))
+                if e1 - e0 < FOUND_MIN:
+                    continue
+                segs.append(
+                    AudioSegment(
+                        e0, e1, A, measured="waveform", visual=False, confidence=noise,
+                        method="unused source audio placed in its gap (waveform match, in the order of the film)",
+                    )
+                )  # fmt: skip
+                found.append([round(float(e0), 3), round(float(e1), 3)])
+                log.debug(f"  found: {e0:.2f}-{e1:.2f} s, offset {A:+.4f} s")
+                added = True
+                break
+            if added:
+                break
+        if not added:
+            break
+    state.run.audio_found[:] = found
+    if found:
+        log.info(
+            _t("  unused source audio placed in its gap by waveform match: {0} ranges, {1:.1f} s").format(
+                len(found), sum(b - a for a, b in found)
+            )
+        )
+    return sorted(segs, key=lambda g: g.start)
+
+
+def _match_gap(x_src, x_dst, sr: int, h0, h1, p0, p1, long: int, noise: float, same: float):
+    """Where the target audio of the gap [h0, h1] matches the source piece [p0, p1]: (A, first and last time of
+    the chunks that agree) or None. Each 2 s chunk of the gap (every 0.5 s) is looked for in the whole piece by
+    normalized cross-correlation, at a quarter of the sample rate (enough to find where; it is fast); the
+    offsets found are then checked at full rate as the program checks any offset (_validate)."""
+    k = 4  # 8 kHz -> 2 kHz for the search
+    a, b = int(p0 * sr), int(p1 * sr)
+    piece = x_src[a : a + (b - a) // k * k].astype(np.float64).reshape(-1, k).mean(axis=1)
+    lk = long // k
+    if len(piece) < lk or np.std(piece) < 1e-4:
+        return None
+    energy = np.concatenate([[0.0], np.cumsum(piece * piece)])
+    n = len(piece) - lk + 1
+    m = 1 << int(np.ceil(np.log2(len(piece) + lk)))
+    spec = np.fft.rfft(piece, m)  # once per piece
+    win = np.sqrt(np.maximum(energy[lk:] - energy[:-lk], 1e-12))[:n]
+    hits = []
+    for c in np.arange(h0, h1 - 2.0 + 1e-9, 0.5):
+        p = int(c * sr)
+        full = x_dst[p : p + long]
+        if len(full) < long or np.std(full) < 1e-4:
+            continue
+        ref = full.astype(np.float64).reshape(-1, k).mean(axis=1)
+        corr = np.fft.irfft(spec * np.conj(np.fft.rfft(ref, m)), m)[:n]
+        ncc = corr / (win * np.linalg.norm(ref))
+        j = int(np.argmax(ncc))
+        if ncc[j] < 0.3:
+            continue
+        A = c - (p0 + j * k / sr)  # target time c is source time c - A
+        v = _validate(x_src, x_dst, p, A, long, sr, int(same * sr))
+        if v is not None and v[1] > noise and abs(v[0] - A) <= same:
+            hits.append((v[0], c))
+    if len(hits) < 2:
+        return None
+    groups = []
+    for A, c in sorted(hits):
+        if groups and A - groups[-1][-1][0] <= same:
+            groups[-1].append((A, c))
+        else:
+            groups.append([(A, c)])
+    groups.sort(key=len, reverse=True)
+    best = groups[0]
+    if len(best) < 2 or (len(groups) > 1 and len(groups[1]) * 2 > len(best)):
+        return None  # not enough, or another offset matches almost as well (repeated music)
+    A = float(np.median([x[0] for x in best]))
+    cs = [x[1] for x in best]
+    return A, min(cs), max(cs) + 2.0

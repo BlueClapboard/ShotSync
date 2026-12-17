@@ -18,6 +18,7 @@ from .audio.sync import (
     audio_engine,
     clip_to_source_audio,
     one_offset_per_segment,
+    place_unused_audio,
     prefetch_audio,
     refine_offsets,
     segments_from_video,
@@ -447,6 +448,11 @@ def run() -> None:
         if analyse_audio:
             segs = one_offset_per_segment(segs, segments, target.fps)
             segs = refine_offsets(segs)
+            # source audio nothing uses, placed in its gap of the target if it matches there (in film order)
+            ma = state.run.measure_audio
+            if ma.get("x_src") is not None and ma.get("x_dst") is not None:
+                cuts_t = [p_.start / target.fps for p_ in getattr(target, "shots", []) if p_.start > 0]
+                segs = place_unused_audio(segs, ma["x_src"], ma["x_dst"], ma.get("sr", 8000), target.fps, cuts_t)
             segs = splice_joins(segs, args, x_src8, target.fps)
             if state.run.splices:
                 n_quiet = sum(1 for e in state.run.splices if e["silence"])

@@ -186,6 +186,7 @@ def save_analysis(
         ],
         differences=diffs,
         splices=list(state.run.splices),
+        audio_found=list(state.run.audio_found),
         markers=markers,
     )
     try:
@@ -275,6 +276,7 @@ def load_analysis(path: Path, args: argparse.Namespace):
             )
         )
     state.run.splices[:] = d.get("splices", [])
+    state.run.audio_found[:] = d.get("audio_found", [])
     state.run.markers[:] = d.get("markers", [])
     # the markers of the clips, at their time in the target (picture: at a source frame; audio: s = t - A)
     fps_t, ratio = float(d["target"]["fps"]), float(d.get("ratio", 1.0))
