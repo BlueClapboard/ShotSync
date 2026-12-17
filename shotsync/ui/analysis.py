@@ -426,8 +426,10 @@ class RowsDialog(QDialog):
             return
         super().keyPressEvent(e)
 
-    def fill(self, ds: list) -> None:
+    def fill(self, ds: list, extra: QWidget | None = None) -> None:
         clear(self.body)
+        if extra is not None:
+            self.body.addWidget(extra)
         self.rows = [OptionRow(self.view, d) for d in ds if d in self.view.opts.opts]
         for r in self.rows:
             self.body.addWidget(r)
@@ -473,7 +475,45 @@ class AdvancedDialog(RowsDialog):
             b.clicked.connect(lambda _c=False, i=i: self.select(i))
             self.tabs.addWidget(b)
         self.tabs.addStretch(1)
-        self.fill(o.tab_options(self.tab))
+        names = o.tab_names()
+        perf = self.tab < len(names) and names[self.tab] == "Performance"
+        self.fill(o.tab_options(self.tab), self.system_box() if perf else None)
+
+    def system_box(self) -> QWidget:
+        """What this computer has (systemHTML), and the optional CUDA component."""
+        S = self.view.system
+        ready = S.get("ready")
+        checking = T("checking…")
+        hw = [x for x in S.get("decoders") or [] if x not in ("vulkan", "opencl")]
+        cuda = checking if S.get("cuda") is None else (T("available ({0})", S["cuda"]) if S.get("cuda") else T("not available (needs an NVIDIA card and CuPy)"))
+        rows = [(T("Graphics card"), " · ".join(S.get("gpus") or []) or (T("not found") if ready else checking)),
+                (T("Hardware decoders"), ", ".join(hw) or (T("none") if ready else checking)),
+                (T("CUDA calculations"), cuda), (T("Logical processors"), str(S.get("processors") or "…"))]  # fmt: skip
+        box = QFrame()
+        box.setStyleSheet(f"QFrame#sys {{ background:{theme.PANEL2}; border:1px solid {theme.BORDER}; border-radius:8px; }}")
+        box.setObjectName("sys")
+        grid = QGridLayout(box)
+        grid.setContentsMargins(12, 10, 12, 10)
+        for i, (k, v) in enumerate(rows):
+            grid.addWidget(muted(k, "info"), i, 0)
+            val = QLabel(v)
+            val.setWordWrap(True)
+            grid.addWidget(val, i, 1)
+        grid.setColumnStretch(1, 1)
+        addon = None
+        if ready and S.get("cuda_addon"):
+            addon = (T("CUDA component installed in the program folder."), T("Remove"), "remove")
+        elif ready and S.get("cuda_offer") and not S.get("cuda"):
+            addon = (T("Optional component for NVIDIA cards: measures the audio and compares the signatures on the graphics card. Download of about 1.3 GB."),
+                     T("Install CUDA acceleration"), "install")  # fmt: skip
+        if addon:
+            text = QLabel(addon[0])
+            text.setWordWrap(True)
+            b = QPushButton(addon[1])
+            b.clicked.connect(lambda: self.view.cuda_component(addon[2]))
+            grid.addWidget(text, len(rows), 0, 1, 2)
+            grid.addWidget(b, len(rows) + 1, 0, 1, 2, Qt.AlignLeft)
+        return box
 
     def select(self, i: int) -> None:
         self.tab = i
@@ -537,6 +577,9 @@ class AnalysisView(QMainWindow):
         self.analysed = False
         self.preview = None
         self.editor = None
+        self.system = {}  # what this computer has (server.system_info), for Performance
+        self.cuda_job = False
+        self.perf_sent = None
         self.options_dlg = self.advanced_dlg = self.log_dlg = None
         self.previous = {s: (self.opts.V.get(s) or "").strip() for s in ("source", "target")}
         self._probed.connect(self._show_probe)
@@ -593,6 +636,95 @@ class AnalysisView(QMainWindow):
             if self.opts.V.get(s):
                 self.probe(s)
         self.check_analysis()
+        self.refresh()
+        self.load_system()
+
+    # --- Performance: this computer, the CUDA component, the setting of what the window decodes itself
+    def load_system(self, refresh: bool = False) -> None:
+        from ..launcher import server
+
+        if refresh:
+            server.SYSTEM.clear()
+        self.system = server.system_info()
+        d = self.advanced_dlg
+        if d is not None and d.isVisible():
+            names = self.opts.tab_names()
+            if d.tab < len(names) and names[d.tab] == "Performance":
+                d.render()
+        if not self.system.get("ready"):
+            QTimer.singleShot(1500, self.load_system)
+
+    def send_performance(self) -> None:
+        if "hw_decode" not in self.opts.V or self.opts.V["hw_decode"] == self.perf_sent:
+            return
+        from ..launcher.server import set_performance
+
+        self.perf_sent = self.opts.V["hw_decode"]
+        set_performance({"hw_decode": self.perf_sent})
+
+    def confirm(self, title: str, text: str, ok: str) -> bool:
+        """A question in the program's own style: True with the confirm button, False otherwise."""
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 16, 20, 16)
+        head = QLabel(title)
+        head.setProperty("heading", True)
+        lay.addWidget(head)
+        body = QLabel(text)
+        body.setWordWrap(True)
+        body.setMinimumWidth(420)
+        lay.addWidget(body)
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        no = QPushButton(T("Cancel"))
+        no.clicked.connect(dlg.reject)
+        yes = QPushButton(ok)
+        yes.setProperty("primary", True)
+        yes.setDefault(True)
+        yes.clicked.connect(dlg.accept)
+        foot.addWidget(no)
+        foot.addWidget(yes)
+        lay.addLayout(foot)
+        return dlg.exec() == QDialog.Accepted
+
+    def cuda_component(self, action: str) -> None:
+        """Installs or removes the optional CUDA component (in the program's folder); the installation runs
+        as a job, with its progress in the log."""
+        import shutil
+
+        from .. import cuda
+        from ..launcher.server import ROOT_DIR, console_python
+        from .jobs import qt_job
+
+        ask = ((T("Install CUDA acceleration"), T("ShotSync will download CuPy and the NVIDIA CUDA libraries (about 1.3 GB, 2.5 GB once installed) into the program folder. The progress is shown in the log."),
+                T("Download and install")) if action == "install" else
+               (T("Remove the CUDA component"), T("The CUDA component will be deleted from the program folder. The calculations will be done on the processor."), T("Remove")))  # fmt: skip
+        if not self.confirm(*ask):
+            return
+        if self.job is not None:
+            self.toast(T("a process is already running"), 5000)
+            return
+        if action == "remove":
+            try:
+                shutil.rmtree(cuda.ADDON)
+            except OSError as e:
+                self.toast(str(e), 5000)
+                return
+            self.load_system(True)
+            return
+        cmd = [console_python(), "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--upgrade",
+               "--target", cuda.ADDON, cuda.PACKAGE]  # fmt: skip
+        job = qt_job(cmd, str(ROOT_DIR))
+        job.line.connect(self._line)
+        job.done.connect(self._done)
+        self.lines = []
+        if not job.start():
+            self.toast(T("a process is already running"), 5000)
+            return
+        self.job, self.cuda_job = job, True
+        self.sync.set_status(T("Running…"), "running")
+        self.toast(T("Installing the CUDA component… The progress is in the log."), 6000)
         self.refresh()
 
     # --- layout
@@ -978,6 +1110,7 @@ class AnalysisView(QMainWindow):
             self.log_dlg.cmd.setPlainText(self.command)
             self.log_dlg.errors.setText(self.errors)
         self.save_timer.start()
+        self.send_performance()
 
     def save(self) -> None:
         self.settings.setValue("options", json.dumps(self.opts.V))
@@ -1056,6 +1189,13 @@ class AnalysisView(QMainWindow):
     def _done(self, code: int) -> None:
         self.job = None
         self.model.live = False
+        if self.cuda_job:
+            self.cuda_job = False
+            self.sync.set_status(T("Finished") if code == 0 else T("Finished with an error (code {0})", code), "ok" if code == 0 else "bad")
+            self.toast(T("CUDA component installed." if code == 0 else "The CUDA component could not be installed: see the log."), 6000)
+            self.load_system(True)
+            self.refresh()
+            return
         if code == 0:
             self.sync.set_status(T("Finished"), "ok")
         else:
@@ -1178,6 +1318,11 @@ class AnalysisView(QMainWindow):
     def set_language(self, code: str) -> None:
         """The language: the window is made again with the texts (and the help of the options) in it."""
         if code == i18n.language():
+            return
+        if self.job is not None:  # the window is made again in the other language: not in the middle of a job
+            self.toast(T("a process is already running"), 4000)
+            for b in self.findChildren(QPushButton, "lang"):
+                b.setChecked(b.text().lower() == i18n.language())
             return
         self.save()
         self.settings.setValue("lang", code)
