@@ -14,7 +14,7 @@ programs; it does not include their code.
 | **NumPy** | BSD 3-Clause | https://github.com/numpy/numpy |
 | **SciPy** | BSD 3-Clause | https://github.com/scipy/scipy |
 | **OpenCV** (opencv-python-headless) | Apache 2.0 | https://github.com/opencv/opencv-python |
-| **PySide6** (Qt for Python: the program window, its web engine and the preview) | LGPL v3 (Qt and PySide6; some Qt modules also under other open licences) | https://wiki.qt.io/Qt_for_Python · https://code.qt.io/cgit/pyside/pyside-setup.git |
+| **PySide6** (Qt for Python: the program window, the editor and the preview) | LGPL v3 (Qt and PySide6; some Qt modules also under other open licences) | https://wiki.qt.io/Qt_for_Python · https://code.qt.io/cgit/pyside/pyside-setup.git |
 | **pyaaf2** (bundled in `shotsync/vendor/aaf2`) | MIT | https://github.com/markreidvfx/pyaaf2 |
 
 The exact version of each one is the one shown by the program itself (for example `tools/ffmpeg -version`).

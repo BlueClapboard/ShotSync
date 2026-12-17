@@ -1,19 +1,15 @@
-"""ui/syncmodel.py against the sync bar and the list "To review" of the launcher page (static/app.js), run in
-Node with the same analysis (saved, or growing from the events of a running analysis)."""
+"""ui/syncmodel.py against the sync bar and the list "To review" of the former launcher page (app.js): the same
+analysis (saved, or growing from the events of a running analysis) gives what the page gave (recorded in
+tests/fixtures/web_sync.json before the web part was removed)."""
 
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
-
-import pytest
 
 from shotsync.ui.syncmodel import SyncModel
 
-NODE = shutil.which("node")
-HERE = Path(__file__).parent
+WEB = Path(__file__).parent / "fixtures" / "web_sync.json"
 FPS = 24000 / 1001
 SAVED = {"fps": FPS, "source_fps": 25.0, "duration": 600.0,
          "segments": [[0, 100.5, 1.234], [100.5, 320.25, -0.5005], [321.0, 600, 2.0]],
@@ -46,11 +42,8 @@ def run_py(case):
             "tc": [m.tc(s) for s in (0, 1.5, 3725.04, 59.99)]}  # fmt: skip
 
 
-@pytest.mark.skipif(not NODE, reason="needs Node.js")
 def test_same_as_the_page():
-    r = subprocess.run([NODE, str(HERE / "editor" / "run_sync_js.js")], input=json.dumps({"cases": CASES}),
-                       capture_output=True, text=True, check=True)  # fmt: skip
-    js = json.loads(r.stdout)
+    js = json.loads(WEB.read_text(encoding="utf-8"))
     for i, case in enumerate(CASES):
         py = run_py(case)
         for k in py:

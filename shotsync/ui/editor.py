@@ -845,7 +845,7 @@ def main(argv=None) -> int:
     ap.add_argument("--lang", default="es")
     a = ap.parse_args(argv)
     i18n.set_language(a.lang)
-    from ..launcher.server import analysis_model
+    from ..launcher.backend import analysis_model
 
     data = analysis_model(a.analysis, a.target, a.source)
     app = QApplication.instance() or QApplication(sys.argv[:1])

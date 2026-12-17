@@ -67,7 +67,7 @@ jobs:
           echo "PY=$PY" >> "$GITHUB_ENV"
           "$PY" --version
           "$PY" -m pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
-          "$PY" -c "import numpy, scipy, cv2, tkinter, PySide6.QtWebEngineWidgets, PySide6.QtMultimedia; print('libraries ok')"
+          "$PY" -c "import numpy, scipy, cv2, PySide6.QtWidgets, PySide6.QtMultimedia; print('libraries ok')"
 
       - name: ffmpeg and ffprobe
         run: |

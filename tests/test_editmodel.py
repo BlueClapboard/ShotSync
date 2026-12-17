@@ -1,18 +1,16 @@
-"""The Qt editor's model (shotsync/ui/editmodel.py) gives the same edits as the web editor (editor.js): the
-same steps are run on both, from the same analysis, and the model is compared after every step. Needs Node.js
-(skipped without it)."""
+"""The Qt editor's model (shotsync/ui/editmodel.py) gives the same edits as the former web editor (editor.js):
+the same steps are run from the same analysis and the model is compared after every step with what the web
+editor gave (recorded in tests/fixtures/web_editor.json before the web part was removed)."""
 
 import json
 import math
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from shotsync.ui.editmodel import EditModel, Item
 
-RUNNER = Path(__file__).parent / "editor" / "run_editor_js.js"
+WEB = Path(__file__).parent / "fixtures" / "web_editor.json"
 FPS = 24000 / 1001
 
 
@@ -89,10 +87,9 @@ SCENARIOS = {
 }
 
 
-def run_js(raw, steps):
-    r = subprocess.run(["node", str(RUNNER)], input=json.dumps({"raw": raw, "fps": FPS, "duration": DURATION,
-                       "steps": steps}), capture_output=True, text=True, check=True)  # fmt: skip
-    return [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
+def run_js(name, ratio):
+    """What the web editor gave for this scenario (recorded)."""
+    return json.loads(WEB.read_text(encoding="utf-8"))[f"{name}|{ratio!r}"]
 
 
 def pick(m: EditModel, s):
@@ -178,13 +175,12 @@ def same(a, b, where="model"):
         assert math.isclose(a, b, rel_tol=0, abs_tol=1e-9), f"{where}: {a!r} != {b!r}"
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js to run editor.js")
 @pytest.mark.parametrize("ratio", [1.0, 25 / (24000 / 1001)])
 @pytest.mark.parametrize("name", list(SCENARIOS))
 def test_same_edits_as_the_web_editor(name, ratio):
     raw = analysis(ratio)
     steps = SCENARIOS[name]
-    js, py = run_js(raw, steps), run_py(raw, steps)
+    js, py = run_js(name, ratio), run_py(raw, steps)
     assert len(js) == len(py)
     for k, (a, b) in enumerate(zip(js, py)):
         same(a, b, f"step {k} {steps[k]}")

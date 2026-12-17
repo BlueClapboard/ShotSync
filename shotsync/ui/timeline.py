@@ -48,7 +48,7 @@ def tc(s: float, fps: float) -> str:
 
 class Wave:
     """The waveform of one video: 10 ms points (lowest, highest) for far away, and the real samples read
-    from the original as they are needed close up (server.waveform and server.samples)."""
+    from the original as they are needed close up (backend.waveform and backend.samples)."""
 
     def __init__(self, path: str, target: str, on_ready):
         self.path, self.target, self.on_ready = path, target, on_ready
@@ -58,7 +58,7 @@ class Wave:
 
     def _load(self) -> None:
         try:
-            from ..launcher.server import PEAKS_RATE, waveform
+            from ..launcher.backend import PEAKS_RATE, waveform
 
             data, speed = waveform(self.path, self.target)
         except Exception:  # noqa: BLE001 (no waveform: the track says so)
@@ -84,7 +84,7 @@ class Wave:
         try:
             import numpy as np
 
-            from ..launcher.server import samples
+            from ..launcher.backend import samples
 
             data, start = samples(self.path, self.target, c * CHUNK, CHUNK + 0.02)
             self.fine[c] = (float(start), np.frombuffer(data, np.int16))

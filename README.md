@@ -103,13 +103,14 @@ The AAF export uses [pyaaf2](https://github.com/markreidvfx/pyaaf2) (MIT license
 
 ## Usage
 
-Graphical launcher (a local web page with every option, the command and its live output):
+The program window (Qt): the two versions, the sync bar, what to review, the outputs with every option, the
+advanced settings, the editor and the live output of the program:
 
 ```
 python -m shotsync.launcher
 ```
 
-`ShotSync.bat` (Windows), `ShotSync.command` (macOS) and `ShotSync.sh` (Linux) do the same. The page can be switched between English and Spanish.
+`ShotSync.bat` (Windows), `ShotSync.command` (macOS) and `ShotSync.sh` (Linux) do the same. The window can be switched between English and Spanish.
 
 Command line:
 
@@ -133,12 +134,15 @@ shotsync/
   audio/             extraction, delay measurement, waveform sync, mixing
   output/            encoded audio, subtitles, MKV, snapshots
   project/           FCP7 XML, FCPXML, OTIO and AAF export, project media
-  launcher/          local web launcher (server and static page)
+  ui/                the program window (Qt): analysis view, editor, timeline, sync bar
+  launcher/          what the window works out from the videos, the players, the saved edits
   locale/es.json     Spanish translation of the messages
   vendor/aaf2        bundled pyaaf2
 tests/
   test_units.py      fast unit tests
   test_engines.py    end-to-end checks on a generated synthetic case
+  test_editmodel.py, test_options.py, test_syncmodel.py
+                     the window's logic against what the former web page gave (tests/fixtures)
 ```
 
 ## Tests

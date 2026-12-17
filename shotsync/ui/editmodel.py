@@ -2,7 +2,7 @@
 markers, levels of the target audio, ranges left silent), the derived plan the timeline draws, and every
 editing operation, with undo and redo.
 
-It is the logic of the web editor (launcher/static/editor.js) in Python, operation by operation and with the
+It is the logic of the former web editor (editor.js) in Python, operation by operation and with the
 same arithmetic (JavaScript's rounding, the same tolerances), so that the same edits give the same saved
 analysis; tests/test_editmodel.py checks it against editor.js itself. The Qt editor draws ``derived`` and
 calls these operations; the saved file is still written by launcher/editing.py.
@@ -67,7 +67,7 @@ class Item:
 
 class EditModel:
     def __init__(self, raw: dict, fps: float, duration: float):
-        """``raw``: the "raw" part of the editor's data (server.analysis_model): ratio, frames, segments,
+        """``raw``: the "raw" part of the editor's data (backend.analysis_model): ratio, frames, segments,
         audio, markers, gap_gains, blanks."""
         self.fps, self.duration = float(fps), float(duration)
         self.ratio = float(raw["ratio"])

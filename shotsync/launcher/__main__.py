@@ -56,7 +56,7 @@ def _report(message: str) -> None:
 
 if __name__ == "__main__":
     quiet = _without_console()
-    from .server import main
+    from ..ui.analysis import main
 
     try:
         code = main()

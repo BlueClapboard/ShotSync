@@ -2,8 +2,8 @@
 wipe, overlaid, difference), playing with the synced sound or paused on exact frames. Nothing is generated:
 both videos are read from the original files with ffmpeg, as in the preview window (qtplayer).
 
-It is a Qt widget placed over the editor screen of the page (qtapp.EditorHost puts it where the page says);
-it never takes the keyboard, so the keys of the editor stay in the page.
+It is a Qt widget of the editor window (ui/editor.py); it never takes the keyboard, so the keys of the editor
+stay with the timeline.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ FRAMING = {}  # where the source sits on the target frame, per pair of videos
 
 def source_frame(d: dict, t: float) -> tuple:
     """Source frame (a number, maybe fractional) for target time t, and whether t is inside a synced segment.
-    The same rule as the frames of 'Ver' (server.source_time): outside a segment, the offset of the nearest
+    The same rule as the frames of 'Ver' (backend.source_time): outside a segment, the offset of the nearest
     earlier one."""
     fps_t, ratio = float(d["target"]["fps"]), float(d.get("ratio", 1.0))
     fn = t * fps_t
@@ -559,7 +559,7 @@ class EditorPlayer(Player):
             self._source_here(inside)
         self.picture.show_source(src)
 
-    # --- for the page
+    # --- for the editor window
 
     def set_tracks(self, t: dict) -> None:
         """The eye and the mute of the tracks: which pictures are shown, which audio is heard (a change of the

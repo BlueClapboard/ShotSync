@@ -16,7 +16,7 @@ dev = ["pytest", "ruff", "black"]
 
 [project.scripts]
 shotsync = "shotsync.main:main"
-shotsync-launcher = "shotsync.launcher.server:main"
+shotsync-launcher = "shotsync.ui.analysis:main"
 
 [tool.setuptools.dynamic]
 version = { attr = "shotsync.__version__" }
@@ -25,7 +25,7 @@ version = { attr = "shotsync.__version__" }
 include = ["shotsync*"]
 
 [tool.setuptools.package-data]
-shotsync = ["locale/*.json", "launcher/static/*"]
+shotsync = ["locale/*.json", "ui/*.ico", "ui/*.png"]
 
 [tool.black]
 line-length = 110

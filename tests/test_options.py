@@ -1,20 +1,17 @@
-"""ui/options.py against the option logic of the launcher page (static/app.js), run in Node with the same
-options (read from the program's own parser) and the same values."""
+"""ui/options.py against the option logic of the former launcher page (app.js): the same options and values
+give what the page gave (recorded in tests/fixtures/web_options.json before the web part was removed)."""
 
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
+from shotsync.launcher.backend import program_options
 
-from shotsync.launcher.server import program_options
 from shotsync.ui.options import EXPORTS, TABS, Options, q
 
-NODE = shutil.which("node")
-HERE = Path(__file__).parent
+WEB = json.loads((Path(__file__).parent / "fixtures" / "web_options.json").read_text(encoding="utf-8"))
 SRC_INFO = {"sub_tracks": [{"n": 2, "language": "spa", "title": "Forzados", "forced": True, "codec": "subrip", "text": True},
                            {"n": 3, "language": "eng", "title": "", "forced": False, "codec": "hdmv_pgs_subtitle", "text": False},
                            {"n": 4, "language": "eng", "title": "", "forced": False, "codec": "ass", "text": True}]}  # fmt: skip
@@ -41,12 +38,6 @@ def options():
     return program_options("en")
 
 
-def run_js(options, cases):
-    r = subprocess.run([NODE, str(HERE / "editor" / "run_app_js.js")], input=json.dumps({"options": options, "steps": cases}),
-                       capture_output=True, text=True, check=True)  # fmt: skip
-    return json.loads(r.stdout)
-
-
 def run_py(options, case):
     o = Options(options)
     o.V.update(json.loads(json.dumps(case.get("V", {}))))
@@ -61,11 +52,10 @@ def run_py(options, case):
             "cmd": " ".join(q(x) for x in e[0])}  # fmt: skip
 
 
-@pytest.mark.skipif(not NODE, reason="needs Node.js")
-def test_same_as_the_page(options):
-    js = run_js(options, CASES)
+def test_same_as_the_page():
+    js = WEB["results"]
     for i, case in enumerate(CASES):
-        py = run_py(options, case)
+        py = run_py(WEB["options"], case)
         for k in py:
             assert py[k] == js[i][k], f"case {i}, {k}"
 

@@ -1,46 +1,30 @@
-"""Local server of the ShotSync window.
+"""What the ShotSync window works out from the videos and the saved analysis: what each video has, the saved
+analysis and its model for the sync bar and the editor, the waveforms and frames, the options of the program
+(read from its own argument parser) and what this computer has (Performance). Plain functions, called by the Qt
+interface (shotsync/ui) in its own threads; nothing here opens a window or a network port.
 
-The program window (qtapp) shows the page in ``static/``: a form with ALL the program options (read from the
-program's own argument parser, so they are always up to date), the command that will be run and its live
-output. The server is only reachable from this computer: nothing leaves it.
-
-    python -m shotsync.launcher [--port N]
-
-Requires Python 3.9+, PySide6 and ffmpeg/ffprobe in the PATH.
-"""
+(It was the local server of the former web page; only the functions the window uses remain.)"""
 
 from __future__ import annotations
 
 import argparse
 import importlib
 import json
-import mimetypes
 import os
 import platform
-import re
-import shutil
-import socket
 import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
-
-# what plays the preview: the preview window of the program (qtapp.QtPreview), set when the window opens
-PREVIEW = None
 
 PACKAGE_DIR = Path(__file__).resolve().parent.parent  # the program: python <package folder> ...
 ROOT_DIR = PACKAGE_DIR.parent
-STATIC_DIR = Path(__file__).resolve().parent / "static"
 SUBTITLE_PATTERNS = "*.srt *.ass *.ssa *.vtt"
 VIDEO_PATTERNS = "*.mkv *.mp4 *.m2ts *.mts *.ts *.avi *.vob *.mov *.mpg *.mpeg *.m4v *.wmv *.webm"
 
-JOB = {"running": False, "lines": [], "events": [], "code": None, "proc": None, "id": 0}
-JOB_LOCK = threading.Lock()
 
-# Texts of the launcher server in Spanish (the page chooses the language: "en" or "es")
+# Texts of these functions in Spanish (the window chooses the language: "en" or "es")
 TEXTS_ES = {
     "Choose folder": "Elegir carpeta",
     "Save as": "Guardar como",
@@ -65,7 +49,7 @@ TEXTS_ES = {
 
 
 def tr(text: str, language: str) -> str:
-    """Launcher text in the language of the page."""
+    """A text of these functions in the language of the window."""
     return TEXTS_ES.get(text, text) if language == "es" else text
 
 
@@ -154,25 +138,6 @@ def find_analysis(path: str, target: str, source: str = "") -> dict:
     }
 
 
-def kill_tree(p: subprocess.Popen) -> None:
-    """Cancels ShotSync AND everything it started (ffmpeg in the foreground and in the background, even if
-    paused): ending only Python would leave orphan ffmpeg processes writing."""
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(p.pid), "/T", "/F"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=0x08000000,  # CREATE_NO_WINDOW
-        )
-    else:
-        import signal
-
-        try:
-            os.killpg(p.pid, signal.SIGKILL)  # its process group: the program and its ffmpeg processes
-        except OSError:
-            p.kill()
-
-
 def program_options(language: str = "en") -> list:
     """The program options, read from its own argument parser."""
     if str(ROOT_DIR) not in sys.path:
@@ -183,7 +148,7 @@ def program_options(language: str = "en") -> list:
         m for m in sys.modules if m.startswith("shotsync.") and not m.startswith("shotsync.launcher")
     ]:
         del sys.modules[name]
-    os.environ["SHOTSYNC_LANG"] = language  # help texts in the language of the page
+    os.environ["SHOTSYNC_LANG"] = language  # help texts in the language of the window
     cli = importlib.import_module("shotsync.cli")
     out = []
     for a in cli.build_parser()._actions:
@@ -229,139 +194,11 @@ def console_python() -> str:
     return sys.executable
 
 
-def _dialog(code: str, *arguments: str, language: str = "en") -> str:
-    """Native file dialog (Windows/macOS/Linux) with tkinter, in a separate process."""
-    # the dialog writes the path in UTF-8 (on Windows, without this, it comes out in the console code page
-    # and accented characters arrive broken)
-    r = subprocess.run(
-        [console_python(), "-c", code, *arguments],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=dict(os.environ, PYTHONIOENCODING="utf-8"),
-    )
-    if r.returncode != 0:
-        raise RuntimeError(tr("the dialog could not be opened: ", language) + r.stderr.strip()[-300:])
-    return str(Path(r.stdout.strip())) if r.stdout.strip() else ""
-
-
-def choose_file(kind: str, initial: str, language: str = "en") -> str:
-    """Opens a native dialog. kind: 'video', 'sub', 'analysis', 'exe', 'any', 'folder' or 'save:.ext'."""
-    root = (
-        "import sys, json, tkinter as tk, tkinter.filedialog as fd\n"
-        "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); r.update()\n"
-    )
-    if kind.startswith("save"):  # "save:.mkv"
-        ext = kind.split(":", 1)[1] if ":" in kind else ""
-        ini = Path(initial) if initial else None
-        return _dialog(
-            root + "p = fd.asksaveasfilename(parent=r, title=sys.argv[4], initialdir=sys.argv[1] or None,"
-            " initialfile=sys.argv[2], defaultextension=sys.argv[3],"
-            " filetypes=[('*' + sys.argv[3], '*' + sys.argv[3]), (sys.argv[5], '*.*')])\nprint(p or '')\n",
-            str(ini.parent) if ini else "",
-            ini.name if ini else "",
-            ext,
-            tr("Save as", language),
-            tr("All files", language),
-            language=language,
-        )
-    if kind == "folder":
-        ini = (
-            initial
-            if initial and Path(initial).is_dir()
-            else (str(Path(initial).parent) if initial and Path(initial).parent.is_dir() else "")
-        )
-        return _dialog(
-            root + "p = fd.askdirectory(parent=r, title=sys.argv[2], initialdir=sys.argv[1] or None)\n"
-            "print(p or '')\n",
-            ini,
-            tr("Choose folder", language),
-            language=language,
-        )
-    patterns, title = {
-        "sub": ([("Subtitles", SUBTITLE_PATTERNS), ("All files", "*.*")], "Choose subtitles"),
-        "analysis": (
-            [("Saved analysis", "*.analysis.json"), ("All files", "*.*")],
-            "Choose a saved analysis",
-        ),
-        "exe": (
-            [("Program", "*.exe"), ("All files", "*.*")] if os.name == "nt" else [("All files", "*")],
-            "Choose program",
-        ),
-        "any": ([("All files", "*.*")], "Choose file"),
-    }.get(kind, ([("Video", VIDEO_PATTERNS), ("All files", "*.*")], "Choose video"))
-    patterns = [(tr(n, language), p) for n, p in patterns]
-    ini = initial if initial and Path(initial).exists() else ""
-    if ini and Path(ini).is_file():
-        ini = str(Path(ini).parent)
-    return _dialog(
-        root + "p = fd.askopenfilename(parent=r, title=sys.argv[1], initialdir=sys.argv[2] or None,"
-        " filetypes=json.loads(sys.argv[3]))\nprint(p or '')\n",
-        tr(title, language),
-        ini,
-        json.dumps(patterns),
-        language=language,
-    )
-
-
-def start_job(cmd: list, cwd: str | None) -> bool:
-    """Runs the program in the background and keeps its output for the page."""
-    with JOB_LOCK:
-        if JOB["running"]:
-            return False
-        JOB.update(running=True, lines=[], events=[], code=None, proc=None, id=JOB["id"] + 1)
-    JOB["lines"].append("> " + " ".join(f'"{c}"' if " " in str(c) else str(c) for c in cmd))
-
-    def run() -> None:
-        # the log of the program always in English, whatever the language of the page (the page translates the
-        # progress labels it shows itself, see /api/program_texts)
-        env = dict(os.environ, PYTHONIOENCODING="utf-8", SHOTSYNC_EVENTS="1", SHOTSYNC_LANG="en")
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=cwd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                env=env,
-                **({} if os.name == "nt" else {"start_new_session": True}),
-            )
-            JOB["proc"] = proc
-            rest = b""
-            while True:
-                chunk = proc.stdout.read1(4096)
-                if not chunk:
-                    break
-                rest += chunk
-                parts = re.split(rb"[\r\n]", rest)
-                rest = parts.pop()
-                for part in parts:
-                    text = part.decode("utf-8", "replace").rstrip()
-                    if text.startswith("@@EVENT "):  # what the analysis has found so far: for the sync bar
-                        try:
-                            JOB["events"].append(json.loads(text[8:]))
-                        except ValueError:
-                            pass
-                    elif text:
-                        JOB["lines"].append(text)  # the page collapses the progress bars
-            if rest.strip():
-                JOB["lines"].append(rest.decode("utf-8", "replace"))
-            JOB["code"] = proc.wait()
-        except Exception as e:  # noqa: BLE001
-            JOB["lines"].append(f"ERROR: {e}")
-            JOB["code"] = -1
-        JOB["running"] = False
-        JOB["proc"] = None
-
-    threading.Thread(target=run, daemon=True).start()
-    return True
-
-
 SYSTEM: dict = {}
 
 
 def set_performance(body: dict) -> None:
-    """The Performance setting of the page for what the window itself decodes (preview and editor): hardware
+    """The Performance setting for what the window itself decodes (preview and editor): hardware
     decoding (resources). The analysis gets it as its option."""
     from .. import resources
 
@@ -407,28 +244,6 @@ def _find_system() -> None:
     SYSTEM["ready"] = True
 
 
-def cuda_component(action: str, language: str) -> dict:
-    """Installs ("install") or removes ("remove") the optional CUDA component in the program's folder. The
-    installation runs as a job: its progress goes to the log of the page."""
-    from .. import cuda
-
-    if JOB["running"]:
-        return {"ok": False, "error": tr("a process is already running", language)}
-    if action == "remove":
-        try:
-            shutil.rmtree(cuda.ADDON)
-        except OSError as e:
-            return {"ok": False, "error": str(e)}
-        SYSTEM.clear()
-        return {"ok": True}
-    cmd = [console_python(), "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--upgrade",
-           "--target", cuda.ADDON, cuda.PACKAGE]  # fmt: skip
-    ok = start_job(cmd, str(ROOT_DIR))
-    if ok:
-        SYSTEM.clear()
-    return {"ok": ok, "error": None if ok else tr("a process is already running", language)}
-
-
 def _gpu_names(hidden: dict) -> list:
     """Names of the graphics cards, as the system lists them."""
     try:
@@ -447,7 +262,7 @@ def _gpu_names(hidden: dict) -> list:
 
 
 def analysis_model(path: str, target: str, source: str = "") -> dict:
-    """The saved analysis as the page draws it: target duration, video segments, differences and audio
+    """The saved analysis as the window draws it: target duration, video segments, differences and audio
     ranges, all in target seconds."""
     found = find_analysis(path, target, source)
     if not found["ok"]:
@@ -511,9 +326,7 @@ def waveform(path: str, target: str = "") -> tuple:
     or (b"", 0) if there is none. Closer, the editor asks for the real samples (samples())."""
     import numpy as np
 
-    from ..video.reader import cache_file
-
-    from ..video.reader import cache_write
+    from ..video.reader import cache_file, cache_write
     from . import editcache
 
     p = Path(path)
@@ -787,7 +600,7 @@ def compare_frames(source: str, target: str, t: float, analysis: str = "") -> di
         t_grab = max(0.0, (n - 0.5) / fps_t)
         out["t"] = t
     # a frame that cannot be read (e.g. a time after the end of the video) leaves its box empty, with a short
-    # explanation on the page, instead of the ffmpeg error
+    # explanation in the window, instead of the ffmpeg error
     try:
         img = _grab_frame(Path(target), t_grab)
         out["target"] = "data:image/jpeg;base64," + base64.b64encode(img).decode()
@@ -805,255 +618,3 @@ def compare_frames(source: str, target: str, t: float, analysis: str = "") -> di
             except RuntimeError:
                 pass
     return out
-
-
-class Handler(BaseHTTPRequestHandler):
-    """HTTP requests of the page: static files and the /api/ calls."""
-
-    def log_message(self, *a) -> None:
-        pass
-
-    def _send(self, data: bytes, content_type: str, code: int = 200) -> None:
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def _json(self, obj, code: int = 200) -> None:
-        self._send(
-            json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", code
-        )
-
-    def _static(self, name: str) -> None:
-        path = (STATIC_DIR / (name or "index.html")).resolve()
-        if STATIC_DIR not in path.parents or not path.is_file():
-            self.send_error(404)
-            return
-        kind = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        if kind.startswith("text/") or kind.endswith("javascript"):
-            kind += "; charset=utf-8"
-        self._send(path.read_bytes(), kind)
-
-    def do_GET(self) -> None:
-        u = urlparse(self.path)
-        q = parse_qs(u.query)
-        language = q.get("lang", ["en"])[0]
-        try:
-            if u.path == "/api/options":
-                self._json(
-                    {
-                        "options": program_options(language),
-                        "program": str(PACKAGE_DIR),
-                        "python": console_python(),
-                    }
-                )
-            elif u.path == "/api/system":
-                if q.get("refresh"):
-                    SYSTEM.clear()
-                self._json(system_info())
-            elif u.path == "/api/program_texts":
-                # the translations of the program messages, for the progress labels the page shows
-                f = PACKAGE_DIR / "locale" / f"{language}.json"
-                self._json(
-                    json.loads(f.read_text(encoding="utf-8")) if language != "en" and f.exists() else {}
-                )
-            elif u.path == "/api/probe":
-                self._json(probe(Path(q["path"][0]), language))
-            elif u.path == "/api/analysis":
-                self._json(find_analysis(q.get("path", [""])[0], q.get("target", [""])[0], q.get("source", [""])[0]))
-            elif u.path == "/api/analysis_data":
-                self._json(analysis_model(q.get("path", [""])[0], q.get("target", [""])[0], q.get("source", [""])[0]))
-            elif u.path == "/api/thumb":
-                self._send(thumbnail(q["path"][0]), "image/jpeg")
-            elif u.path == "/api/samples":
-                data, start = samples(
-                    q["path"][0], q.get("target", [""])[0], float(q["t0"][0]), float(q.get("dur", ["1"])[0])
-                )
-                self.send_response(200)
-                self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("X-Rate", str(SAMPLES_RATE))
-                self.send_header("X-Start", repr(float(start)))
-                self.end_headers()
-                self.wfile.write(data)
-            elif u.path == "/api/waveform":
-                data, speed = waveform(q["path"][0], q.get("target", [""])[0])
-                self.send_response(200)
-                self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("X-Rate", str(PEAKS_RATE))
-                self.send_header("X-Speed", repr(speed))
-                self.end_headers()
-                self.wfile.write(data)
-            elif u.path == "/api/tile":
-                self._send(tile(q["path"][0], float(q["t"][0]), int(q.get("w", ["160"])[0])), "image/jpeg")
-            elif u.path == "/api/frames":
-                self._json(
-                    compare_frames(
-                        q["source"][0], q["target"][0], float(q["t"][0]), q.get("analysis", [""])[0]
-                    )
-                )
-            elif u.path == "/api/player":
-                self._json(PREVIEW.status())
-            elif u.path == "/api/editor":
-                self._json(PREVIEW.editor_status())
-            elif u.path == "/api/log":
-                since = int(q.get("since", ["0"])[0])
-                events_since = int(q.get("events_since", ["0"])[0])
-                self._json(
-                    {
-                        "lines": JOB["lines"][since:],
-                        "total": len(JOB["lines"]),
-                        "events": JOB["events"][events_since:],
-                        "events_total": len(JOB["events"]),
-                        "running": JOB["running"],
-                        "code": JOB["code"],
-                        "id": JOB["id"],
-                    }
-                )
-            elif not u.path.startswith("/api/"):
-                self._static(u.path.lstrip("/"))
-            else:
-                self.send_error(404)
-        except Exception as e:  # noqa: BLE001
-            self._json({"error": str(e)}, 500)
-
-    def do_POST(self) -> None:
-        u = urlparse(self.path)
-        n = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(n) or b"{}") if n else {}
-        language = body.get("lang", "en")
-        try:
-            if u.path == "/api/choose":
-                self._json(
-                    {"path": choose_file(body.get("type", "video"), body.get("initial", ""), language)}
-                )
-            elif u.path == "/api/run":
-                if not PACKAGE_DIR.is_dir():
-                    return self._json(
-                        {
-                            "ok": False,
-                            "error": tr("The program folder is missing: {0}", language).format(PACKAGE_DIR),
-                        }
-                    )
-                args = [str(x) for x in body.get("args", [])]
-                videos = [x for x in args if not x.startswith("--")][:2]
-                for x in videos:
-                    if not Path(x).is_file():
-                        return self._json(
-                            {"ok": False, "error": tr("Video not found: {0}", language).format(x)}
-                        )
-                cwd = str(Path(videos[-1]).parent) if videos else None
-                ok = start_job([console_python(), "-u", str(PACKAGE_DIR)] + args, cwd)
-                self._json({"ok": ok, "error": None if ok else tr("a process is already running", language)})
-            elif u.path == "/api/performance":
-                set_performance(body)
-                self._json({"ok": True})
-            elif u.path == "/api/cuda":
-                self._json(cuda_component(body.get("action", ""), language))
-            elif u.path == "/api/play":
-                r = PREVIEW.play(
-                    body.get("source", ""),
-                    body.get("target", ""),
-                    body.get("analysis", ""),
-                    float(body.get("t", 0)),
-                    body.get("pitch", "keep"),
-                    bool(body.get("silent_gaps")),
-                    language,
-                    find_analysis,
-                )
-                if not r["ok"] and r.get("error"):
-                    r["error"] = tr(r["error"], language)
-                self._json(r)
-            elif u.path == "/api/play_jump":
-                self._json(PREVIEW.jump(float(body.get("delta", 0))))
-            elif u.path == "/api/editor":
-                self._json(PREVIEW.editor(body, find_analysis))
-            elif u.path == "/api/audio_match":
-                from .editing import audio_match
-
-                found = find_analysis(body.get("analysis", ""), body.get("target", ""), body.get("source", ""))
-                if not found["ok"]:
-                    self._json({"ok": False})
-                else:
-                    d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
-                    self._json(audio_match(d, body.get("source") or d["source"]["path"], body.get("target") or d["target"]["path"],
-                                           float(body["start"]), float(body["end"]), float(body["A"])))  # fmt: skip
-            elif u.path == "/api/clip_peaks":
-                self._json({"peaks": clip_peaks(body.get("path", ""), body.get("target", ""), body.get("ranges", []))})
-            elif u.path == "/api/editor_save":
-                from .editing import save_edits
-
-                found = find_analysis(body.get("analysis", ""), body.get("target", ""), body.get("source", ""))
-                if not found["ok"] or JOB["running"]:
-                    self._json({"ok": False, "error": "The analysis cannot be saved now."})
-                else:
-                    try:
-                        self._json(save_edits(found["path"], body["segments"], body["audio"], body.get("source", ""),
-                                              body.get("markers"), body.get("gap_gains"), body.get("blanks")))  # fmt: skip
-                    except (OSError, ValueError, KeyError) as e:
-                        self._json({"ok": False, "error": str(e)})
-            elif u.path == "/api/cancel":
-                p = JOB.get("proc")
-                if p and p.poll() is None:
-                    kill_tree(p)
-                    JOB["lines"].append("Cancelled (ShotSync and the ffmpeg processes it was running).")
-                self._json({"ok": True})
-            else:
-                self.send_error(404)
-        except Exception as e:  # noqa: BLE001
-            self._json({"ok": False, "error": str(e)}, 500)
-
-
-class Server(ThreadingHTTPServer):
-    """HTTP server that refuses a port already in use."""
-
-    # On Windows, SO_REUSEADDR allows opening a port ALREADY used by another process (for example, an earlier
-    # launcher still open) and the window ends up talking to the old one.
-    allow_reuse_address = os.name != "nt"
-
-    def server_bind(self) -> None:
-        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
-
-
-def main() -> int:
-    """Starts the local server and opens the program window on its page. Returns the exit code."""
-    p = argparse.ArgumentParser(prog="shotsync.launcher", description="ShotSync graphical launcher")
-    p.add_argument("--port", type=int, default=8766)
-    args = p.parse_args()
-    for program in ("ffmpeg", "ffprobe"):
-        if not shutil.which(program):
-            print(f"{program} not found in the PATH", file=sys.stderr)
-            return 1
-    try:
-        from . import qtapp
-    except ImportError as e:
-        print(f"PySide6 is needed for the ShotSync window (pip install -r requirements.txt): {e}", file=sys.stderr)
-        return 1
-    srv = None
-    for attempt in range(20):
-        try:
-            srv = Server(("127.0.0.1", args.port + attempt), Handler)
-            break
-        except OSError:
-            continue
-    if srv is None:
-        print("No free port", file=sys.stderr)
-        return 1
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-
-    def set_preview(obj):
-        global PREVIEW
-        PREVIEW = obj
-
-    try:
-        return qtapp.run(f"http://127.0.0.1:{srv.server_address[1]}/", set_preview)
-    finally:
-        p_ = JOB.get("proc")
-        if p_ and p_.poll() is None:  # the window closed while analysing or exporting: stop it
-            kill_tree(p_)
-        srv.shutdown()

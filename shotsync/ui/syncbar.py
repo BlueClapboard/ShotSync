@@ -1,5 +1,5 @@
-"""The sync bar and the list "To review" of the analysis view, drawn with QPainter as the web page draws them
-(static/app.js, style.css): the picture and audio lanes, the time axis, the start marker of the preview, the
+"""The sync bar and the list "To review" of the analysis view, drawn with QPainter as the former web page drew them
+(app.js, style.css): the picture and audio lanes, the time axis, the start marker of the preview, the
 line under the mouse, the playhead, where the running analysis is, three ways to see it and the zoom."""
 
 from __future__ import annotations
@@ -527,7 +527,7 @@ class FramesDialog(QDialog):
         self._ready.connect(self._show)
 
         def run():
-            from ..launcher.server import compare_frames
+            from ..launcher.backend import compare_frames
 
             try:
                 r = compare_frames(source, target, t, analysis)

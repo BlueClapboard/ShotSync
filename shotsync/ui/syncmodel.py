@@ -1,4 +1,4 @@
-"""What the sync bar and the list "To review" show, as the web page works it out (static/app.js): the model of
+"""What the sync bar and the list "To review" show, as the former web page worked it out (app.js): the model of
 the analysis (saved, or growing while the analysis runs, from its @@EVENT lines), the bars of each lane, the
 summary and the points to review. Only logic: ui/syncbar.py draws it; tests/test_syncmodel.py checks it
 against app.js."""
@@ -70,7 +70,7 @@ class SyncModel:
         self.markers, self.splices, self.found = [], [], []
 
     def load(self, j: dict) -> None:
-        """A saved analysis (server.analysis_model)."""
+        """A saved analysis (backend.analysis_model)."""
         self.reset()
         if j and j.get("ok"):
             self.fps, self.source_fps, self.duration = j["fps"], j["source_fps"], j["duration"]

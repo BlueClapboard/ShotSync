@@ -1,6 +1,6 @@
 """The analysis view in Qt (phase 3 of the move to Qt): the two videos with their audio and subtitle tracks,
-the outputs to export with their options, the advanced settings and the command; the same as the web page
-(static/app.js), with the same option logic (ui/options.py).
+the outputs to export with their options, the advanced settings and the command; the same as the former web page
+(app.js), with the same option logic (ui/options.py).
 
 Run on its own for testing:  python -m shotsync.ui.analysis --lang es"""
 
@@ -101,9 +101,9 @@ def clear(lay) -> None:
 
 
 def read_options(language: str) -> list:
-    """The program's options (server.program_options), keeping the modules already loaded: that function
+    """The program's options (backend.program_options), keeping the modules already loaded: that function
     unloads the program's modules to read the newest version, which would also unload this interface."""
-    from ..launcher.server import program_options
+    from ..launcher.backend import program_options
 
     keep = {k: m for k, m in sys.modules.items() if k.startswith("shotsync.")}
     try:
@@ -577,7 +577,7 @@ class AnalysisView(QMainWindow):
         self.analysed = False
         self.preview = None
         self.editor = None
-        self.system = {}  # what this computer has (server.system_info), for Performance
+        self.system = {}  # what this computer has (backend.system_info), for Performance
         self.cuda_job = False
         self.perf_sent = None
         self.options_dlg = self.advanced_dlg = self.log_dlg = None
@@ -641,7 +641,7 @@ class AnalysisView(QMainWindow):
 
     # --- Performance: this computer, the CUDA component, the setting of what the window decodes itself
     def load_system(self, refresh: bool = False) -> None:
-        from ..launcher import server
+        from ..launcher import backend as server
 
         if refresh:
             server.SYSTEM.clear()
@@ -657,7 +657,7 @@ class AnalysisView(QMainWindow):
     def send_performance(self) -> None:
         if "hw_decode" not in self.opts.V or self.opts.V["hw_decode"] == self.perf_sent:
             return
-        from ..launcher.server import set_performance
+        from ..launcher.backend import set_performance
 
         self.perf_sent = self.opts.V["hw_decode"]
         set_performance({"hw_decode": self.perf_sent})
@@ -694,7 +694,7 @@ class AnalysisView(QMainWindow):
         import shutil
 
         from .. import cuda
-        from ..launcher.server import ROOT_DIR, console_python
+        from ..launcher.backend import ROOT_DIR, console_python
         from .jobs import qt_job
 
         ask = ((T("Install CUDA acceleration"), T("ShotSync will download CuPy and the NVIDIA CUDA libraries (about 1.3 GB, 2.5 GB once installed) into the program folder. The progress is shown in the log."),
@@ -946,7 +946,7 @@ class AnalysisView(QMainWindow):
         lang = i18n.language()
 
         def run():
-            from ..launcher.server import probe, thumbnail
+            from ..launcher.backend import probe, thumbnail
 
             try:
                 info = probe(Path(path), lang)
@@ -1011,7 +1011,7 @@ class AnalysisView(QMainWindow):
             t = V["target"]
             initial = t[: t.rfind(".")] if "." in file_name(t) else t
             initial += ".synced" + kind.split(":")[1]
-        from ..launcher.server import SUBTITLE_PATTERNS, VIDEO_PATTERNS
+        from ..launcher.backend import SUBTITLE_PATTERNS, VIDEO_PATTERNS
 
         start = initial if Path(initial).is_dir() else str(Path(initial).parent) if initial else ""
         if kind.startswith("save"):
@@ -1048,7 +1048,7 @@ class AnalysisView(QMainWindow):
 
     # --- the saved analysis
     def check_analysis(self) -> None:
-        from ..launcher.server import find_analysis
+        from ..launcher.backend import find_analysis
 
         V, o = self.opts.V, self.opts
         o.has_analysis, self.analysis_info = False, None
@@ -1069,7 +1069,7 @@ class AnalysisView(QMainWindow):
             text = T("{0} · not analysed yet", name)
         self.subtitle.setText(text)
         if self.job is None:  # the saved analysis on the bar (loadSavedModel)
-            from ..launcher.server import analysis_model
+            from ..launcher.backend import analysis_model
 
             try:
                 j = analysis_model(o.analysis_path(), V.get("target") or "", V.get("source") or "") if V.get("target") else {"ok": False}
@@ -1228,7 +1228,7 @@ class AnalysisView(QMainWindow):
 
     def play(self, t: float) -> None:
         """The preview window plays the synced film from the original files, from t."""
-        from ..launcher.server import find_analysis
+        from ..launcher.backend import find_analysis
 
         V = self.opts.V
         if not V.get("target"):
@@ -1269,7 +1269,7 @@ class AnalysisView(QMainWindow):
         bar.update()
 
     def open_editor(self) -> None:
-        from ..launcher.server import analysis_model
+        from ..launcher.backend import analysis_model
         from .editor import EditorWindow
 
         if self.editor is not None and self.editor.isVisible():
@@ -1357,10 +1357,31 @@ class AnalysisView(QMainWindow):
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m shotsync.ui.analysis")
-    ap.add_argument("--lang", default="")
+    """The ShotSync window (python -m shotsync.launcher, ShotSync.bat / .command / .sh). Returns the exit code."""
+    import os
+    import shutil
+
+    ap = argparse.ArgumentParser(prog="shotsync.launcher", description="ShotSync window")
+    ap.add_argument("--lang", default="", help="en or es (default: the one chosen last time)")
     a = ap.parse_args(argv)
+    for program in ("ffmpeg", "ffprobe"):
+        if not shutil.which(program):
+            print(f"{program} not found in the PATH", file=sys.stderr)
+            return 1
+    if os.name == "nt":  # its own entry in the taskbar, with its icon (not grouped with Python's)
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ShotSync.ShotSync")
+        except (AttributeError, OSError):
+            pass
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setApplicationName("ShotSync")
+    icon = Path(__file__).with_name("icon.ico" if os.name == "nt" else "icon.png")
+    if icon.is_file():
+        from PySide6.QtGui import QIcon
+
+        app.setWindowIcon(QIcon(str(icon)))  # every window of the program: main, preview, editor
     theme.apply(app)
     from PySide6.QtCore import QLocale
 
@@ -1368,14 +1389,17 @@ def main(argv=None) -> int:
     first = "es" if QLocale.system().language() == QLocale.Spanish else "en"
     lang = a.lang or str(QSettings("ShotSync", "ShotSync").value("lang", first))
     i18n.set_language(lang)
-    from ..launcher.server import PACKAGE_DIR, console_python
+    from ..launcher.backend import PACKAGE_DIR, console_python
 
     w = AnalysisView(read_options(lang), str(PACKAGE_DIR), console_python())
     screen = app.primaryScreen().availableGeometry()
     w.resize(min(1500, screen.width() - 40), min(950, screen.height() - 40))
     w.move(screen.center() - w.rect().center())
-    w.show()
-    return app.exec()
+    w.showMaximized()
+    code = app.exec()
+    if w.job is not None:  # (closing the window stops a running analysis or export: closeEvent)
+        w.job.cancel()
+    return code
 
 
 if __name__ == "__main__":

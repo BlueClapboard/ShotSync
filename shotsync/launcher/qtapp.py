@@ -1,23 +1,27 @@
-"""The ShotSync window: the launcher page shown by Qt (its own web engine, not the browser), and the preview
-in a window of the program (qtplayer).
-
-The page talks to the launcher server as always (a local server, only reachable from this computer); for
-the preview the server calls this module (server.PREVIEW) instead of an external player.
-"""
+"""Windows of the program that the editor and the analysis view share: the preview window (it plays the synced
+film from the original files with qtplayer) and the Audio gain window of the editor."""
 
 from __future__ import annotations
 
 import json
-import os
 import threading
-from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon
-from PySide6.QtWebEngineCore import QWebEnginePage
-from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QMainWindow, QPushButton, QRadioButton, QSizeGrip, QVBoxLayout, QWidget)
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QDialog,
+    QDoubleSpinBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QRadioButton,
+    QSizeGrip,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .qtplayer import Player
 
@@ -218,7 +222,7 @@ class GainDialog(QDialog):
 
     def _measure(self) -> None:
         try:
-            from .server import clip_peaks
+            from .backend import clip_peaks
 
             raw = clip_peaks(self.c.get("source", ""), self.c.get("target", ""), self.c.get("ranges", []))
         except Exception:  # noqa: BLE001 (shown as not measured)
@@ -263,273 +267,3 @@ class GainDialog(QDialog):
         self.done_cb({"id": self.c.get("id"), "gains": out, "clamped": clamped})
         self.blockSignals(True)  # (not a cancel)
         self.accept()
-
-
-class EditorHost(QObject):
-    """The editor's viewer (qteditor), placed over the editor screen of the page where the page says (in
-    page pixels). Its commands come from the page through the server (QtPreview.editor)."""
-
-    def __init__(self, view: QWebEngineView, preview: PreviewWindow):
-        super().__init__()
-        self.view, self.preview, self.player, self.key = view, preview, None, None
-        self.tracks = {}  # the eye and the mute of the editor's tracks (kept when the player is made again)
-        self.gain_result = None  # what the Audio gain window decided, read by the page (status)
-        self.qt_window = None  # the editor in Qt (ui/editor.py), a window of its own
-        self.qt_saves = 0  # how many times it saved: the page reads the analysis again when it changes
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._advance)
-
-    def _advance(self) -> None:
-        if self.player:
-            self.player.advance()
-            _pace(self.timer, self.player)
-
-    def command(self, c: dict) -> None:
-        from .qteditor import EditorPlayer
-
-        k = c.get("cmd")
-        if k == "open":
-            self.preview.close()  # one sound at a time
-            d = c["d"]
-            key = (json.dumps(d, sort_keys=True), c["source"], c["target"], c["keep_pitch"], c["silent_gaps"], c["lang"])
-            if key != self.key:
-                if self.player is not None:
-                    self.player.stop()
-                    self.player.setParent(None)
-                    self.player.deleteLater()
-                self.player = EditorPlayer(d, c["source"], c["target"], c["keep_pitch"], c["silent_gaps"], c["lang"], self.view)
-                self.key = key
-            self.player.set_view(c.get("mode", "side"), float(c.get("alpha", 0.5)))
-            self.tracks = c.get("tracks") or self.tracks
-            self.player.set_tracks(self.tracks)
-            self.place(c.get("rect"))
-            self.player.show()
-            self.player.raise_()
-            self.player.paused = True
-            self.player.start(float(c.get("t", 0.0)))
-            self.timer.start(4)
-            return
-        if k == "qtopen":  # the editor in Qt, in a window of its own (the editor of the page stays as reserve)
-            self.open_qt(c)
-            return
-        if k == "gaindlg":  # the Audio gain window, above the viewer
-            def done(r):
-                self.gain_result = r
-
-            self.gain_result = None
-            dlg = GainDialog(self.view.window(), c, done)
-            dlg.setAttribute(Qt.WA_DeleteOnClose)
-            dlg.show()
-            dlg.raise_()
-            dlg.activateWindow()
-            return
-        if self.player is None:
-            return
-        if k == "rect":
-            self.place(c.get("rect"))
-        elif k == "close":
-            self.timer.stop()
-            self.player.paused = True
-            self.player.stop()
-            self.player.hide()
-        elif k == "toggle":
-            self.player.toggle()
-        elif k == "play":
-            self.player.play_from(float(c["t"]))
-        elif k == "pause":
-            if not self.player.paused:
-                self.player.toggle()
-        elif k == "seek":
-            self.player.seek(float(c["t"]))
-        elif k == "step":
-            self.player.step(int(c["k"]))
-        elif k == "view":
-            self.player.set_view(c.get("mode", "side"), float(c.get("alpha", 0.5)))
-        elif k == "tracks":  # the eye and the mute of the editor's tracks
-            self.tracks = c
-            self.player.set_tracks(c)
-        elif k == "model":  # the editor's changes, played before they are saved: a new player at the same point
-            old = self.player
-            d = {**old.d, "segments": c["segments"], "audio": c["audio"], "gap_gains": c.get("gap_gains", old.d.get("gap_gains", [])),
-                 "blank_ranges": c.get("blanks", old.d.get("blank_ranges", []))}
-            pos, paused, view = old.pos, old.paused, (old.picture.mode, old.picture.alpha)
-            pip = (old.picture.pip_w, old.picture.pip_dx, old.picture.pip_dy, old.picture.wipe)
-            geo = old.geometry()
-            old.stop()
-            old.setParent(None)
-            old.deleteLater()
-            self.player = EditorPlayer(d, old.source, old.target, old.keep_pitch, old.silent_gaps, self.key[-1], self.view)
-            self.key = (json.dumps(d, sort_keys=True),) + self.key[1:]
-            self.player.set_view(*view)
-            self.player.mute = old.mute
-            self.player.set_tracks(self.tracks)
-            p = self.player.picture
-            p.pip_w, p.pip_dx, p.pip_dy, p.wipe = pip
-            self.player.setGeometry(geo)
-            self.player.show()
-            self.player.raise_()
-            self.player.paused = paused
-            self.player.start(pos)
-        if self.timer.isActive():
-            _pace(self.timer, self.player)  # at once: a play does not wait for the next quiet tick
-
-    def place(self, rect) -> None:
-        if not rect or self.player is None:
-            return
-        z = self.view.zoomFactor()
-        x, y, w, h = (int(round(v * z)) for v in rect)
-        self.player.setGeometry(x, y, max(10, w), max(10, h))
-        self.player.raise_()
-
-    def open_qt(self, c: dict) -> None:
-        from ..ui import i18n, theme
-        from ..ui.editor import EditorWindow
-        from .server import analysis_model
-
-        w = self.qt_window
-        if w is not None and w.isVisible():
-            w.raise_()
-            w.activateWindow()
-            return
-        i18n.set_language(c.get("lang", "en"))
-        data = analysis_model(c["analysis_path"], c["target"], c["source"])
-        if not data.get("ok"):
-            return
-        self.preview.close()  # one sound at a time
-        if self.player is not None and self.player.isVisible():
-            self.command({"cmd": "close"})
-        w = EditorWindow(data, c["keep_pitch"], c["silent_gaps"])
-        w.setStyleSheet(theme.STYLE)  # only this window: the page keeps its look
-        w.setAttribute(Qt.WA_DeleteOnClose)
-        w.saved.connect(self._qt_saved)
-        w.destroyed.connect(lambda *_: setattr(self, "qt_window", None))
-        self.qt_window = w
-        w.show()
-        w.raise_()
-        w.activateWindow()
-
-    def _qt_saved(self) -> None:
-        self.qt_saves += 1
-
-    def status(self) -> dict:
-        p = self.player
-        qt = {"gain": self.gain_result, "qt_saves": self.qt_saves, "qt_open": self.qt_window is not None}
-        if p is None or not p.isVisible():
-            return {"open": False, **qt}
-        return {"open": True, **p.status(), **qt}
-
-
-class QtPreview(QObject):
-    """What the launcher server calls for the preview (play, jump, status), from its own threads: the
-    window itself is only touched in the window thread, through signals."""
-
-    _open = Signal(dict, str, str, float, bool, bool, str)
-    _jump = Signal(float)
-    _editor = Signal(dict)
-
-    def __init__(self, window: PreviewWindow, editor: EditorHost):
-        super().__init__()
-        self.window, self.editor_host = window, editor
-        self._editor.connect(editor.command, Qt.QueuedConnection)
-        self.lock = threading.Lock()
-        self._open.connect(window.open, Qt.QueuedConnection)
-        self._jump.connect(lambda delta: window.player and window.player.seek(window.player.now() + delta), Qt.QueuedConnection)
-
-    def play(self, source: str, target: str, analysis: str, t: float, pitch: str = "keep", silent_gaps: bool = False,
-             language: str = "en", find_analysis=None) -> dict:  # fmt: skip
-        found = find_analysis(analysis, target, source) if find_analysis else {"ok": bool(analysis), "path": analysis}
-        if not found.get("ok"):
-            return {"ok": False, "error": "There is no analysis for these videos yet."}
-        d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
-        source = source if source and Path(source).is_file() else d["source"]["path"]
-        target = target if target and Path(target).is_file() else d["target"]["path"]
-        self._open.emit(d, source, target, float(max(0.0, t)), pitch == "keep", bool(silent_gaps), language)
-        return {"ok": True, "start": t}
-
-    def jump(self, delta: float) -> dict:
-        if not self.window.running():
-            return {"ok": False}
-        self._jump.emit(float(delta))
-        return {"ok": True}
-
-    def editor(self, c: dict, find_analysis=None) -> dict:
-        """A command of the editor's viewer (open, close, rect, toggle, play, pause, seek, step, view)."""
-        if c.get("cmd") in ("open", "qtopen"):
-            target = c.get("target", "")
-            found = find_analysis(c.get("analysis", ""), target, c.get("source", "")) if find_analysis else {"ok": False}
-            if not found.get("ok"):
-                return {"ok": False, "error": "There is no analysis for these videos yet."}
-            d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
-            source = c.get("source", "")
-            c = {**c, "d": d,
-                 "source": source if source and Path(source).is_file() else d["source"]["path"],
-                 "target": target if target and Path(target).is_file() else d["target"]["path"],
-                 "keep_pitch": c.get("pitch", "keep") == "keep", "silent_gaps": bool(c.get("silent_gaps")),
-                 "lang": c.get("lang", "en"), "analysis_path": found["path"]}  # fmt: skip
-        self._editor.emit(c)
-        return {"ok": True}
-
-    def editor_status(self) -> dict:
-        return self.editor_host.status()
-
-    def status(self) -> dict:
-        running = self.window.running()
-        return {"running": running, "pos": self.window.player.pos if running else None}
-
-
-class Page(QWebEnginePage):
-    """Links to other sites open in the system browser, not inside the program."""
-
-    def __init__(self, home: str, parent=None):
-        super().__init__(parent)
-        self.home = home
-
-    def javaScriptConsoleMessage(self, level, message, line, source):  # errors of the page go to the log
-        if level != QWebEnginePage.JavaScriptConsoleMessageLevel.InfoMessageLevel or message.startswith("[shotsync]"):
-            print(f"[page] {message} ({Path(source).name}:{line})", flush=True)
-
-    def acceptNavigationRequest(self, url, kind, main_frame):
-        if not url.toString().startswith(self.home):
-            QDesktopServices.openUrl(url)
-            return False
-        return super().acceptNavigationRequest(url, kind, main_frame)
-
-    def createWindow(self, _kind):  # target="_blank": the system browser too
-        page = Page(self.home, self)
-        page.urlChanged.connect(lambda u: (QDesktopServices.openUrl(u), page.deleteLater()))
-        return page
-
-
-def run(url: str, set_preview) -> int:
-    """Opens the program window on the launcher page; set_preview(obj) makes the server use the preview
-    window. Returns when the window is closed."""
-    if os.name == "nt":  # its own entry in the taskbar, with its icon (not grouped with Python's)
-        try:
-            import ctypes
-
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ShotSync.ShotSync")
-        except (AttributeError, OSError):
-            pass
-    app = QApplication.instance() or QApplication([])
-    app.setApplicationName("ShotSync")
-    static = Path(__file__).parent / "static"
-    icon = static / ("icon.ico" if os.name == "nt" else "icon.png")
-    if icon.is_file():
-        app.setWindowIcon(QIcon(str(icon)))  # every window of the program: main, preview, editor
-    win = QMainWindow()
-    win.setWindowTitle("ShotSync")
-    win.setStyleSheet("QMainWindow { background:#15171b; }")
-    view = QWebEngineView()
-    view.setPage(Page(url, view))
-    view.setUrl(QUrl(url))
-    win.setCentralWidget(view)
-    preview = PreviewWindow(win)
-    editor = EditorHost(view, preview)
-    set_preview(QtPreview(preview, editor))
-    win.resize(1500, 950)
-    win.showMaximized()
-    code = app.exec()
-    for p in (preview.player, editor.player):
-        if p is not None:
-            p.stop()
-    return code

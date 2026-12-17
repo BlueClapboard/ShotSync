@@ -1,6 +1,6 @@
 """The long jobs of the window (the analysis, the exports, installing the CUDA component), started from the
-Qt interface without the local server: the same program run the same way as the web page runs it
-(launcher/server.py: start_job, /api/run, /api/cancel), so its results are the same.
+window: the program run in its own process with the options of the window (as the former web page ran it,
+so the results are the same).
 
 The program runs in its own process; its output arrives line by line (a progress bar redrawn with \\r
 replaces its last line) and the "@@EVENT {json}" lines (what the analysis has found so far, for the sync

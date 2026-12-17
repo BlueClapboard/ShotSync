@@ -1,4 +1,4 @@
-"""The look of the Qt interface: the same colours, sizes and type as the web page (style.css, editor.js),
+"""The look of the Qt interface: the same colours, sizes and type as the former web page (style.css, editor.js),
 in one place, as a palette of named colours and a Qt style sheet for the whole window."""
 
 from __future__ import annotations

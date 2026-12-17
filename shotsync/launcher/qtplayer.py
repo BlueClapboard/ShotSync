@@ -9,7 +9,7 @@ folder, while it plays):
   cover the film) and sends the samples through another pipe;
 - the sound is the clock: each frame is shown when the sound reaches its time.
 
-Under the picture, the two lanes of the Sync panel of the page (picture and audio), with the playhead:
+Under the picture, the two lanes of the Sync panel of the analysis view (picture and audio), with the playhead:
 clicking or dragging on them moves the playback. The preview does not do the fine work of the export
 (loudness of the target audio in each gap, joins moved to the quietest point, crossfades): it is for
 checking the sync.
@@ -42,7 +42,7 @@ CHUNK = BYTES_PER_SECOND // 25
 METER_BLOCK = SR // 50  # the level meters: the loudest point of every 20 ms of each channel
 HIDDEN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW: no console window for ffmpeg on Windows
 
-# the colours of the page (launcher/static/style.css)
+# the colours of the program (ui/theme.py)
 COLORS = {"ok": "#3b7a57", "image": "#8a5cc4", "unverified": "#ef5a52", "targetaudio": "#2c5d8f",
           "srcaudio": "#2a4a3a", "diff": "#f0c93a"}  # fmt: skip
 STYLE = """
@@ -86,7 +86,7 @@ def tc(t: float) -> str:
 
 
 def sync_lanes(d: dict, T) -> tuple:
-    """The analysis as the Sync panel of the page draws it (the same rules as renderTimeline in app.js):
+    """The analysis as the Sync panel of the analysis view draws it (the same rules as ui/syncmodel.py):
     (duration, picture bars, audio bars), each bar (start, end, colour class, text)."""
     fps = float(d["target"]["fps"])
     D = d["target"]["frames"] / fps
@@ -202,7 +202,7 @@ class Picture(QWidget):
 
 class Player(QWidget):
     """Picture, Sync lanes and controls. Its position (pos) and whether it is open (running) are read by
-    the launcher server for the playhead of the page."""
+    the analysis view for the playhead of the sync bar."""
 
     def __init__(self, d: dict, source: str, target: str, keep_pitch: bool, silent_gaps: bool, language: str):
         super().__init__()

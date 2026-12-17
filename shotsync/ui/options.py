@@ -1,4 +1,4 @@
-"""The options of the analysis view, as the web page (static/app.js) handles them: where each one is shown,
+"""The options of the analysis view, as the former web page (app.js) handled them: where each one is shown,
 when it makes sense, its value, the subtitles chosen for each output and the command that runs the program.
 Only logic, no widgets: ui/analysis.py draws it; tests/test_options.py checks it against app.js."""
 
@@ -261,14 +261,14 @@ def file_name(p: str) -> str:
 
 
 class Options:
-    """The values of the options (V of the page), read from the program's own parser (server.program_options)."""
+    """The values of the options (V of the page), read from the program's own parser (backend.program_options)."""
 
     def __init__(self, options: list):
         self.opts = {o["dest"]: o for o in options}
         self.order = [o["dest"] for o in options]
         self.V = {d: initial_value(o) for d, o in self.opts.items()}
         self.V["subs_off"] = {"mkv": [], "srt": []}
-        self.info = {"source": None, "target": None}  # what server.probe read of each video
+        self.info = {"source": None, "target": None}  # what backend.probe read of each video
         self.has_analysis = False
         self.auto_project = None
 
