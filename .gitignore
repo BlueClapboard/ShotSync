@@ -12,3 +12,4 @@ tools/
 *.signatures*.npz
 *.measure_audio.npz
 *.analysis.json
+addons/

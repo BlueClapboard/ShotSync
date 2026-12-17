@@ -287,6 +287,10 @@ def _decode_with_resume(path: Path, cmd: list, size: int, height: int, fps: floa
         pos = len(read_count)
         c = list(cmd)
         if single_thread:
+            for opt in ("-threads", "-filter_threads"):  # the thread limit of video.hwdec, replaced by 1
+                while opt in c[: c.index("-i")]:
+                    k = c.index(opt)
+                    del c[k : k + 2]
             i = c.index("-i") + 2  # after "-i path" (the graphics card options, video.hwdec, come before it)
             c = c[:3] + ["-threads", "1"] + c[3:i] + ["-threads", "1", "-filter_threads", "1"] + c[i:]
         begin = max(0, pos - RESUME_OVERLAP)

@@ -20,3 +20,13 @@ def _use_bundled_ffmpeg() -> None:
 
 
 _use_bundled_ffmpeg()
+
+
+def _early_resources() -> None:
+    """The processor thread limit for the numeric libraries, before numpy is loaded (resources)."""
+    from . import resources
+
+    resources.early()
+
+
+_early_resources()

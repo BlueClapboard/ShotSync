@@ -12,6 +12,7 @@ from .. import events, state
 from ..i18n import _t
 from ..log import log
 from ..cpuuse import section
+from ..resources import threads
 from ..cuda import gpu, host, on_card
 from ..utils import CUT_THRESHOLD
 from .hwdec import hw, native
@@ -85,7 +86,7 @@ def _hires_decode(v: Video, f0: int, count: int) -> list:
     # ffmpeg gives the frames that start at the time asked or later: half a frame before frame f0 so that the
     # first one is f0 itself (asking for its middle gave f0 + 1); setpts: one output frame per decoded frame
     t = max(0.0, (f0 - 0.5) / v.fps)
-    cmd = ["ffmpeg", "-v", "error", *hw(), "-ss", f"{t:.4f}", "-i", str(v.path), "-frames:v", str(count), "-vf",
+    cmd = ["ffmpeg", "-v", "error", *hw(hires_workers()), "-ss", f"{t:.4f}", "-i", str(v.path), "-frames:v", str(count), "-vf",
            native(v.path) + f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={HIRES_WIDTH}:-2:flags=area",
            "-f", "image2pipe", "-vcodec", "pgm", "-"]  # fmt: skip
     with section(_t("high-resolution frames (sum of the readings)")):
@@ -112,7 +113,9 @@ def _hires_decode(v: Video, f0: int, count: int) -> list:
     return out
 
 
-HIRES_WORKERS = max(1, min(8, (os.cpu_count() or 2) // 2))  # ffmpeg reads at the same time
+def hires_workers() -> int:
+    """ffmpeg reads at the same time: up to 8, within the thread limit (resources)."""
+    return max(1, min(8, threads()))
 _WANTED = None  # while collecting (see _prefetched): (video, frame) of the high-resolution frames asked for
 
 
@@ -124,7 +127,7 @@ def _prefetched(fn, *args):
     they are read, so the result is identical; only the waiting changes: one ffmpeg after another becomes
     several at once."""
     global _WANTED
-    if HIRES_WORKERS > 1 and _WANTED is None:
+    if hires_workers() > 1 and _WANTED is None:
         _WANTED = []
         try:
             result = fn(*args)
@@ -153,7 +156,7 @@ def _hires_prefetch(wanted: list) -> None:
     runs = runs[: max(1, HIRES_KEEP // HIRES_RUN // 2)]  # never more than fits in memory
     if len(runs) < 2:
         return  # nothing to gain: it is read when needed, as always
-    with ThreadPoolExecutor(HIRES_WORKERS) as pool:
+    with ThreadPoolExecutor(hires_workers()) as pool:
         results = list(pool.map(lambda r: _hires_decode(*r), runs))
     for (v, f0, count), frames in zip(runs, results):
         _hires_store(v, f0, count, frames)
@@ -263,7 +266,7 @@ def _small_frames(v: Video, frames) -> dict:
             for img in imgs
         ], f1 - f0 + 1
 
-    with ThreadPoolExecutor(HIRES_WORKERS) as pool:
+    with ThreadPoolExecutor(hires_workers()) as pool:
         for f0, imgs, count in pool.map(read, runs):
             for k in range(count):
                 _SMALL[(key, f0 + k)] = imgs[k] if k < len(imgs) else None

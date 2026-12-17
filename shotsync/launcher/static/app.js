@@ -17,11 +17,13 @@ const TABS=[
   ['Audio sync', ['waveform_sync','correct_drift','splice_max','splice_search']],
   ['Audio building', ['silent_gaps','target_fade','crossfade']],
   ['Reports', ['csv','snapshots']],
+  ['Performance', ['hw_decode','gpu_compute','threads','priority']],
 ];
 // what goes into the analysis is chosen on the video cards; the export windows only have how to save it
 const ON_CARDS=['source','target','source_track','target_track','external_subs_only','sub','target_sub','pitch'];  // + pitch: under the Export title
 const HIDDEN=['analysis_only','subs'];   // analysis_only: the Analyse button; subs: implied by any subtitle output
-const LABELS={source:'Source version',target:'Target version',source_track:'Source audio track',target_track:'Target audio track',
+const LABELS={hw_decode:'Hardware decoding',gpu_compute:'GPU calculations (CUDA)',threads:'Processor threads',priority:'Analysis priority',
+  source:'Source version',target:'Target version',source_track:'Source audio track',target_track:'Target audio track',
   audio_language:'Source audio language',analysis:'Use a saved analysis (do not analyse)',
   framing:'Framing',speed:'Speed',ivtc:'Remove telecine (IVTC)',analog:'Analogue source',no_unverified:'Target audio in the unverified ranges',
   waveform_sync:'Sync the audio by waveform',correct_drift:'Correct slow drift',
@@ -40,6 +42,8 @@ const CONTAINERS={auto:'Automatic (MP4 for H.264/HEVC, MPG for MPEG-2, MOV other
   ts:'TS (MPEG-TS)',mpg:'MPG (MPEG-1/2 only)',webm:'WebM (VP8/VP9/AV1 only)'};
 const PROJECT_FORMATS={fcp7xml:'FCP7 XML (Premiere Pro, DaVinci Resolve)',fcpxml:'FCPXML (Final Cut Pro, DaVinci Resolve)',otio:'OTIO · OpenTimelineIO (DaVinci Resolve and others)',aaf:'AAF (Avid, Pro Tools, Premiere Pro, DaVinci Resolve)'};
 const CHOICE_NAMES={
+  hw_decode:{auto:'Automatic',off:'Off (processor)'}, gpu_compute:{auto:'Automatic',off:'Off (processor)'},
+  priority:{low:'Low (the computer keeps responding)',normal:'Normal'},
   pitch:{keep:'With pitch correction', speed:'Without pitch correction'},
   project_source_video:VIDEO_MODES, project_target_video:VIDEO_MODES,
   project_source_container:CONTAINERS, project_target_container:CONTAINERS,
@@ -129,6 +133,9 @@ function renderControl(d){
     h=`<div class="line"><input type="text" data-d="${d}" value="${esc(v)}" placeholder="${T('video path')}">${pick}</div>`;
   } else if(c==='bool'){
     h=`<label class="line"><input type="checkbox" data-d="${d}" ${v?'checked':''}> ${T('enable')}</label>`;
+  } else if(d==='threads'){   // 0: automatic (half of the logical processors of this computer)
+    const max=Math.max(SYS.processors||1, +v||0);
+    h=`<div class="line"><input type="range" min="0" max="${max}" step="1" data-d="threads" value="${esc(v)}" style="flex:1" aria-label="${esc(T(LABELS[d]))}"><span id="threads_out" class="threads-out">${esc(threadsText(v))}</span></div>`;
   } else if(c==='value'){
     const changed = String(v)!==String(o.default);
     let input;
@@ -259,7 +266,7 @@ function renderTabs(){
   $('tabs').innerHTML=names.map((n,i)=>{
     const dot=tabOptions(i).some(d=>OPTS[d] && isUsed(d));
     return `<button role="tab" data-tab="${i}" class="${i===TAB?'sel':''}" aria-selected="${i===TAB}">${esc(T(n))}${dot?'<span class="dot"></span>':''}</button>`; }).join('');
-  $('tab-body').innerHTML=tabOptions(TAB).filter(d=>OPTS[d]).map(rowHTML).join('');
+  $('tab-body').innerHTML=(TABS[TAB]&&TABS[TAB][0]==='Performance'?systemHTML():'')+tabOptions(TAB).filter(d=>OPTS[d]).map(rowHTML).join('');
   for(const d of tabOptions(TAB)) renderControl(d);
   refresh();
 }
@@ -541,7 +548,55 @@ function refresh(){
   $('advanced-dot').hidden=!advancedChanged();
   save();
 }
-function save(){ try{ localStorage.setItem('shotsync', JSON.stringify(V)); }catch(e){} }
+function save(){ try{ localStorage.setItem('shotsync', JSON.stringify(V)); }catch(e){} sendPerformance(); }
+// --- Performance: what this computer has, and the settings for what the window itself decodes (preview, editor)
+let SYS={processors:0, auto_threads:0, gpus:[], decoders:[], cuda:null, ready:false}, PERF_SENT='';
+function threadsText(v){ v=+v||0; return v>0 ? String(v) : T('Automatic ({0})', SYS.auto_threads||'…'); }
+function sendPerformance(){
+  if(!('hw_decode' in V)) return;
+  const b=JSON.stringify({hw_decode:V.hw_decode, threads:V.threads}); if(b===PERF_SENT) return; PERF_SENT=b;
+  fetch('/api/performance',{method:'POST',body:b}).catch(()=>{});
+}
+function systemHTML(){
+  const hw=(SYS.decoders||[]).filter(x=>!['vulkan','opencl'].includes(x));
+  const cuda = SYS.cuda===null ? T('checking…') : (SYS.cuda ? T('available ({0})', SYS.cuda) : T('not available (needs an NVIDIA card and CuPy)'));
+  const rows=[[T('Graphics card'), (SYS.gpus||[]).join(' · ')||(SYS.ready?T('not found'):T('checking…'))],
+    [T('Hardware decoders'), hw.join(', ')||(SYS.ready?T('none'):T('checking…'))],
+    [T('CUDA calculations'), cuda],
+    [T('Logical processors'), `${SYS.processors||'…'} · ${T('automatic: {0} threads', SYS.auto_threads||'…')}`]];
+  let addon='';   // the optional CUDA component (only offered with an NVIDIA card on Windows or Linux)
+  if(SYS.ready && SYS.cuda_addon) addon=`<div class="addon"><span>${esc(T('CUDA component installed in the program folder.'))}</span><button data-cuda="remove">${esc(T('Remove'))}</button></div>`;
+  else if(SYS.ready && SYS.cuda_offer && !SYS.cuda) addon=`<div class="addon"><span>${esc(T('Optional component for NVIDIA cards: measures the audio and compares the signatures on the graphics card. Download of about 1.3 GB.'))}</span><button data-cuda="install">${esc(T('Install CUDA acceleration'))}</button></div>`;
+  return `<div class="sysinfo">${rows.map(r=>`<div><span>${esc(r[0])}</span><span>${esc(r[1])}</span></div>`).join('')}${addon}</div>`;
+}
+let CUDA_JOB=false;
+// confirmation in the program's own dialog: resolves true (confirm button) or false (Cancel, Escape, outside)
+function confirmDialog(title, text, okLabel){
+  return new Promise(resolve=>{
+    const w=$('confirm-window'), ok=$('confirm-ok'), cancel=$('confirm-cancel');
+    $('confirm-title').textContent=title; $('confirm-text').textContent=text; ok.textContent=okLabel; cancel.textContent=T('Cancel');
+    const done=v=>{ w.hidden=true; ok.onclick=cancel.onclick=w.onclick=null; document.removeEventListener('keydown', key, true); resolve(v); };
+    const key=e=>{ if(e.key==='Escape'){ e.stopPropagation(); e.preventDefault(); done(false); } else if(e.key==='Enter'){ e.stopPropagation(); e.preventDefault(); done(true); } };
+    ok.onclick=()=>done(true); cancel.onclick=()=>done(false); w.onclick=e=>{ if(e.target===w) done(false); };
+    document.addEventListener('keydown', key, true);
+    w.hidden=false; ok.focus();
+  });
+}
+async function cudaComponent(action){
+  const ask = action==='install'
+    ? [T('Install CUDA acceleration'), T('ShotSync will download CuPy and the NVIDIA CUDA libraries (about 1.3 GB, 2.5 GB once installed) into the program folder. The progress is shown in the log.'), T('Download and install')]
+    : [T('Remove the CUDA component'), T('The CUDA component will be deleted from the program folder. The calculations will be done on the processor.'), T('Remove')];
+  if(!await confirmDialog(...ask)) return;
+  const j=await (await fetch('/api/cuda',{method:'POST',body:JSON.stringify({action, lang:LANG})})).json();
+  if(!j.ok) return toast(j.error||T('Could not run'), 5000);
+  if(action==='install'){ CUDA_JOB=true; lines=[]; since=0; eventsSince=0; $('log').textContent=''; startPolling(); toast(T('Installing the CUDA component… The progress is in the log.'), 6000); }
+  else loadSystem(true);
+}
+async function loadSystem(refresh){
+  try{ SYS=await (await fetch('/api/system'+(refresh?'?refresh=1':''))).json(); }catch(e){ return; }
+  if($('drawer').hidden===false) renderTabs();
+  if(!SYS.ready) setTimeout(loadSystem, 1500);
+}
 function loadSaved(){
   let g=null;
   try{ g=JSON.parse(localStorage.getItem('shotsync')||'null');
@@ -624,6 +679,7 @@ document.addEventListener('input', e=>{
     refresh(); return; }
   const d=t.dataset.d; if(!d) return;
   if(t.type==='checkbox') V[d]=t.checked; else setValue(d, t.value);
+  if(d==='threads' && $('threads_out')) $('threads_out').textContent=threadsText(V[d]);
   if(t.tagName==='SELECT' || t.type==='checkbox'){ renderControl(d); if(EXPORTS.some(x=>x.opts.includes(d))) renderExports(); if($('drawer').hidden===false) renderTabs(); }
   if(d==='project_format') updateProjectPath();
   refresh();
@@ -643,6 +699,7 @@ document.addEventListener('click', async e=>{
   else if(t.dataset.remove){ V[t.dataset.remove].splice(+t.dataset.i,1); renderControl(t.dataset.remove); renderExports(); refresh(); }
   else if(t.dataset.pick){ await choose(t.dataset.pick); }
   else if(t.dataset.tab){ TAB=+t.dataset.tab; renderTabs(); }
+  else if(t.dataset.cuda){ await cudaComponent(t.dataset.cuda); }
   else if(t.dataset.see){ showFrames(+t.dataset.see); }
   else if(t.dataset.hear){ MARK=+t.dataset.hear; renderMarks(); play(MARK); }
 });
@@ -816,6 +873,7 @@ async function poll(){
     clearInterval(poller); running=false; MODEL.live=false; $('cancel').disabled=true;
     if(j.code===0) setStatus(T('Finished'),'ok'); else setStatus(T('Finished with an error (code {0})', j.code),'bad');
     renderTimeline();
+    if(CUDA_JOB){ CUDA_JOB=false; toast(T(j.code===0?'CUDA component installed.':'The CUDA component could not be installed: see the log.'), 6000); loadSystem(true); return; }
     await checkAnalysis();
   }
 }
@@ -936,6 +994,7 @@ $('options-window').addEventListener('click', e=>{ if(e.target===$('options-wind
   for(const o of j.options){ OPTS[o.dest]=o; ORDER.push(o.dest); V[o.dest]=initialValue(o); }
   V.subs_off={mkv:[], srt:[]};
   loadSaved();
+  loadSystem();
   renderAll();
   updateProjectPath();
   if(V.source) videoInfo('source');

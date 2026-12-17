@@ -84,6 +84,22 @@ The portable versions need nothing else. To run the code directly instead:
 If a folder `tools/` exists next to `shotsync/` (as in the portable versions), the programs inside it are
 used before the ones in the `PATH`.
 
+### Performance and the graphics card
+
+*Advanced settings → Performance* sets how ShotSync uses the computer (the same options exist on the command
+line: `--hw-decode`, `--gpu-compute`, `--threads`, `--priority`):
+
+- **Hardware decoding** (automatic by default): long runs of video (the analysis, playback) are decoded by the
+  graphics card's video decoder when it supports the format (NVIDIA, AMD, Intel, Apple), otherwise by the
+  processor. The frames are identical either way, so the analysis does not depend on the computer.
+- **GPU calculations (CUDA)**: the audio measurement and the signature search run on an NVIDIA card when the
+  optional CUDA component is installed. It is not in the zips (more than 1 GB, and only for NVIDIA): on
+  Windows and Linux with an NVIDIA card, the Performance tab offers to download it into the program folder
+  (`addons/cuda`, CuPy with NVIDIA's CUDA libraries). From the source code: `pip install "cupy-cuda12x[ctk]"`.
+- **Processor threads**: the most threads the analysis uses at the same time (automatic: half of the logical
+  processors).
+- **Analysis priority**: low by default, so the computer keeps responding while it analyses.
+
 The AAF export uses [pyaaf2](https://github.com/markreidvfx/pyaaf2) (MIT license), bundled in
 `shotsync/vendor/aaf2`.
 

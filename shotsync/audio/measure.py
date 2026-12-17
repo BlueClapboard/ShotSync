@@ -140,7 +140,9 @@ def _measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_
             return out
         except Exception as e:  # noqa: BLE001 - out of card memory, driver...: the processor
             log.info(_t("\n  (graphics card measurement failed: {0}; using the processor)").format(e))
-    cores = (os.cpu_count() or 1) if PARALLEL else 1
+    from ..resources import threads
+
+    cores = threads() if PARALLEL else 1  # within the thread limit (resources)
     if cores > 1 and total > 200:
         try:
             from concurrent.futures import ProcessPoolExecutor

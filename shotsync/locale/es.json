@@ -377,9 +377,15 @@
  "    {0}: {1}, processor {2}": "    {0}: {1}, procesador {2}",
  "signatures from the frames": "firmas de los fotogramas",
  "comparing the signatures (coarse map)": "comparar las firmas (mapa general)",
- "  graphics card: video decoding {0}, calculations {1}": "  tarjeta gráfica: decodificación de vídeo {0}, cálculos {1}",
- "on (if ffmpeg can)": "activada (si ffmpeg puede)",
  "off": "desactivada",
  "on (CuPy)": "activados (CuPy)",
- "off (CuPy is not installed)": "desactivados (CuPy no está instalado)"
+ "hardware video decoding: auto (the graphics card when it supports the format, default) or off (the processor)": "decodificación de vídeo por hardware: auto (la tarjeta gráfica cuando admite el formato, por defecto) u off (el procesador)",
+ "GPU calculations (CUDA, NVIDIA with CuPy): auto (when available, default) or off": "cálculos en la GPU (CUDA, NVIDIA con CuPy): auto (cuando estén disponibles, por defecto) u off",
+ "most processor threads used at the same time (0: automatic, half of the logical processors)": "máximo de hilos del procesador usados a la vez (0: automático, la mitad de los procesadores lógicos)",
+ "priority of the analysis: low (the computer keeps responding, default) or normal": "prioridad del análisis: low (baja, el equipo sigue respondiendo, por defecto) o normal",
+ "  performance: hardware decoding {0}, GPU calculations {1}, {2} processor threads, {3} priority": "  rendimiento: decodificación por hardware {0}, cálculos en la GPU {1}, {2} hilos del procesador, prioridad {3}",
+ "automatic": "automática",
+ "not available": "no disponibles",
+ "low": "baja",
+ "normal": "normal"
 }

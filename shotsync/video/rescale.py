@@ -24,7 +24,7 @@ from .. import state
 from ..i18n import _t
 from ..cpuuse import section
 from ..log import log
-from .alignment import FADE_STEP, TRANSITION_CLEAR_MISMATCH, TRANSITION_MIN_CONTRAST, _hires_similarity, _mostly_black
+from .alignment import FADE_STEP, TRANSITION_CLEAR_MISMATCH, TRANSITION_MIN_CONTRAST, _hires_similarity, _mostly_black, hires_workers
 from .hwdec import hw, native
 from .reader import Video
 from .segments import _active, _detail_signature
@@ -47,7 +47,7 @@ class _Frames:
         if count <= 0 or getattr(v, "ivtc", False) or not hasattr(v, "trim"):
             return
         # half a frame before f0: ffmpeg gives the frames that start at that time or later (see _hires_read)
-        cmd = ["ffmpeg", "-v", "error", *hw(), "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
+        cmd = ["ffmpeg", "-v", "error", *hw(hires_workers()), "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
                "0:v:0", "-an", "-sn", "-frames:v", str(count), "-vf",
                native(v.path) + f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={WIDTH}:-2:flags=area",
                "-f", "rawvideo", "-"]  # fmt: skip
@@ -276,7 +276,7 @@ def extend_segments(segments: list, source: Video, target: Video, ratio: float) 
         return segments
     from concurrent.futures import ThreadPoolExecutor
 
-    from .alignment import HIRES_WORKERS
+
 
     segs = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
     gaps = range(len(segs) + 1)
@@ -291,7 +291,7 @@ def extend_segments(segments: list, source: Video, target: Video, ratio: float) 
     small = [k for k in gaps if size[k] <= GAP_PARALLEL_MAX]
     big = [k for k in gaps if size[k] > GAP_PARALLEL_MAX]  # one at a time: their frames take more memory
     work = lambda k: _extend_gap(k, segs, source, target, ratio, mid)  # noqa: E731
-    with ThreadPoolExecutor(HIRES_WORKERS) as pool:
+    with ThreadPoolExecutor(hires_workers()) as pool:
         results = list(pool.map(work, small))
     results += [work(k) for k in big]
     added, trimmed = sum(r[0] for r in results), sum(r[1] for r in results)

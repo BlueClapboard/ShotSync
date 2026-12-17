@@ -365,6 +365,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--mkvmerge", help=_t("path to mkvmerge if it is not in the PATH"))
     p.add_argument(
+        "--hw-decode",
+        choices=["auto", "off"],
+        default="auto",
+        help=_t("hardware video decoding: auto (the graphics card when it supports the format, default) or off (the processor)"),
+    )
+    p.add_argument(
+        "--gpu-compute",
+        choices=["auto", "off"],
+        default="auto",
+        help=_t("GPU calculations (CUDA, NVIDIA with CuPy): auto (when available, default) or off"),
+    )
+    p.add_argument(
+        "--threads",
+        type=int,
+        default=0,
+        help=_t("most processor threads used at the same time (0: automatic, half of the logical processors)"),
+    )
+    p.add_argument(
+        "--priority",
+        choices=["low", "normal"],
+        default="low",
+        help=_t("priority of the analysis: low (the computer keeps responding, default) or normal"),
+    )
+    p.add_argument(
         "--bits",
         type=int,
         choices=[16, 24],

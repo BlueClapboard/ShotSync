@@ -16,6 +16,7 @@ import importlib
 import json
 import mimetypes
 import os
+import platform
 import re
 import shutil
 import socket
@@ -354,6 +355,99 @@ def start_job(cmd: list, cwd: str | None) -> bool:
 
     threading.Thread(target=run, daemon=True).start()
     return True
+
+
+SYSTEM: dict = {}
+
+
+def set_performance(body: dict) -> None:
+    """The Performance settings of the page for what the window itself decodes (preview and editor): hardware
+    decoding and the processor thread limit (resources). The analysis gets them as its options."""
+    from .. import resources
+
+    os.environ[resources.DECODE] = "off" if body.get("hw_decode") == "off" else "auto"
+    try:
+        os.environ[resources.THREADS] = str(max(0, int(body.get("threads") or 0)))
+    except (TypeError, ValueError):
+        os.environ[resources.THREADS] = "0"
+
+
+def system_info() -> dict:
+    """What the Performance settings can use on this computer: logical processors, the graphics card(s), the
+    hardware decoders of ffmpeg and whether CUDA calculations (CuPy) work. Found once, in the background (the
+    first answers carry what is known so far)."""
+    from .. import resources
+
+    if not SYSTEM:
+        SYSTEM.update(processors=resources.logical_processors(), auto_threads=resources.auto_threads(),
+                      gpus=[], decoders=[], cuda=None, cuda_addon=False, cuda_offer=False, ready=False)  # fmt: skip
+        threading.Thread(target=_find_system, daemon=True).start()
+    return dict(SYSTEM)
+
+
+def _find_system() -> None:
+    hidden = {"creationflags": 0x08000000} if os.name == "nt" else {}
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-hwaccels"], capture_output=True, text=True, timeout=20, **hidden)
+        SYSTEM["decoders"] = [x.strip() for x in r.stdout.splitlines()[1:] if x.strip()]
+    except Exception:  # noqa: BLE001
+        pass
+    SYSTEM["gpus"] = _gpu_names(hidden)
+    try:  # CuPy in a separate process: loading CUDA in the window would take its memory for nothing
+        code = f"import sys; sys.path.insert(0, {str(ROOT_DIR)!r}); from shotsync.cuda import device_name; print(device_name())"
+        r = subprocess.run([console_python(), "-c", code], capture_output=True, text=True, timeout=120, **hidden)
+        SYSTEM["cuda"] = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
+    except Exception:  # noqa: BLE001
+        SYSTEM["cuda"] = ""
+    # the optional CUDA component (cuda): offered on Windows and Linux (x86-64) with an NVIDIA card
+    from .. import cuda
+
+    SYSTEM["cuda_addon"] = os.path.isdir(cuda.ADDON)
+    SYSTEM["cuda_offer"] = (
+        sys.platform in ("win32", "linux")
+        and platform.machine().lower() in ("amd64", "x86_64")
+        and any("nvidia" in g.lower() for g in SYSTEM["gpus"])
+    )
+    SYSTEM["ready"] = True
+
+
+def cuda_component(action: str, language: str) -> dict:
+    """Installs ("install") or removes ("remove") the optional CUDA component in the program's folder. The
+    installation runs as a job: its progress goes to the log of the page."""
+    from .. import cuda
+
+    if JOB["running"]:
+        return {"ok": False, "error": tr("a process is already running", language)}
+    if action == "remove":
+        try:
+            shutil.rmtree(cuda.ADDON)
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        SYSTEM.clear()
+        return {"ok": True}
+    cmd = [console_python(), "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--upgrade",
+           "--target", cuda.ADDON, cuda.PACKAGE]  # fmt: skip
+    ok = start_job(cmd, str(ROOT_DIR))
+    if ok:
+        SYSTEM.clear()
+    return {"ok": ok, "error": None if ok else tr("a process is already running", language)}
+
+
+def _gpu_names(hidden: dict) -> list:
+    """Names of the graphics cards, as the system lists them."""
+    try:
+        if os.name == "nt":
+            r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                "(Get-CimInstance Win32_VideoController).Name"], capture_output=True, text=True, timeout=20, **hidden)  # fmt: skip
+        elif sys.platform == "darwin":
+            r = subprocess.run(["system_profiler", "SPDisplaysDataType"], capture_output=True, text=True, timeout=20)
+            return [x.split(":", 1)[1].strip() for x in r.stdout.splitlines() if "Chipset Model" in x]
+        else:
+            r = subprocess.run(["sh", "-c", "lspci | grep -Ei 'vga|3d|display'"], capture_output=True, text=True, timeout=20)
+            return [x.split(":", 2)[-1].strip() for x in r.stdout.splitlines() if x.strip()]
+        return [x.strip() for x in r.stdout.splitlines() if x.strip()]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def analysis_model(path: str, target: str, source: str = "") -> dict:
@@ -711,6 +805,10 @@ class Handler(BaseHTTPRequestHandler):
                         "python": console_python(),
                     }
                 )
+            elif u.path == "/api/system":
+                if q.get("refresh"):
+                    SYSTEM.clear()
+                self._json(system_info())
             elif u.path == "/api/program_texts":
                 # the translations of the program messages, for the progress labels the page shows
                 f = PACKAGE_DIR / "locale" / f"{language}.json"
@@ -806,6 +904,11 @@ class Handler(BaseHTTPRequestHandler):
                 cwd = str(Path(videos[-1]).parent) if videos else None
                 ok = start_job([console_python(), "-u", str(PACKAGE_DIR)] + args, cwd)
                 self._json({"ok": ok, "error": None if ok else tr("a process is already running", language)})
+            elif u.path == "/api/performance":
+                set_performance(body)
+                self._json({"ok": True})
+            elif u.path == "/api/cuda":
+                self._json(cuda_component(body.get("action", ""), language))
             elif u.path == "/api/play":
                 r = PREVIEW.play(
                     body.get("source", ""),

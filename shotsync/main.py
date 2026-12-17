@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import csv
 import subprocess
 import tempfile
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import events, state
+from . import events, resources, state
 from .analysis_store import analysis_path, find_saved, load_analysis, save_analysis
 from .audio.mixing import build_audio, quick_global_gain, splice_joins
 from .audio.sync import (
@@ -131,6 +132,7 @@ def _duration(seconds: float) -> str:
 def run() -> None:
     """One complete run: analysis (or a saved analysis) and the requested outputs."""
     args = build_parser().parse_args()
+    resources.configure(args)  # Performance settings: decoding, GPU, threads, priority
     state.run.target = Path(args.target)  # what is computed from the videos is kept in '<target>.shotsync'
     # no waveform: the audio is not measured; the source audio follows the picture offset
     args.no_audio = not args.waveform_sync
@@ -209,12 +211,13 @@ def run() -> None:
 
     log.info(_t("Reading videos..."))
     from .cuda import gpu
-    from .video.hwdec import hw
 
     log.info(
-        _t("  graphics card: video decoding {0}, calculations {1}").format(
-            _t("on (if ffmpeg can)") if hw() else _t("off"),
-            _t("on (CuPy)") if gpu() is not None else _t("off (CuPy is not installed)"),
+        _t("  performance: hardware decoding {0}, GPU calculations {1}, {2} processor threads, {3} priority").format(
+            _t("automatic") if resources.hw_decode() else _t("off"),
+            _t("on (CuPy)") if gpu() is not None else (_t("off") if not resources.gpu_compute() else _t("not available")),
+            resources.threads(),
+            _t("low") if os.environ.get(resources.PRIORITY) == "low" else _t("normal"),
         )
     )
     fa, fn = fps_of(args.source), fps_of(args.target)

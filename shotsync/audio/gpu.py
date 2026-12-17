@@ -10,6 +10,10 @@ import numpy as np
 
 from ..cuda import gpu  # noqa: F401 - used by measure.measure_windows
 
+# single precision: consumer graphics cards run double precision 32 to 64 times slower, and the offsets and
+# the chosen candidates come out the same (checked against the processor measurement)
+DTYPE = np.float32
+
 
 def _envelopes(x, xp, sr: int = 8000, jump: int = 80):
     """measure.envelope of each row of x (B, N)."""
@@ -91,8 +95,8 @@ def measure_windows_batched(x_src, x_dst, jobs, long: int, max_lag: int, sr: int
     std_ref = {}
     for i in range(0, len(pairs), batch):
         part = pairs[i : i + batch]
-        R = np.stack([x_dst[p : p + long] for _, _, _, p, _ in part]).astype(np.float64)
-        S = np.stack([x_src[q : q + long] for _, _, _, _, q in part]).astype(np.float64)
+        R = np.stack([x_dst[p : p + long] for _, _, _, p, _ in part]).astype(DTYPE)
+        S = np.stack([x_src[q : q + long] for _, _, _, _, q in part]).astype(DTYPE)
         sr_, ss_ = R.std(axis=1), S.std(axis=1)
         keep = (sr_ >= 1e-4) & (ss_ >= 1e-4)
         if keep.any():
