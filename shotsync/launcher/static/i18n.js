@@ -1,5 +1,6 @@
 // Spanish texts of the page (key: the English text used in app.js)
 const ES={
+ "The clips changed meanwhile: nothing was done.": "Los clips cambiaron mientras tanto: no se ha hecho nada.",
  "Audio gain…": "Ganancia de audio…",
  "Audio gain": "Ganancia de audio",
  "Set gain to:": "Definir ganancia a:",

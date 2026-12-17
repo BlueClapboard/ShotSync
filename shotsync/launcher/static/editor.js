@@ -965,6 +965,7 @@ function edPoll(){   // the position, the state and the meters of the viewer: 20
 async function edPollOnce(){
     let j={open:false};
     try{ j=await (await fetch('/api/editor')).json(); }catch(e){}
+    if(j.gain && ED.gainReq) edGainResult(j.gain);
     if(!j.open || !ED.on) return;
     ED.playing=j.playing;
     if(ED.loop && ED.inP!=null && ED.outP!=null){
@@ -1613,7 +1614,34 @@ function edRippleDelete(){
 // the Audio gain window (as in Premiere), for the selected source clips: set, adjust, normalize the highest
 // peak of all of them (the same change for all) or each one's peak; the peaks of the original audio, measured
 // when the window opens
-function edGainDialog(){
+// shown by the program (a window above the viewer, which a page cannot cover); this page's own window only
+// when the viewer is not there
+async function edGainDialog(){
+  const D=ED.data; if(!D || !ED.model) return;
+  if(edLocked('source')){ toast(T('The track is locked.')); return; }
+  const clips=edSelList().filter(q=>q.kind==='clip'); if(!clips.length) return;
+  const groups=clips.map(q=>edGroup(q.obj)), gains=groups.map(G=>+(G.frags[0].gain_db||0));
+  const w=ED.wave.source, k=w ? D.audio_speed/(w.speed||D.audio_speed) : 1, ranges=[], owner=[];
+  groups.forEach((G,i)=>{ for(const x of G.frags){ ranges.push([(x.start-x.A)*k, (x.end-x.A)*k]); owner.push(i); } });
+  let st={open:false}; try{ st=await (await fetch('/api/editor')).json(); }catch(e){}
+  if(!st.open){ edGainDialogPage(); return; }
+  const id=Date.now()+'-'+Math.random().toString(36).slice(2,7);
+  ED.gainReq={id, groups};
+  const text={title:T('Audio gain'), set:T('Set gain to:'), adjust:T('Adjust gain by:'), max:T('Normalize max peak to:'), all:T('Normalize all peaks to:'),
+    peak:T('Peak amplitude:'), calc:T('Calculating…'), ok:T('OK'), cancel:T('Cancel'), silence:T('silence'), nopeak:T('could not be measured'), comma:LANG==='es'};
+  edCmd({cmd:'gaindlg', id, gains, ranges, owner, source:V.source||D.source_path, target:V.target||D.target_path||'', text});
+}
+// what the program's window decided (read with the viewer's state)
+function edGainResult(r){
+  const q=ED.gainReq; if(!r || !q || r.id!==q.id) return;
+  ED.gainReq=null;
+  if(r.cancel || !r.gains) return;
+  if(!q.groups.every(G=>G.frags.every(x=>ED.model.audio.includes(x)))){ toast(T('The clips changed meanwhile: nothing was done.')); return; }
+  edDo(()=>{ q.groups.forEach((G,i)=>{ const v=r.gains[i]; for(const x of G.frags){ if(v) x.gain_db=v; else delete x.gain_db; x.edited=true; } }); });
+  if(r.clamped) toast(T('Some clips needed more than ±20 dB: they were left at the limit.'), 5000);
+  ED.tools=''; edInfo(); edDraw();
+}
+function edGainDialogPage(){
   const D=ED.data; if(!D || !ED.model) return;
   if(edLocked('source')){ toast(T('The track is locked.')); return; }
   const clips=edSelList().filter(q=>q.kind==='clip'); if(!clips.length) return;

@@ -16,7 +16,8 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QSizeGrip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QMainWindow, QPushButton, QRadioButton, QSizeGrip, QVBoxLayout, QWidget)
 
 from .qtplayer import Player
 
@@ -125,6 +126,145 @@ def _pace(timer: QTimer, player) -> None:
         timer.setInterval(want)
 
 
+GAIN_STYLE = """
+QDialog { background:#232323; }
+QLabel, QRadioButton { color:#dddddd; font-size:13px; }
+QRadioButton:disabled, QLabel:disabled { color:#777777; }
+QDoubleSpinBox { background:#111111; color:#ffffff; border:1px solid #555555; border-radius:4px; padding:3px 6px; min-width:64px; }
+QDoubleSpinBox:disabled { color:#666666; border-color:#3a3a3a; }
+QDoubleSpinBox:focus { border:2px solid #ffffff; }
+#note { color:#e0b050; font-size:12px; }
+#ok { background:#2d8ceb; color:#ffffff; border:0; border-radius:15px; padding:6px 22px; }
+#ok:hover { background:#4a9ef0; }
+#cancel { background:transparent; color:#dddddd; border:1px solid #666666; border-radius:15px; padding:6px 18px; }
+#cancel:hover { border-color:#999999; }
+"""
+
+
+class GainDialog(QDialog):
+    """The editor's Audio gain window (as in Premiere), a window of the program so that it is above the viewer:
+    set or adjust the gain of the selected source clips, or normalize the highest peak of all of them (the same
+    change for all) or each one's peak. The peaks of the original audio are measured when it opens."""
+
+    _peaks = Signal(list)
+
+    def __init__(self, parent, c: dict, done):
+        super().__init__(parent)
+        self.c, self.done_cb, self.peaks = c, done, None
+        tx = c.get("text", {})
+        self.tx = tx
+        self.setWindowTitle(tx.get("title", "Audio gain"))
+        self.setModal(True)
+        self.setStyleSheet(GAIN_STYLE)
+        self.gains = [float(g) for g in c.get("gains", [])]
+        grid, self.group, self.boxes, self.radios = QGridLayout(), QButtonGroup(self), {}, {}
+        same = all(g == self.gains[0] for g in self.gains) if self.gains else True
+        rows = (("set", tx.get("set", "Set gain to:"), self.gains[0] if same and self.gains else 0.0),
+                ("adjust", tx.get("adjust", "Adjust gain by:"), 0.0), ("max", tx.get("max", "Normalize max peak to:"), 0.0),
+                ("all", tx.get("all", "Normalize all peaks to:"), 0.0))  # fmt: skip
+        for n, (key, label, val) in enumerate(rows):
+            r, box = QRadioButton(label), QDoubleSpinBox()
+            box.setRange(-96.0, 96.0)
+            box.setDecimals(1)
+            box.setSingleStep(0.5)
+            box.setValue(val)
+            box.setButtonSymbols(QDoubleSpinBox.NoButtons)
+            box.installEventFilter(self)
+            self.group.addButton(r)
+            grid.addWidget(r, n, 0)
+            grid.addWidget(box, n, 1)
+            grid.addWidget(QLabel("dB"), n, 2)
+            self.radios[key], self.boxes[key] = r, box
+        self.radios["adjust"].setChecked(True)
+        self.peak = QLabel(f"{tx.get('peak', 'Peak amplitude:')} {tx.get('calc', 'Calculating…')}")
+        self.note = QLabel("")
+        self.note.setObjectName("note")
+        ok, cancel = QPushButton(tx.get("ok", "OK")), QPushButton(tx.get("cancel", "Cancel"))
+        ok.setObjectName("ok")
+        cancel.setObjectName("cancel")
+        ok.setDefault(True)
+        ok.clicked.connect(self._accept)
+        cancel.clicked.connect(self.reject)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(ok)
+        buttons.addWidget(cancel)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 18, 16)
+        lay.addLayout(grid)
+        lay.addSpacing(10)
+        lay.addWidget(self.peak)
+        lay.addWidget(self.note)
+        lay.addLayout(buttons)
+        self._enable()
+        self._peaks.connect(self._got_peaks, Qt.QueuedConnection)
+        threading.Thread(target=self._measure, daemon=True).start()
+        self.rejected.connect(lambda: self.done_cb({"id": c.get("id"), "cancel": True}))
+        QTimer.singleShot(0, lambda: (self.boxes["adjust"].setFocus(), self.boxes["adjust"].selectAll()))
+
+    def eventFilter(self, obj, ev):  # a click in a box chooses its option
+        from PySide6.QtCore import QEvent
+
+        if ev.type() == QEvent.FocusIn:
+            for k, b in self.boxes.items():
+                if b is obj and self.radios[k].isEnabled():
+                    self.radios[k].setChecked(True)
+        return False
+
+    def _enable(self) -> None:
+        for k in ("max", "all"):
+            self.radios[k].setEnabled(self.peaks is not None)
+            self.boxes[k].setEnabled(self.peaks is not None)
+
+    def _measure(self) -> None:
+        try:
+            from .server import clip_peaks
+
+            raw = clip_peaks(self.c.get("source", ""), self.c.get("target", ""), self.c.get("ranges", []))
+        except Exception:  # noqa: BLE001 (shown as not measured)
+            raw = None
+        self._peaks.emit([raw])
+
+    def _got_peaks(self, box: list) -> None:
+        raw = box[0]
+        if raw is None:
+            self.peak.setText(f"{self.tx.get('peak', 'Peak amplitude:')} {self.tx.get('nopeak', 'could not be measured')}")
+            return
+        per = [None] * len(self.gains)
+        for p, i in zip(raw, self.c.get("owner", [])):
+            if p is not None and 0 <= i < len(per):
+                per[i] = p if per[i] is None else max(per[i], p)
+        peaks = [None if p is None else round(p + g, 1) for p, g in zip(per, self.gains)]
+        vals = [p for p in peaks if p is not None]
+        if vals:
+            self.peaks = peaks
+            text = f"{max(vals):.1f} dB".replace(".", "," if self.tx.get("comma") else ".")
+        else:
+            text = self.tx.get("silence", "silence")
+        self.peak.setText(f"{self.tx.get('peak', 'Peak amplitude:')} {text}")
+        self._enable()
+
+    def _accept(self) -> None:
+        mode = next(k for k, r in self.radios.items() if r.isChecked())
+        v = self.boxes[mode].value()
+        if mode == "set":
+            want = [v for _ in self.gains]
+        elif mode == "adjust":
+            want = [g + v for g in self.gains]
+        elif self.peaks is None:
+            return
+        elif mode == "max":
+            top = max(p for p in self.peaks if p is not None)
+            want = [g + (v - top) for g in self.gains]
+        else:
+            want = [g if p is None else g + (v - p) for g, p in zip(self.gains, self.peaks)]
+        out = [round(max(-20.0, min(20.0, g)), 1) for g in want]
+        clamped = any(abs(g - o) > 0.05 for g, o in zip(want, out))
+        self.done_cb({"id": self.c.get("id"), "gains": out, "clamped": clamped})
+        self.blockSignals(True)  # (not a cancel)
+        self.accept()
+
+
 class EditorHost(QObject):
     """The editor's viewer (qteditor), placed over the editor screen of the page where the page says (in
     page pixels). Its commands come from the page through the server (QtPreview.editor)."""
@@ -133,6 +273,7 @@ class EditorHost(QObject):
         super().__init__()
         self.view, self.preview, self.player, self.key = view, preview, None, None
         self.tracks = {}  # the eye and the mute of the editor's tracks (kept when the player is made again)
+        self.gain_result = None  # what the Audio gain window decided, read by the page (status)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._advance)
 
@@ -165,6 +306,17 @@ class EditorHost(QObject):
             self.player.paused = True
             self.player.start(float(c.get("t", 0.0)))
             self.timer.start(4)
+            return
+        if k == "gaindlg":  # the Audio gain window, above the viewer
+            def done(r):
+                self.gain_result = r
+
+            self.gain_result = None
+            dlg = GainDialog(self.view.window(), c, done)
+            dlg.setAttribute(Qt.WA_DeleteOnClose)
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
             return
         if self.player is None:
             return
@@ -227,8 +379,8 @@ class EditorHost(QObject):
     def status(self) -> dict:
         p = self.player
         if p is None or not p.isVisible():
-            return {"open": False}
-        return {"open": True, **p.status()}
+            return {"open": False, "gain": self.gain_result}
+        return {"open": True, **p.status(), "gain": self.gain_result}
 
 
 class QtPreview(QObject):
