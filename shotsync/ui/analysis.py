@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -587,7 +588,9 @@ class AnalysisView(QMainWindow):
         self.setStyleSheet(EXTRA_STYLE)
         page = QWidget()
         page.setObjectName("page")
-        self.setCentralWidget(page)
+        self.stack = QStackedWidget()  # the analysis view, and the editor in its place while it is open
+        self.stack.addWidget(page)
+        self.setCentralWidget(self.stack)
         root = QVBoxLayout(page)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -1240,8 +1243,6 @@ class AnalysisView(QMainWindow):
         d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         source = V.get("source") if V.get("source") and Path(V["source"]).is_file() else d["source"]["path"]
         target = V["target"] if Path(V["target"]).is_file() else d["target"]["path"]
-        if self.editor is not None and self.editor.isVisible():
-            self.editor.close()  # one sound at a time
         if self.preview is None:
             from ..launcher.qtapp import PreviewWindow
 
@@ -1269,12 +1270,12 @@ class AnalysisView(QMainWindow):
         bar.update()
 
     def open_editor(self) -> None:
+        """The editor, as a screen of this window in place of the analysis view (← Back / Esc returns)."""
         from ..launcher.backend import analysis_model
-        from .editor import EditorWindow
+        from .editor import EditorScreen
 
-        if self.editor is not None and self.editor.isVisible():
-            self.editor.raise_()
-            self.editor.activateWindow()
+        if self.editor is not None:
+            self.stack.setCurrentWidget(self.editor)
             return
         V = self.opts.V
         data = analysis_model(self.opts.analysis_path(), V.get("target") or "", V.get("source") or "")
@@ -1283,12 +1284,25 @@ class AnalysisView(QMainWindow):
             return
         if self.preview is not None:
             self.preview.close()  # one sound at a time
-        w = EditorWindow(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")))
-        w.setAttribute(Qt.WA_DeleteOnClose)
+        for dlg in (self.options_dlg, self.advanced_dlg, self.log_dlg):
+            if dlg is not None:
+                dlg.close()
+        w = EditorScreen(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")))
         w.saved.connect(self.check_analysis)
-        w.destroyed.connect(lambda *_: setattr(self, "editor", None))
+        w.back.connect(self.close_editor)
         self.editor = w
-        w.show()
+        self.stack.addWidget(w)
+        self.stack.setCurrentWidget(w)
+        w.timeline.setFocus()
+
+    def close_editor(self) -> None:
+        w, self.editor = self.editor, None
+        if w is None:
+            return
+        self.stack.setCurrentIndex(0)
+        self.stack.removeWidget(w)
+        w.deleteLater()
+        self.check_analysis()
 
     def options_window(self, d: str) -> None:
         e = next(x for x in EXPORTS if x["d"] == d)
@@ -1345,6 +1359,11 @@ class AnalysisView(QMainWindow):
         self.toast_timer.start(ms)
 
     def closeEvent(self, e) -> None:
+        if self.editor is not None:  # the editor open: its changes not saved first
+            if not self.editor.confirm_leave():
+                e.ignore()
+                return
+            self.editor.stop()
         if self.job is not None:
             self.job.cancel()
         if self.preview is not None:

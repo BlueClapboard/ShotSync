@@ -65,12 +65,18 @@ class Viewer(QWidget):
             self.player.setGeometry(self.rect())
 
 
-class EditorWindow(QMainWindow):
+class EditorScreen(QWidget):
+    """The editor as a screen of the program window: the analysis view shows it in place of itself and comes
+    back with "← Back" or Esc (as the editor of the former web page)."""
+
     saved = Signal()  # the edits were written in the analysis
+    back = Signal()  # "← Back" / Esc, once the changes not saved were saved or discarded
     _match_ready = Signal()
 
     def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False):
         super().__init__()
+        self.setObjectName("page")
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self.data, self.keep_pitch, self.silent_gaps = data, keep_pitch, silent_gaps
         self.analysis = json.loads(Path(data["raw"]["path"]).read_text(encoding="utf-8"))
         self.model = EditModel(data["raw"], data["fps"], data["duration"])
@@ -78,10 +84,7 @@ class EditorWindow(QMainWindow):
         self.mode, self.alpha = "side", 0.5
         self.rev_timer = None  # J: backwards, the picture every 100 ms
         self.loop = False  # playing from in to out again and again (Ctrl+Shift+Space)
-        self.setWindowTitle(f"{T('Editor')} · {self.target.replace(chr(92), '/').split('/')[-1]}[*]")
-        page = QWidget()
-        page.setObjectName("page")
-        lay = QVBoxLayout(page)
+        lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addLayout(self._top_bar())
@@ -114,7 +117,6 @@ class EditorWindow(QMainWindow):
         self.timeline = Timeline(self.model, self.source, self.target, data.get("audio_speed", 1.0))
         lay.addWidget(self.timeline)
         lay.addWidget(ZoomBar(self.timeline))
-        self.setCentralWidget(page)
         self.timeline.seek.connect(self._seek)
         self.timeline.play_at.connect(self._play_at)
         self.timeline.tracks_changed.connect(self._tracks)
@@ -135,9 +137,6 @@ class EditorWindow(QMainWindow):
         self.timer.timeout.connect(self._advance)
         self._new_player(0.0)
         self._times()
-        screen = self.screen().availableGeometry()  # inside the free part of the screen (a taskbar on top too)
-        self.resize(min(1400, screen.width() - 40), min(900, screen.height() - 40))
-        self.move(screen.center() - self.rect().center())
         self.timeline.setFocus()
 
     # --- layout --------------------------------------------------------------------------------------------
@@ -145,12 +144,22 @@ class EditorWindow(QMainWindow):
     def _top_bar(self):
         bar = QHBoxLayout()
         bar.setContentsMargins(12, 8, 12, 8)
+        back = QPushButton(T("← Back"))
+        back.setFocusPolicy(Qt.NoFocus)
+        back.setToolTip("Esc")
+        back.clicked.connect(self.go_back)
+        bar.addWidget(back)
+        bar.addSpacing(8)
         title = QLabel(T("Editor"))
         title.setProperty("heading", True)
         bar.addWidget(title)
         name = QLabel(self.target.replace("\\", "/").split("/")[-1])
         name.setProperty("muted", True)
         bar.addWidget(name)
+        self.dirty_label = QLabel(T("• Unsaved changes"))
+        self.dirty_label.setStyleSheet(f"color:{theme.WARN};")
+        self.dirty_label.hide()
+        bar.addWidget(self.dirty_label)
         bar.addStretch(1)
         for label, fn in (("↶", lambda: self._key_edit("undo")), ("↷", lambda: self._key_edit("redo"))):
             b = QPushButton(label)
@@ -275,7 +284,7 @@ class EditorWindow(QMainWindow):
         self._pace()
 
     def _edited(self) -> None:
-        self.setWindowModified(self.model.dirty)
+        self.dirty_label.setVisible(self.model.dirty)
         self._info()
         self.rebuild.start()
 
@@ -764,7 +773,7 @@ class EditorWindow(QMainWindow):
             return False
         self.model.saved = self.model.snapshot()
         self.analysis = json.loads(Path(self.data["raw"]["path"]).read_text(encoding="utf-8"))
-        self.setWindowModified(False)
+        self.dirty_label.hide()
         self._message(T("Saved in the analysis. The analysis as it was made is kept in {0}", r["original"]) if r.get("original")
                       else T("Saved in the analysis."))  # fmt: skip
         self.saved.emit()
@@ -779,8 +788,8 @@ class EditorWindow(QMainWindow):
     def keyPressEvent(self, e) -> None:
         k, shift = e.key(), bool(e.modifiers() & Qt.ShiftModifier)
         ctrl = bool(e.modifiers() & Qt.ControlModifier)
-        if k == Qt.Key_Escape:  # as the web editor: Esc closes it
-            self.close()
+        if k == Qt.Key_Escape:  # as the web editor: Esc goes back
+            self.go_back()
         elif ctrl and k == Qt.Key_S:
             self.save()
         elif not ctrl and k == Qt.Key_G:
@@ -816,24 +825,54 @@ class EditorWindow(QMainWindow):
         else:
             super().keyPressEvent(e)
 
-    def closeEvent(self, e) -> None:
-        if self.model.dirty:
-            box = QMessageBox(self)
-            box.setWindowTitle(T("Editor"))
-            box.setText(T("You have changes that are not saved."))
-            box.setInformativeText(T("Save the changes before closing?"))
-            save = box.addButton(T("Save"), QMessageBox.AcceptRole)
-            box.addButton(T("Discard"), QMessageBox.DestructiveRole)
-            cancel = box.addButton(T("Cancel"), QMessageBox.RejectRole)
-            box.setDefaultButton(save)
-            box.exec()
-            if box.clickedButton() is cancel or (box.clickedButton() is save and not self.save()):
-                e.ignore()
-                return
+    def confirm_leave(self) -> bool:
+        """Leaving the editor: with changes not saved, Save / Discard / Cancel. True when it can go."""
+        if not self.model.dirty:
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle(T("Editor"))
+        box.setText(T("You have changes that are not saved."))
+        box.setInformativeText(T("Save the changes before closing?"))
+        save = box.addButton(T("Save"), QMessageBox.AcceptRole)
+        box.addButton(T("Discard"), QMessageBox.DestructiveRole)
+        cancel = box.addButton(T("Cancel"), QMessageBox.RejectRole)
+        box.setDefaultButton(save)
+        box.exec()
+        return not (box.clickedButton() is cancel or (box.clickedButton() is save and not self.save()))
+
+    def stop(self) -> None:
+        """The player and the timers stop (before the screen goes away)."""
         self.stop_rev()
         self.timer.stop()
         if self.player:
             self.player.stop()
+
+    def go_back(self) -> None:
+        if self.confirm_leave():
+            self.stop()
+            self.back.emit()
+
+
+class EditorWindow(QMainWindow):
+    """The editor on its own (python -m shotsync.ui.editor, for testing): the screen in a window."""
+
+    def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False):
+        super().__init__()
+        self.screen_ = EditorScreen(data, keep_pitch, silent_gaps)
+        self.saved = self.screen_.saved
+        self.setCentralWidget(self.screen_)
+        self.setWindowTitle(f"{T('Editor')} · {self.screen_.target.replace(chr(92), '/').split('/')[-1]}")
+        self.left = False
+        self.screen_.back.connect(lambda: (setattr(self, "left", True), self.close()))
+        area = self.screen().availableGeometry()  # inside the free part of the screen (a taskbar on top too)
+        self.resize(min(1400, area.width() - 40), min(900, area.height() - 40))
+        self.move(area.center() - self.rect().center())
+
+    def closeEvent(self, e) -> None:
+        if not self.left and not self.screen_.confirm_leave():
+            e.ignore()
+            return
+        self.screen_.stop()
         super().closeEvent(e)
 
 
