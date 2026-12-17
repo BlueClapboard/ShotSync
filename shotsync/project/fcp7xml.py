@@ -324,6 +324,23 @@ def export_project(
     if pos < total:
         blocks.append((pos, total, None))
 
+    # the ranges without source audio where the target audio is used: not the ones left silent in the editor
+    silent = sorted((F(a), F(b)) for a, b in state.run.blank_ranges)
+    target_ranges = []
+    for i0, i1, A in blocks:
+        if A is not None:
+            continue
+        p = i0
+        for s0, s1 in silent:
+            s0, s1 = max(s0, p), min(s1, i1)
+            if s1 <= s0:
+                continue
+            if s0 > p:
+                target_ranges.append((p, s0))
+            p = s1
+        if i1 > p:
+            target_ranges.append((p, i1))
+
     # source video clips (V2): one per segment; computed first to link them with their audio
     W, H = dst_info["display_width"] or dst_info["width"], dst_info["height"]
     wa, ha = src_info["display_width"] or src_info["width"], src_info["height"]
@@ -518,7 +535,7 @@ def export_project(
                     _t("Target · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps),
                     min(6.0, g_target + gap_db(i0, i1)),
                 )
-                for n, (i0, i1) in enumerate(((a, b) for a, b, A in blocks if A is None), 1)
+                for n, (i0, i1) in enumerate(target_ranges, 1)
             ],
             TARGET,
         )
@@ -757,7 +774,7 @@ def export_project(
         if args.silent_gaps
         else [
             (i0, i1, _t("Target · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps))
-            for n, (i0, i1) in enumerate(((a, b) for a, b, A in blocks if A is None), 1)
+            for n, (i0, i1) in enumerate(target_ranges, 1)
         ]
     )
     model = dict(

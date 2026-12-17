@@ -141,7 +141,33 @@ class _Frames:
         return self.n
 
 
-def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=None, gap_gains=None) -> dict:
+def blank_ranges(blanks, clips) -> list:
+    """The ranges left silent in the editor, sorted and joined, without the parts where a source clip plays
+    (there the clip is heard): [[start, end], ...] in seconds."""
+    rs = sorted([float(a), float(b)] for a, b in blanks or [] if float(b) - float(a) > 1e-6)
+    joined = []
+    for a, b in rs:
+        if joined and a <= joined[-1][1] + 1e-6:
+            joined[-1][1] = max(joined[-1][1], b)
+        else:
+            joined.append([a, b])
+    out = []
+    for a, b in joined:
+        for c in sorted(clips, key=lambda c: float(c["start"])):
+            s, e = float(c["start"]), float(c["end"])
+            if e <= a or s >= b:
+                continue
+            if s > a:
+                out.append([a, s])
+            a = max(a, e)
+            if a >= b:
+                break
+        if b - a > 1e-6:
+            out.append([a, b])
+    return out
+
+
+def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=None, gap_gains=None, blanks=None) -> dict:
     """The analysis d with the editor's segments and audio clips, and everything worked out from them."""
     from ..audio.mixing import _in_silence, audio_level, quiet_level
     from ..video.engine import differences
@@ -185,7 +211,7 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
             c["cut"] = True
         if g.get("gain_db"):  # level set in the editor (dB)
             c["gain_db"] = float(g["gain_db"])
-        for k in ("fade_in", "fade_out"):  # crossfades set in the editor (ms)
+        for k in ("fade_in", "fade_out", "xfade_in", "xfade_out"):  # fades and crossfades set in the editor (ms)
             if g.get(k) is not None:
                 c[k] = float(g[k])
         for k in ("start", "end", "A"):  # numbers as they came (so an untouched clip stays exactly the same)
@@ -229,6 +255,8 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
     d["splices"] = joins
     if gap_gains is not None:
         d["gap_gains"] = [{"t": float(e["t"]), "gain_db": float(e["gain_db"])} for e in gap_gains if float(e["gain_db"])]
+    if blanks is not None:  # ranges left silent (only where no source clip plays)
+        d["blank_ranges"] = blank_ranges(blanks, clips)
     if markers is not None:
         d["markers"] = [
             {"t": float(m["t"]), "text": str(m.get("text", ""))[:200], "color": str(m.get("color", ""))[:20]}
@@ -238,14 +266,14 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
     return d
 
 
-def save_edits(path: str, segments: list, audio: list, source: str = "", markers=None, gap_gains=None) -> dict:
+def save_edits(path: str, segments: list, audio: list, source: str = "", markers=None, gap_gains=None, blanks=None) -> dict:
     """Writes the editor's changes in the analysis (keeping the original the first time)."""
     p = Path(path)
     d = json.loads(p.read_text(encoding="utf-8"))
     original = p.with_name(p.name[: -len(".json")] + ".original.json") if p.name.endswith(".json") else None
     if original is not None and not original.exists():
         shutil.copy2(p, original)
-    new = apply_edits(d, segments, audio, source or d["source"].get("path", ""), markers, gap_gains)
+    new = apply_edits(d, segments, audio, source or d["source"].get("path", ""), markers, gap_gains, blanks)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(new, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(p)

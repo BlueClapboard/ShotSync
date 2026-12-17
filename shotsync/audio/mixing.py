@@ -388,6 +388,28 @@ def build_audio(
             blocks.append([pos, total, None])
             gains.append(1.0)
             clip_of.append(None)
+        # the ranges left silent in the editor: inside the ranges without source audio, blocks of silence
+        # (no target audio there; the crossfades with them are fades to and from silence)
+        blank = [False] * len(blocks)
+        silent = sorted((int(round(float(a) * sr)), int(round(float(b) * sr))) for a, b in state.run.blank_ranges)
+        if silent:
+            nb, ng, nc, nk = [], [], [], []
+            for (start, end, A), g, c in zip(blocks, gains, clip_of):
+                if A is not None:
+                    nb.append([start, end, A]), ng.append(g), nc.append(c), nk.append(False)
+                    continue
+                p = start
+                for s0, s1 in silent:
+                    s0, s1 = max(s0, p), min(s1, end)
+                    if s1 <= s0:
+                        continue
+                    if s0 > p:
+                        nb.append([p, s0, None]), ng.append(1.0), nc.append(None), nk.append(False)
+                    nb.append([s0, s1, None]), ng.append(0.0), nc.append(None), nk.append(True)
+                    p = s1
+                if end > p:
+                    nb.append([p, end, None]), ng.append(1.0), nc.append(None), nk.append(False)
+            blocks, gains, clip_of, blank = nb, ng, nc, nk
 
         def gap_override(start, end):
             """Level over the automatic one set in the editor for the target audio range [start, end)."""
@@ -456,10 +478,10 @@ def build_audio(
         limited = set()
         settings = {}
         report_rows = []
-        n_gaps = sum(1 for b in blocks if b[2] is None)
+        n_gaps = sum(1 for i, b in enumerate(blocks) if b[2] is None and not blank[i])
         done_list = 0
         for i, (start, end, A) in enumerate(blocks):
-            if A is not None or not cover_gaps:
+            if A is not None or not cover_gaps or blank[i]:
                 continue
             progress_bar(_t("matching the loudness of the target audio"), done_list, n_gaps)
             done_list += 1
@@ -521,7 +543,7 @@ def build_audio(
         lowered = []
         for i, (start, end, A) in enumerate(blocks):
             g = settings.get(i, 1.0) if A is None else gains[i]
-            if g <= 1.0:
+            if g <= 1.0 or blank[i]:
                 continue
             peak = 0.0
             for t0 in range(start, end, 60 * sr):
@@ -559,6 +581,15 @@ def build_audio(
             f_dst if (blocks[i][2] is None or blocks[i + 1][2] is None) else f_short
             for i in range(len(blocks) - 1)
         ] + [0]
+        # the automatic crossfades whose length was changed in the editor: at the start of a clip (with what
+        # comes before it), or at the end of a clip that has no source clip after it
+        for i in range(len(blocks) - 1):
+            xi = getattr(clip_of[i + 1], "xfade_in", None) if clip_of[i + 1] is not None else None
+            xo = getattr(clip_of[i], "xfade_out", None) if clip_of[i] is not None and clip_of[i + 1] is None else None
+            if xi is not None:
+                fades[i] = int(float(xi) / 1000 * sr)
+            elif xo is not None:
+                fades[i] = int(float(xo) / 1000 * sr)
         # the fades set in the editor: each one inside its own clip, to silence (fade out, ending at the cut)
         # or from silence (fade in, starting at the cut), constant power; at that cut no crossfade, and the
         # other side, if it has no fade, a very short one (10 ms) so that it does not click
@@ -590,7 +621,9 @@ def build_audio(
             for t0 in range(start, end, CHUNK):
                 t1 = min(end, t0 + CHUNK)
                 extra = fade_out if t1 == end else 0
-                if A is None:
+                if blank[i]:
+                    data = np.zeros((t1 + extra - t0, channels), np.float64)
+                elif A is None:
                     data = matched_target(i, t0, t1 + extra)
                 else:
                     data = read_source(t0, t1 + extra, A) * gains[i]

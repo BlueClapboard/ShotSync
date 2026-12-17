@@ -280,7 +280,7 @@ class Player(QWidget):
             self.layout, self.channels = "stereo", ["L", "R"]
         self.mix = graphs.stereo_matrix(self.channels)
         self.meter, self.written = deque(), 0
-        self.mute = (False, False)  # the source audio, the target audio (the editor's M and S)
+        self.mute = (False, True)  # A1 (the synced audio) and A2 (the whole target audio) muted: the editor's M and S
         # the loudest sample of the ranges that play raised over their original level (so that they are
         # lowered just enough not to clip, like the export): read in the background, ready in a moment
         self.peaks = {}

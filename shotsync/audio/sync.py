@@ -194,6 +194,8 @@ class AudioSegment:
     gain_db: float = 0.0  # level set in the editor (dB)
     fade_in: float = None  # crossfade at its start set in the editor (ms); None: the usual one
     fade_out: float = None  # crossfade at its end set in the editor (ms); None: the usual one
+    xfade_in: float = None  # length of the automatic crossfade at its start changed in the editor (ms); None: the usual one
+    xfade_out: float = None  # the same at its end, when no source clip follows it (ms)
 
 
 def unverified_gaps(segments: list, fps: float):

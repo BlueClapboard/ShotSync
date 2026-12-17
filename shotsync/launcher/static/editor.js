@@ -22,9 +22,10 @@ const ED_LABEL=168, ED_RULER=26, ED_GAP=2, ED_STRIP=14;
 const ED_TRACKS=[['sync','Sync',24],['picture','Source',44],['frames','Target',60],['source','Source',92],['target','Target',80]];
 const ED_HEAD={picture:{id:'V2', v:true}, frames:{id:'V1', v:true, fixed:true}, source:{id:'A1'}, target:{id:'A2', fixed:true}};
 const ED_CLIP={src:['#7f77c6','#5f57a8'], dst:['#56569a','#42427e'], audio:['#3f8a4e','#2f6e3c'], audioDim:['#2f6a3c','#2f6e3c'], target:['#4c7fb5','#3a6798']};
-ED.trk={picture:{lock:false, eye:true}, frames:{lock:true, eye:true}, source:{lock:false, mute:false, solo:false}, target:{lock:true, mute:false, solo:false}};
+ED.trk={picture:{lock:false, eye:true, tg:true}, frames:{lock:true, eye:true}, source:{lock:false, mute:false, solo:false, tg:true}, target:{lock:true, mute:true, solo:false}};   // A2 (the whole target audio, for reference) starts muted
 ED.snap=true;
 try{ const t=JSON.parse(localStorage.getItem('shotsync_ed_tracks')||'null'); if(t) for(const k in ED.trk) Object.assign(ED.trk[k], t[k]||{}, ED_HEAD[k].fixed?{lock:true}:{});
+  if(!localStorage.getItem('shotsync_ed_a2_muted')){ ED.trk.target.mute=true; ED.trk.target.solo=false; localStorage.setItem('shotsync_ed_a2_muted','1'); localStorage.setItem('shotsync_ed_tracks', JSON.stringify(ED.trk)); }   // (once: A2 is heard now)
   ED.snap=localStorage.getItem('shotsync_ed_snap')!=='0'; }catch(e){}
 const ED_COLORS={ok:'#3b7a57', srcaudio:'#2a4a3a', targetaudio:'#2c5d8f', unverified:'#ef5a52', diff:'#f0c93a', segA:'#5d6fa8', segB:'#4a5a8c'};
 
@@ -50,7 +51,7 @@ function editorData(j){
   ED.undo=[]; ED.redo=[]; ED.dirty=false; ED.saving=false;
   if(!ED.data){ ED.model=null; edDraw(); edButtons(); return; }
   if(key!==ED.key){ ED.key=key; ED.a=0; ED.b=ED.data.duration; }
-  ED.model=JSON.parse(JSON.stringify({segments:j.raw.segments, audio:j.raw.audio, markers:j.raw.markers||[], gap_gains:j.raw.gap_gains||[]}));
+  ED.model=JSON.parse(JSON.stringify({segments:j.raw.segments, audio:j.raw.audio, markers:j.raw.markers||[], gap_gains:j.raw.gap_gains||[], blanks:j.raw.blanks||[]}));
   edDerive();
   ED.saved=edSnapshot();   // as it is saved: going back to it with Undo leaves nothing to save
   for(const which of ['source','target']) edLoadWave(which);
@@ -126,7 +127,8 @@ const ED_ICON={
 function edIcon(g, x, y, draw){ g.save(); g.translate(x, y); g.lineWidth=1.3; g.lineCap='round'; g.lineJoin='round'; draw(); g.restore(); }
 function edHeaderZones(k){   // where each control of a header is (x from, x to)
   const h=ED_HEAD[k]; if(!h) return {};
-  return h.v ? {lock:[4,24], eye:[ED_LABEL-32,ED_LABEL-10]} : {lock:[4,24], mute:[ED_LABEL-56,ED_LABEL-35], solo:[ED_LABEL-32,ED_LABEL-10]};
+  const tg=h.fixed ? {} : {tg:[30,56]};   // the badge (V2 / A1): the track is active or not for ↑/↓ and Ctrl+K
+  return h.v ? {lock:[4,24], ...tg, eye:[ED_LABEL-32,ED_LABEL-10]} : {lock:[4,24], ...tg, mute:[ED_LABEL-56,ED_LABEL-35], solo:[ED_LABEL-32,ED_LABEL-10]};
 }
 function edHeader(g, k, r){
   g.fillStyle='#232323'; g.fillRect(0, r.y, ED_LABEL-4, r.h);
@@ -138,8 +140,10 @@ function edHeader(g, k, r){
     g.strokeStyle=col; g.fillStyle=col;
     if(st.lock){ g.fill(ED_ICON.lockBody); g.stroke(ED_ICON.shackle); } else { g.stroke(ED_ICON.lockBody); g.stroke(ED_ICON.shackleOpen); }
   });
-  edRound(g, 30, cy-9, 26, 18, 3); g.fillStyle=h.fixed?'#3a4f66':'#2d8ceb'; g.fill();
-  g.fillStyle='#fff'; g.textAlign='center'; g.fillText(h.id, 43, cy+0.5); g.textAlign='left';
+  const on=h.fixed || st.tg!==false;
+  edRound(g, 30, cy-9, 26, 18, 3);
+  if(on){ g.fillStyle=h.fixed?'#3a4f66':'#2d8ceb'; g.fill(); } else { g.strokeStyle='#6a6a6a'; g.lineWidth=1; g.stroke(); }
+  g.fillStyle=on?'#fff':'#8a8a8a'; g.textAlign='center'; g.fillText(h.id, 43, cy+0.5); g.textAlign='left';
   const z=edHeaderZones(k), room=(h.v ? z.eye[0] : z.mute[0]) - 66;
   let name=T(ED_TRACKS.find(x=>x[0]===k)[1]);
   while(name.length>1 && g.measureText(name).width>room) name=name.slice(0,-2)+'…';
@@ -165,12 +169,14 @@ function edHeaderAt(x, y){
 function edHeaderClick(k, what){
   const st=ED.trk[k];
   if(what==='lock'){ if(ED_HEAD[k].fixed){ toast(T('The target cannot be changed: its track is always locked.')); return; } st.lock=!st.lock; if(st.lock && ED.sel && edSelTrack()===k) ED.sel=null; }
+  else if(what==='tg') st.tg = st.tg===false;
   else if(what) st[what]=!st[what];
   else return;
   try{ localStorage.setItem('shotsync_ed_tracks', JSON.stringify(ED.trk)); }catch(e){}
   edTrackCmd(); edDraw();
 }
-// what the viewer shows and plays: the eyes of V2 / V1, and M / S of A1 / A2 (a solo silences the other one)
+// what the viewer shows and plays: the eyes of V2 / V1, and M / S of A1 (the synced audio, as it is exported) and
+// A2 (the whole target audio); a solo silences the other one
 function edTrackState(){
   const s=ED.trk.source, t=ED.trk.target;
   return {show_src:ED.trk.picture.eye, show_dst:ED.trk.frames.eye,
@@ -188,14 +194,8 @@ function edSyncRow(g, r){
   for(const [a,b] of D.segments) fill(a,b,ED_COLORS.ok,lane1);
   for(const [a,b] of D.differences) fill(a,Math.max(b,a+0.04),ED_COLORS.diff,lane1);
   for(const [a,b] of edUnverified()) fill(a,b,ED_COLORS.unverified,lane1);
-  let pos=0;
-  const clips=D.audio.map((c,i)=>[c,i]).sort((x,y)=>x[0][0]-y[0][0]);
-  for(const [[a,b],i] of clips){
-    if(a-pos>0.02) fill(pos,a,ED_COLORS.targetaudio,lane2);
-    for(const f of ED.groups[i].frags) fill(f.start,f.end,f.measured==='unverified'?ED_COLORS.srcaudio:ED_COLORS.ok,lane2);
-    pos=Math.max(pos,b);
-  }
-  if(D.duration-pos>0.02) fill(pos,D.duration,ED_COLORS.targetaudio,lane2);
+  for(const [a,b,blank] of D.a1gaps) if(!blank && b-a>0.02) fill(a,b,ED_COLORS.targetaudio,lane2);
+  for(const G of ED.groups) for(const f of G.frags) fill(f.start,f.end,f.measured==='unverified'?ED_COLORS.srcaudio:ED_COLORS.ok,lane2);
 }
 // a clip as Premiere draws it: a box with a darker strip on top with its name; returns where its content goes
 function edClip(g, a, b, r, colors, label){
@@ -301,7 +301,8 @@ function edHoverText(x, y){
   if(y>=rows.source.y && y<rows.source.y+rows.source.h){
     const LBL={waveform:'Source audio, validated by the waveform', image:'Source audio, validated by the picture', unverified:'Source audio, not validated'};
     const i=D.audio.findIndex(([a,b])=>inside(a,b));
-    if(i<0) return T('Target audio');
+    if(i<0){ const xb=edXfadeAt(x, y); if(xb) return `${T('Crossfade')} ${xb.ms} ms`+(xb.user?'':` (${T('automatic')})`);
+      const p=D.a1gaps.find(([a,b])=>inside(a,b)); return T(p && p[2] ? 'Silence' : 'Target audio'); }
     const [a,b,m,A]=D.audio[i], p=(D.audio_parts[i]||[]).find(([p0,p1])=>inside(p0,p1));
     const how=p ? (p[2]==='unverified' ? 'unverified' : 'image') : 'waveform';   // validated by the waveform, by the picture or not
     return `${tc(a)} – ${tc(b)} · ${T(LBL[how])} · ${T('offset')} ${A.toFixed(3)} s`+(p?` · ${tc(p[0])} – ${tc(p[1])}: ${T(p[2]==='unverified'?'Range not confirmed':'Picture only')}`:'');
@@ -386,11 +387,15 @@ function edSourceAudio(g, r){
     const c=edClip(g, p0, p1, r, ED_CLIP.target, T('Target audio')+(gg?` · ${gg>0?'+':''}${gg} dB`:''));
     if(wt && ED.model) edWave(g, c, wt, Math.max(p0,ED.a), Math.min(p1,ED.b), 0, 1, 'rgba(205,224,245,.75)', gg);
   };
-  let pos=0;
+  for(const [p0,p1,blank] of D.a1gaps){
+    if(p1<ED.a || p0>ED.b) continue;
+    if(!blank){ if(p1-p0>0.02) targetPart(p0, p1); continue; }
+    const x0=Math.max(edX(p0), ED_LABEL), x1=Math.min(edX(p1), ED_LABEL+edWidth());   // blank: silence, nothing plays
+    g.strokeStyle='rgba(255,255,255,.18)'; g.lineWidth=1; g.setLineDash([3,3]); g.strokeRect(Math.round(x0)+0.5, r.y+2.5, Math.max(Math.round(x1-x0)-1,1), r.h-5); g.setLineDash([]);
+    if(x1-x0>60){ g.font='10px "Segoe UI", system-ui, sans-serif'; g.fillStyle='#7d7d7d'; g.fillText(T('Silence'), x0+6, r.y+ED_STRIP/2+2); }
+  }
   const clips=D.audio.map((c,i)=>[c,i]).sort((x,y)=>x[0][0]-y[0][0]);
   for(const [[a,b,m,A],i] of clips){
-    if(a-pos>0.02 && !(a<ED.a || pos>ED.b)) targetPart(pos, a);
-    pos=Math.max(pos,b);
     if(b<ED.a || a>ED.b) continue;
     // the clip, with its number and level; inside, each piece with its own colour: green what the waveform or
     // the picture validated, dark green what not
@@ -410,35 +415,23 @@ function edSourceAudio(g, r){
     // the source audio of this clip: target time t is source time (t - A), in the timeline of its audio
     if(w){ const k=D.audio_speed/(w.speed||D.audio_speed); edWave(g, {y:cr.y, h:cr.h}, w, Math.max(a,ED.a), Math.min(b,ED.b), A, k, 'rgba(230,240,235,.72)', gain); }
   }
-  if(D.duration-pos>0.02 && pos<ED.b) targetPart(pos, D.duration);
-  edCrossfades(g, r, clips);
+  edCrossfades(g, r);
   if(!w){ g.fillStyle='#9aa1ad'; g.fillText(T('No saved audio to draw the waveform (analyse again).'), ED_LABEL+10, r.y+r.h-10); }
 }
 // the fades of A1, as they sound (the export and the player), constant power as in Premiere: the ones set in
 // the editor inside their clip, to silence (fade out, orange) or from silence (fade in, blue); the usual short
 // crossfades (10 ms between source clips, 80 ms with the target audio) at the other cuts, fainter
-function edCrossfades(g, r, clips){
-  const D=ED.data, f=1e-3, boxes=[];
-  const fadesOf=i=>D.audio_fades[i]||[];
-  for(let k=0;k<clips.length;k++){
-    const [[a,b,,A],i]=clips[k], prev=clips[k-1], next=clips[k+1], [fi,fo]=fadesOf(i);
-    if(fi) boxes.push([a, Math.min(b, a+fi/1000), 'in']);
-    if(fo) boxes.push([Math.max(a, b-fo/1000), b, 'out']);
-    // the usual crossfade at the start of the clip (with the clip before, or with the target audio)
-    const touching=prev && Math.abs(prev[0][1]-a)<f;
-    if(touching){
-      const same=Math.abs(prev[0][3]-A)<1e-6 && D.audio_gain[prev[1]]===D.audio_gain[i];
-      if(!same && !fadesOf(prev[1])[1] && !fi) boxes.push([a, a+0.01, 'x']);
-    }else if(a>0.02 && !fi) boxes.push([a, a+0.08, 'x']);
-    if(!(next && Math.abs(next[0][0]-b)<f) && D.duration-b>0.02 && !fo) boxes.push([b, b+0.08, 'x']);
-  }
+function edCrossfades(g, r){
+  const D=ED.data, sel=edXfadeOf(ED.sel), hov=ED.xfHover;
+  const boxes=D.xfades.map(b=>[b.t0, b.t1, b.kind, b]);
   const y0=r.y+ED_STRIP+1, h=r.h-ED_STRIP-3;
-  for(const [t0, t1, kind] of boxes){
+  for(const [t0, t1, kind, bx] of boxes){
     if(t1<ED.a || t0>ED.b) continue;
     let x0=edX(t0), x1=edX(t1); if(x1-x0<3){ const m=(x0+x1)/2; x0=m-1.5; x1=m+1.5; }
-    const user=kind!=='x';
+    const user=kind!=='x' || bx.user;
+    if(bx===sel || bx===hov){ g.fillStyle=bx===sel?'rgba(45,140,235,.45)':'rgba(255,255,255,.12)'; g.fillRect(x0-1, y0-1, x1-x0+2, h+2); }
     g.fillStyle=user?'rgba(20,20,28,.5)':'rgba(20,20,28,.35)'; g.fillRect(x0, y0, x1-x0, h);
-    g.strokeStyle=user?'rgba(255,255,255,.85)':'rgba(255,255,255,.45)'; g.lineWidth=1; g.strokeRect(Math.round(x0)+0.5, y0+0.5, Math.max(Math.round(x1-x0)-1,1), h-1);
+    g.strokeStyle=bx===sel?'#ffffff':user?'rgba(255,255,255,.85)':'rgba(255,255,255,.45)'; g.lineWidth=bx===sel?2:1; g.strokeRect(Math.round(x0)+0.5, y0+0.5, Math.max(Math.round(x1-x0)-1,1), h-1);
     if(x1-x0<8) continue;
     g.lineWidth=1.3;
     for(const out of kind==='x' ? [true, false] : [kind==='out']){
@@ -465,13 +458,15 @@ function edItemAt(x, y){
   }
   if(y>=rows.source.y && y<rows.source.y+rows.source.h){
     const i=D.audio.findIndex(([a,b])=>a<=t && t<b);
+    const xb=edXfadeAt(x, y); if(xb) return {kind:'xfade', i:xb.i, key:xb.key};
     if(i>=0) return {kind:'clip', obj:ED.groups[i].frags[0]};
-    const g=edGaps(D.audio).find(([a,b])=>a<=t && t<b); return g?{kind:'gap', track:'audio', a:g[0], b:g[1]}:null;
+    const g=D.a1gaps.find(([a,b])=>a<=t && t<b); return g?{kind:'gap', track:'audio', a:g[0], b:g[1], blank:g[2]}:null;
   }
   return null;
 }
 function edSelRange(){
   const D=ED.data, s=ED.sel; if(!s || !D) return null;
+  if(s.kind==='xfade') return null;
   if(s.kind==='gap') return [s.a, s.b];
   const i=edSelIndex(); if(i<0) return null;
   return s.kind==='segment' ? D.segments[i].slice(0,2) : D.audio[i].slice(0,2);
@@ -513,9 +508,10 @@ function edInfo(){
   if(!D || !ED.sel){ el.textContent=''; return; }
   if(ED.sel.kind==='marker'){ el.textContent=`${T(ED.sel.clip?'Clip marker':'Marker')} · ${tc(edMarkerT(ED.sel))}`+(ED.sel.obj.text?` · ${ED.sel.obj.text}`:''); return; }
   const i=edSelIndex();
+  if(ED.sel.kind==='xfade'){ const b=edXfadeOf(ED.sel); el.textContent = b ? `${T('Crossfade')} · ${tc(b.t0)} · ${b.ms} ms`+(b.user?` · ${T('automatic')}: ${b.auto} ms`:` (${T('automatic')})`) : ''; return; }
   if(ED.sel.kind==='gap'){
-    const gg=ED.sel.track==='audio' ? edGapGain(ED.sel) : 0;
-    el.textContent = `${T(ED.sel.track==='audio'?'Target audio here':'No synced picture here')} · ${tc(ED.sel.a)} – ${tc(ED.sel.b)} · ${(ED.sel.b-ED.sel.a).toFixed(2)} s`+(gg?` · ${T('level over the automatic one')} ${gg>0?'+':''}${gg} dB`:'');
+    const gg=ED.sel.track==='audio' && !ED.sel.blank ? edGapGain(ED.sel) : 0;
+    el.textContent = `${T(ED.sel.track==='audio'?(ED.sel.blank?'Silence here':'Target audio here'):'No synced picture here')} · ${tc(ED.sel.a)} – ${tc(ED.sel.b)} · ${(ED.sel.b-ED.sel.a).toFixed(2)} s`+(gg?` · ${T('level over the automatic one')} ${gg>0?'+':''}${gg} dB`:'');
   }else if(ED.sel.kind==='segment'){
     const [a,b,off]=D.segments[i], [of,shots,conf,frames]=D.segments_info[i]||[];
     el.textContent=`${T('Segment')} ${i+1} · ${tc(a)} – ${tc(b)} · ${T('offset')} ${(off>=0?'+':'')}${off.toFixed(3)} s (${of>=0?'+':''}${Math.round(of*100)/100} ${T('fr')}) · ${T('{0} shots',shots)} · ${T('{0} frames',frames)} · ${T('confidence')} ${(+conf).toFixed(2)}`+(D.segments_edited[i]?` · ${T('edited')}`:'');
@@ -589,7 +585,9 @@ function edDragStart(x, y){
       return {...common, kind:'edge', side:edge.side, i, t0:edge.t, ripple:ED.tool==='ripple'};
     }
   }
-  const it=edItemAt(x, y); if(!it || (it.kind!=='segment' && it.kind!=='clip')) return null;
+  const it=edItemAt(x, y);
+  if(it && it.kind==='xfade' && ED.tool==='select'){ const b=edXfadeOf(it); return b ? {...common, kind:'xfade', i:it.i, key:it.key, t0:b.t0, max:b.max} : null; }
+  if(!it || (it.kind!=='segment' && it.kind!=='clip')) return null;
   const i = it.kind==='segment' ? ED.model.segments.indexOf(it.obj) : edGroupIndex(it.obj);
   if(ED.tool==='select') return {...common, kind:'move', idx:[i]};
   if(ED.tool==='slip') return {...common, kind:'slip', idx:[i]};
@@ -602,9 +600,10 @@ function edDragTo(d, x, e){
   else if(d.kind==='slip') edSlipTo(d, x);
   else if(d.kind==='edge') edEdgeTo(d, x, e.ctrlKey||e.metaKey);
   else if(d.kind==='fade') edFadeTo(d, x);
+  else if(d.kind==='xfade'){ const fr=edXfadeFrag(d.i, d.key), ms=Math.max(0, Math.min(d.max, Math.round((edT(x)-d.t0)*1000))); if(fr) fr[d.key]=ms; ED.sel={kind:'xfade', i:d.i, key:d.key}; d.label=`${T('Crossfade')} ${ms} ms`; }
   for(const [o,j] of before) if((ED.model.segments.includes(o) || ED.model.audio.includes(o)) && JSON.stringify(o)!==j) o.edited=true;   // only what changed
   edDerive();
-  edCanvas().style.cursor = d.kind==='edge' ? (d.ripple ? ED_RIPPLE_CURSOR : ED_TRIM_CURSOR) : d.kind==='slip' ? ED_SLIP_CURSOR : d.kind==='fade' ? 'ew-resize' : 'default';
+  edCanvas().style.cursor = d.kind==='edge' ? (d.ripple ? ED_RIPPLE_CURSOR : ED_TRIM_CURSOR) : d.kind==='slip' ? ED_SLIP_CURSOR : d.kind==='fade' || d.kind==='xfade' ? 'ew-resize' : 'default';
   edDraw();
 }
 // how much a drag moved, as the label next to the mouse shows it
@@ -974,11 +973,20 @@ function edDrawMeters(){
 }
 $('ed-meters').addEventListener('click', ()=>{ MET.clip=MET.names.map(()=>false); edDrawMeters(); });
 // the cuts of the timeline: edges of the segments and of the audio clips
-function edCuts(){
+function edActive(k){ return ED.trk[k].tg!==false; }   // the track is active (its badge in blue)
+function edCuts(){   // the edit points of the active tracks (↑ / ↓)
   const D=ED.data, c=new Set();
-  for(const [a,b] of D.segments){ c.add(a); c.add(b); }
-  for(const [a,b] of D.audio){ c.add(a); c.add(b); }
+  if(edActive('picture')) for(const [a,b] of D.segments){ c.add(a); c.add(b); }
+  if(edActive('source')){ for(const [a,b] of D.audio){ c.add(a); c.add(b); } for(const [a,b] of ED.model.blanks){ c.add(a); c.add(b); } }
   return [...c].sort((x,y)=>x-y);
+}
+// Ctrl+K: what lies under the playhead on the active tracks is split there
+function edSplitActive(){
+  const D=ED.data, t=ED.pos, f=0.5/D.fps, jobs=[];
+  if(edActive('picture') && !edLocked('picture')){ const i=D.segments.findIndex(([a,b])=>a<t-f && t<b-f); if(i>=0) jobs.push(['segment', ED.model.segments[i]]); }
+  if(edActive('source') && !edLocked('source')){ const i=D.audio.findIndex(([a,b])=>a<t-f && t<b-f); if(i>=0) jobs.push(['clip', ED.groups[i].frags[0]]); }
+  if(!jobs.length){ toast(T(edActive('picture')||edActive('source') ? 'The playhead is not inside a clip of the active tracks.' : 'No track is active: click V2 or A1 to activate it.')); return; }
+  edDo(()=>{ for(const [k,o] of jobs) edSplitAt(k, o, t); });
 }
 
 // the editor is a screen of its own over the main one (Back returns without losing anything)
@@ -1060,6 +1068,15 @@ function edDerive(){
   D.audio_gain=groups.map(G=>+G.frags[0].gain_db||0);
   D.audio_fades=groups.map(G=>[G.frags[0].fade_in, G.frags[G.frags.length-1].fade_out]);
   D.audio_parts=groups.map(G=>G.frags.length>1 ? G.frags.filter(x=>x.measured!=='waveform').map(x=>[x.start,x.end,x.measured]) : []);
+  // A1 where there is no source clip: the target audio, or silence where it was left blank (Delete)
+  M.blanks=edTrimBlanks(M.blanks||[]);
+  D.a1gaps=[];
+  for(const [p0,p1] of edGaps(D.audio)){
+    let p=p0;
+    for(const [s0,s1] of M.blanks){ const a=Math.max(s0,p), b=Math.min(s1,p1); if(b-a<=1e-6) continue; if(a-p>1e-6) D.a1gaps.push([p,a,false]); D.a1gaps.push([a,b,true]); p=b; }
+    if(p1-p>1e-6) D.a1gaps.push([p,p1,false]);
+  }
+  D.xfades=edXfades();
   // what lies between two segments (as the analysis classifies it, without looking at the pictures)
   const diffs=[], segs=M.segments;
   for(let k=0;k<=segs.length;k++){
@@ -1071,6 +1088,55 @@ function edDerive(){
     diffs.push([n0/fps, (n0+Math.max(fn,0))/fps, kind]);
   }
   D.differences=diffs;
+}
+// the ranges left blank: sorted and joined, and only where no source clip plays (a clip put there fills it)
+function edTrimBlanks(list){
+  const D=ED.data, joined=[];
+  for(const [a,b] of [...list].map(x=>[+x[0],+x[1]]).filter(([a,b])=>b-a>1e-6).sort((x,y)=>x[0]-y[0])){
+    const L=joined[joined.length-1]; if(L && a<=L[1]+1e-6) L[1]=Math.max(L[1],b); else joined.push([a,b]);
+  }
+  const out=[];
+  for(let [a,b] of joined){
+    for(const [s,e] of D.audio){ if(e<=a || s>=b) continue; if(s>a) out.push([a,s]); a=Math.max(a,e); if(a>=b) break; }
+    if(b-a>1e-6) out.push([a,b]);
+  }
+  return out;
+}
+function edBlankAdd(a, b){ ED.model.blanks.push([a,b]); }   // (joined and trimmed by edDerive)
+function edBlankRemove(a, b){   // the target audio again in [a, b)
+  const out=[];
+  for(const [s,e] of ED.model.blanks){ if(e<=a || s>=b){ out.push([s,e]); continue; } if(s<a) out.push([s,a]); if(e>b) out.push([b,e]); }
+  ED.model.blanks=out;
+}
+// the crossfades of A1 as the export makes them: the fades set in the editor (in, out) and the automatic
+// crossfades at the cuts (x): 10 ms between two different source clips, 80 ms with the target audio or a
+// blank; the length of an automatic one can be changed (xfade_in on the clip that starts at the cut,
+// xfade_out on a clip with no clip after it)
+function edXfades(){
+  const D=ED.data, out=[], f=1e-3;
+  const room=t=>{ const p=D.a1gaps.find(([a])=>Math.abs(a-t)<f); return p ? p[1]-p[0] : 0; };
+  const xf=(t, auto, i, key, len)=>{ const fr=key==='xfade_in'?ED.groups[i].frags[0]:ED.groups[i].frags[ED.groups[i].frags.length-1], user=fr[key]!=null, ms=user?+fr[key]:auto, max=Math.max(0, Math.min(2000, Math.floor(len*1000)));
+    return {t0:t, t1:t+Math.min(ms,max)/1000, kind:'x', i, key, auto, ms:Math.min(ms,max), user, max}; };
+  for(let i=0;i<D.audio.length;i++){
+    const [a,b,,A]=D.audio[i], [fi,fo]=D.audio_fades[i]||[], prev=D.audio[i-1], next=D.audio[i+1];
+    if(fi) out.push({t0:a, t1:Math.min(b, a+fi/1000), kind:'in'});
+    if(fo) out.push({t0:Math.max(a, b-fo/1000), t1:b, kind:'out'});
+    if(prev && Math.abs(prev[1]-a)<f){
+      const same=Math.abs(prev[3]-A)<1e-6 && D.audio_gain[i-1]===D.audio_gain[i];
+      if(!same && !(D.audio_fades[i-1]||[])[1] && !fi) out.push(xf(a, 10, i, 'xfade_in', b-a));
+    }else if(a>0.02 && !fi) out.push(xf(a, 80, i, 'xfade_in', b-a));
+    if(!(next && Math.abs(next[0]-b)<f) && D.duration-b>0.02 && !fo) out.push(xf(b, 80, i, 'xfade_out', room(b)));
+  }
+  return out;
+}
+function edXfadeOf(sel){ return sel && sel.kind==='xfade' ? ED.data.xfades.find(x=>x.kind==='x' && x.i===sel.i && x.key===sel.key) : null; }
+function edXfadeFrag(i, key){ const G=ED.groups[i]; return G && (key==='xfade_in' ? G.frags[0] : G.frags[G.frags.length-1]); }
+function edXfadeAt(x, y){   // the automatic crossfade box under the mouse (A1, below the strip of the clips)
+  const r=edRows().source, D=ED.data; if(!D || !D.xfades || y<r.y+ED_STRIP+1 || y>r.y+r.h-2) return null;
+  let best=null;
+  for(const b of D.xfades){ if(b.kind!=='x') continue; let x0=edX(b.t0), x1=edX(b.t1); if(x1-x0<3){ const m=(x0+x1)/2; x0=m-1.5; x1=m+1.5; }
+    if(x>=x0-1 && x<=x1+1 && (!best || x1-x0<best.w)) best={b, w:x1-x0}; }
+  return best ? best.b : null;
 }
 function edGaps(items){
   const D=ED.data, out=[], half=0.5/D.fps; let pos=0;
@@ -1202,7 +1268,7 @@ function edChangedNoSel(){ edDerive(); ED.dirty=edSnapshot()!==ED.saved; ED.tool
 let ED_MODEL_TIMER=null;
 function edSendModel(){   // the viewer plays the changes before they are saved
   clearTimeout(ED_MODEL_TIMER);
-  ED_MODEL_TIMER=setTimeout(()=>{ if(ED.on && ED.model) edCmd({cmd:'model', segments:ED.model.segments, audio:ED.model.audio, gap_gains:ED.model.gap_gains}); }, 350);
+  ED_MODEL_TIMER=setTimeout(()=>{ if(ED.on && ED.model) edCmd({cmd:'model', segments:ED.model.segments, audio:ED.model.audio, gap_gains:ED.model.gap_gains, blanks:ED.model.blanks}); }, 350);
 }
 function edButtons(){
   const has=!!ED.model;
@@ -1325,8 +1391,9 @@ function edCursor(){
   ED.hoverClip = tracks && row==='source' && ED.tool==='select' ? (()=>{ const t=edT(m.x); return ED.data.audio.findIndex(([a,b])=>a<=t && t<b); })() : -1;
   const fh = ED.tool==='select' && tracks && edFadeHandleAt(m.x, m.y);
   if(fh) ED.edge=null;
+  ED.xfHover = ED.tool==='select' && tracks && !ED.edge && !fh ? edXfadeAt(m.x, m.y) : null;
   const hd=edHeaderAt(m.x, m.y);
-  c.style.cursor = hd && hd.what ? 'pointer' : edMarkerAt(m.x, m.y) ? 'pointer' : fh ? 'ew-resize' : ED.tool==='select' && tracks && edClipMarkerAt(m.x, m.y) ? 'pointer' : !tracks ? 'default'
+  c.style.cursor = hd && hd.what ? 'pointer' : edMarkerAt(m.x, m.y) ? 'pointer' : fh || ED.xfHover ? 'ew-resize' : ED.tool==='select' && tracks && edClipMarkerAt(m.x, m.y) ? 'pointer' : !tracks ? 'default'
     : ED.edge ? (ED.tool==='ripple' ? ED_RIPPLE_CURSOR : ED_TRIM_CURSOR) : ED.tool==='cut' ? ED_CUT_CURSOR : ED.tool==='hand' ? (ED.drag?'grabbing':'grab')
     : ED.tool==='zoom' ? 'zoom-in' : ED.tool==='track' ? (ED.trackSel && ED.trackSel.idx.length ? ED_TRACK_CURSOR : 'default')
     : ED.tool==='slip' && row && edItemAt(m.x, m.y) ? ED_SLIP_CURSOR : 'default';
@@ -1406,6 +1473,7 @@ function edRippleDelete(){
   const later=edItemsFrom(row, r[1]).filter(j=>edSpan(row,j)[0]>=r[0]+0.5/ED.data.fps);
   edDo(()=>{
     edShiftItems(row, later, -(r[1]-r[0]));
+    if(row==='source'){ const d=r[1]-r[0]; edBlankRemove(r[0], r[1]); ED.model.blanks=ED.model.blanks.map(([a,b])=>a>=r[1]-1e-6?[a-d,b-d]:[a,b]); }
     if(s.kind==='segment') ED.model.segments.splice(ED.model.segments.indexOf(s.obj),1);
     else if(s.kind==='clip') for(const x of edGroup(s.obj).frags) ED.model.audio.splice(ED.model.audio.indexOf(x),1);
     ED.sel=null; edDerive(); edClampFilm(row);
@@ -1446,7 +1514,8 @@ function edMenu(ev){
       add('Gain…', 'G', edFocusGain, !locked);
       sep();
       const m=ED.match, fit=m && m.obj===it.obj && m.res && m.res.deviation!=null && Math.abs(m.res.deviation)>=0.0005;
-      add('Use the target audio here', 'Supr', ()=>edOp('remove'), !locked);
+      add('Delete (silence)', 'Supr', ()=>edOp('remove'), !locked);
+      add('Use the target audio here', '', ()=>edOp('cliptarget'), !locked);
       add('Adjust to the waveform', '', ()=>edOp('fit'), !!fit && !locked);
       add('Zoom to the clip', 'F', edZoomToSelection);
       sep();
@@ -1461,9 +1530,19 @@ function edMenu(ev){
       sep();
       add('Delete and close the gap', 'Mayús+Supr', edRippleDelete, !locked);
       add('Delete', 'Supr', ()=>edOp('remove'), !locked);
+    }else if(it.kind==='xfade'){
+      const b=edXfadeOf(it);
+      add('Length…', '', ()=>{ const el=$('ed-xfade'); if(el){ el.focus(); el.select(); } }, !locked);
+      add('Hard cut (0 ms)', 'Supr', ()=>edOp('xfset', 0), !locked && !!b && b.ms!==0);
+      add(T('Automatic')+` (${b?b.auto:''} ms)`, '', ()=>edOp('xfauto'), !locked && !!b && b.user);
     }else{   // a gap
-      if(it.track==='audio'){
+      if(it.track==='audio' && it.blank){
+        add('Use the target audio here', '', ()=>edOp('target'), !locked);
         add('Put the source audio here', '', ()=>edOp('fill'), !locked);
+        sep();
+      }else if(it.track==='audio'){
+        add('Put the source audio here', '', ()=>edOp('fill'), !locked);
+        add('Leave in silence', 'Supr', ()=>edOp('remove'), !locked);
         add('Gain…', 'G', edFocusGain, !locked);
         sep();
       }
@@ -1517,6 +1596,7 @@ function edSplitAt(kind, obj, t0){
     else{
       const g=G.frags.find(x=>x.start<t && t<x.end);
       const right={...g, start:t, edited:true, cut:true}; g.end=t; g.edited=true;
+      delete right.xfade_in; delete g.xfade_out;
       edSplitMarks(g, right, 'source');
       M.audio.push(right);
     }
@@ -1538,10 +1618,20 @@ const ED_OPS={
   },
   remove(){
     if(ED.sel.kind==='marker'){ const list=ED.sel.clip ? ED.sel.clip.obj.markers : ED.model.markers; list.splice(list.indexOf(ED.sel.obj),1); ED.sel=null; return; }
+    if(ED.sel.kind==='xfade'){ const fr=edXfadeFrag(ED.sel.i, ED.sel.key); if(fr) fr[ED.sel.key]=0; return; }   // a hard cut
     const M=ED.model, r=edSelRange(), track=ED.sel.kind==='segment'?'picture':'audio';
+    if(ED.sel.kind==='gap'){ edBlankAdd(r[0], r[1]); ED.sel={kind:'gap', track, a:r[0], b:r[1], blank:true}; return; }   // the target audio there: silence
     if(ED.sel.kind==='segment') M.segments.splice(M.segments.indexOf(ED.sel.obj),1);
-    else for(const x of edGroup(ED.sel.obj).frags) M.audio.splice(M.audio.indexOf(x),1);
-    ED.sel = r ? {kind:'gap', track, a:r[0], b:r[1]} : null;
+    else{ for(const x of edGroup(ED.sel.obj).frags) M.audio.splice(M.audio.indexOf(x),1); if(r) edBlankAdd(r[0], r[1]); }   // a source clip: silence there
+    ED.sel = r ? {kind:'gap', track, a:r[0], b:r[1], blank:track==='audio'} : null;
+  },
+  cliptarget(){   // the source clip goes and the target audio plays there
+    const M=ED.model, r=edSelRange();
+    for(const x of edGroup(ED.sel.obj).frags) M.audio.splice(M.audio.indexOf(x),1);
+    if(r){ edBlankRemove(r[0], r[1]); ED.sel={kind:'gap', track:'audio', a:r[0], b:r[1], blank:false}; } else ED.sel=null;
+  },
+  target(){   // a blank range: the target audio again
+    const {a,b}=ED.sel; edBlankRemove(a, b); ED.sel={kind:'gap', track:'audio', a, b, blank:false};
   },
   fill(){   // the source audio in a range that had the target audio, at the offset of the nearest clip
     const M=ED.model, {a,b}=ED.sel;
@@ -1560,7 +1650,10 @@ function edOp(name, ...args){
   if(edLocked(edSelTrack())){ toast(T('The track is locked.')); return; }
   if(name==='slip' || name==='shift'){ edDo(ED_OPS[name](...args)); return; }
   if(name==='fit'){ const f=ED_OPS.fit(); if(f) edDo(f); return; }
-  if(name==='remove' && ED.sel.kind==='gap') return;
+  if(name==='remove' && ED.sel.kind==='gap' && (ED.sel.track!=='audio' || ED.sel.blank)) return;
+  if(name==='xfset' || name==='xfauto'){ if(ED.sel.kind!=='xfade') return;
+    const s=ED.sel, b=edXfadeOf(s), fr=edXfadeFrag(s.i, s.key); if(!b || !fr) return;
+    edDo(()=>{ if(name==='xfauto') delete fr[s.key]; else fr[s.key]=Math.max(0, Math.min(b.max, Math.round(args[0]))); }); ED.tools=''; edInfo(); return; }
   if(name==='gain' || name==='gainset'){
     const s=ED.sel; if(!(s.kind==='clip' || (s.kind==='gap' && s.track==='audio'))) return;
     const now = s.kind==='clip' ? D_gain() : edGapGain(s);
@@ -1577,7 +1670,7 @@ function edOp(name, ...args){
 // --- the tools of the selection (under the pictures) and the waveform check of an audio clip
 function edTools(){
   const s=ED.sel, m=ED.match;
-  const sig=JSON.stringify([s&&s.kind, s&&s.track, s&&s.a, edSelIndex(), s&&s.kind==='clip'&&ED.data?[ED.data.audio_fades[edSelIndex()], ED.data.audio_gain[edSelIndex()]]:null, s&&s.kind==='marker'?[ED.model.markers.indexOf(s.obj), edMarkerT(s), s.obj.color, !!s.clip]:null, m&&m.obj===(s&&s.obj)?[m.pending, m.res]:null, LANG]);
+  const sig=JSON.stringify([s&&s.kind, s&&s.track, s&&s.a, s&&s.blank, s&&s.kind==='xfade'?[s.i, s.key, (edXfadeOf(s)||{}).ms]:null, edSelIndex(), s&&s.kind==='clip'&&ED.data?[ED.data.audio_fades[edSelIndex()], ED.data.audio_gain[edSelIndex()]]:null, s&&s.kind==='marker'?[ED.model.markers.indexOf(s.obj), edMarkerT(s), s.obj.color, !!s.clip]:null, m&&m.obj===(s&&s.obj)?[m.pending, m.res]:null, LANG]);
   if(sig===ED.tools) return;
   ED.tools=sig;
   const el=$('ed-tools'), b=(op,label,tip)=>`<button data-op="${op}" title="${esc(T(tip||''))}">${esc(label)}</button>`;
@@ -1603,7 +1696,7 @@ function edTools(){
     h=`<span class="ed-group"><span class="ed-label">${esc(T('Audio offset'))}</span>${b('shift:'+(-f),'−1 '+T('fr'),'Alt+←')}${b('shift:-0.01','−10 ms')}${b('shift:-0.001','−1 ms')}${b('shift:'+(-1/ED_SR),'−1 '+T('smp'),'One audio sample earlier (1/48000 s)')}${b('shift:'+(1/ED_SR),'+1 '+T('smp'),'One audio sample later (1/48000 s)')}${b('shift:0.001','+1 ms')}${b('shift:0.01','+10 ms')}${b('shift:'+f,'+1 '+T('fr'),'Alt+→')}</span>`
       +edGainControls('Gain', D_gain())
       +edFadeControls()
-      +`<span class="ed-group">${b('split',T('Split'),'Splits the clip at the playhead (Ctrl+K)')}${b('remove',T('Use the target audio'),'Removes the clip: there, the target audio plays (Delete)')}</span>`;
+      +`<span class="ed-group">${b('split',T('Split'),'Splits the clip at the playhead (Ctrl+K)')}${b('remove',T('Delete'),'Removes the clip: there, silence (Delete)')}${b('cliptarget',T('Use the target audio'),'Removes the clip: there, the target audio plays')}</span>`;
     let txt='';
     if(m && m.obj===s.obj){
       if(m.pending) txt=T('Measuring the waveform…');
@@ -1617,9 +1710,19 @@ function edTools(){
       }
     }
     h+=`<span class="ed-match"><span>${txt}</span></span>`;
+  }else if(s.kind==='xfade'){
+    const x=edXfadeOf(s); if(!x){ el.innerHTML=''; return; }
+    const opts='<datalist id="ed-xf-list">'+[0,10,20,40,80,200,500,1000].filter(v=>v<=x.max).map(v=>`<option value="${v}">`).join('')+'</datalist>';
+    h=`<span class="ed-group" title="${esc(T('Length of the crossfade at this cut, in ms (it starts at the cut)'))}"><span class="ed-label">${esc(T('Crossfade'))}</span>`
+      +`<input type="number" class="ed-fade" id="ed-xfade" list="ed-xf-list" min="0" max="${x.max}" step="10" value="${x.ms}"><span class="ed-label">ms</span>${opts}</span>`
+      +`<span class="ed-group">${b('xfset:0',T('Hard cut'),'No crossfade at this cut (Delete)')}${b('xfauto',T('Automatic')+` (${x.auto} ms)`,'Back to the usual crossfade')}</span>`
+      +`<span class="ed-hint">${esc(T('Drag the box to change its length.'))}</span>`;
+  }else if(s.track==='audio' && s.blank){
+    h=`<span class="ed-group">${b('target',T('Use the target audio'),'The target audio plays in this range again')}${b('fill',T('Use the source audio'),'Fills this range with the source audio, at the offset of the nearest clip')}</span>`
+      +`<span class="ed-hint">${esc(T('Silence: nothing plays here.'))}</span>`;
   }else if(s.track==='audio'){
     h=edGainControls('Level over the automatic one', edGapGain(s))
-      +`<span class="ed-group">${b('fill',T('Use the source audio'),'Fills this range with the source audio, at the offset of the nearest clip')}</span>`;
+      +`<span class="ed-group">${b('fill',T('Use the source audio'),'Fills this range with the source audio, at the offset of the nearest clip')}${b('remove',T('Silence'),'Leaves this range silent: no target audio (Delete)')}</span>`;
   }else{
     h=`<span class="ed-hint">${esc(T('No source picture in this range.'))}</span>`;
   }
@@ -1627,6 +1730,9 @@ function edTools(){
   const gi=$('ed-gain');
   if(gi) gi.addEventListener('change', ()=>{ const v=parseFloat(String(gi.value).replace(',','.')); if(!isNaN(v)) edOp('gainset', v); });
   if(gi) gi.addEventListener('keydown', e=>{ if(e.key==='Enter' || e.key==='Escape'){ gi.blur(); e.preventDefault(); e.stopPropagation(); } });
+  const xi=$('ed-xfade');
+  if(xi) xi.addEventListener('change', ()=>{ const v=parseFloat(String(xi.value).replace(',','.')); if(!isNaN(v)) edOp('xfset', v); });
+  if(xi) xi.addEventListener('keydown', e=>{ if(e.key==='Enter' || e.key==='Escape'){ xi.blur(); e.preventDefault(); e.stopPropagation(); } });
   for(const side of ['in','out']){
     const f=$('ed-fade-'+side);
     if(f) f.addEventListener('change', ()=>{ const t=String(f.value).trim(); const v=t===''?null:parseFloat(t.replace(',','.')); if(v===null || !isNaN(v)) edOp('fade', side, v); });
@@ -1687,7 +1793,7 @@ async function edSave(){
   if(!ED.dirty || !ED.model) return;
   $('ed-save').disabled=true;
   try{
-    const j=await (await fetch('/api/editor_save',{method:'POST',body:JSON.stringify({analysis:analysisPathValue(), target:V.target, source:V.source, segments:ED.model.segments, audio:ED.model.audio, markers:ED.model.markers, gap_gains:ED.model.gap_gains})})).json();
+    const j=await (await fetch('/api/editor_save',{method:'POST',body:JSON.stringify({analysis:analysisPathValue(), target:V.target, source:V.source, segments:ED.model.segments, audio:ED.model.audio, markers:ED.model.markers, gap_gains:ED.model.gap_gains, blanks:ED.model.blanks})})).json();
     if(!j.ok){ toast(T(j.error||'The analysis cannot be saved now.'), 6000); edButtons(); return; }
     ED.saving=true; ED.dirty=false;
     toast(j.original ? T('Saved in the analysis. The analysis as it was made is kept in {0}', j.original) : T('Saved in the analysis.'), 6000);
@@ -1716,7 +1822,7 @@ document.addEventListener('keydown', e=>{
   else if(ctrl && k==='s') edSave();
   else if(ctrl && (e.key==='+' || e.key==='=')) edOp('gain', 1);
   else if(ctrl && e.key==='-') edOp('gain', -1);
-  else if(ctrl && k==='k') edOp('split');
+  else if(ctrl && k==='k') edSplitActive();
   else if(!ctrl && k==='s') edToggleSnap();
   else if(!ctrl && k==='c') edSetTool('cut');
   else if(!ctrl && k==='v') edSetTool('select');

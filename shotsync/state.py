@@ -22,6 +22,7 @@ class RunState:
     markers: list = field(default_factory=list)  # the user's markers (editor): {t, text, color}
     clip_markers: list = field(default_factory=list)  # markers of the editor's clips: {kind: video/audio, t, text}
     gap_gains: list = field(default_factory=list)  # level over the automatic one in a target audio range (editor): {t, gain_db}
+    blank_ranges: list = field(default_factory=list)  # [start, end] (s) left silent in the editor where there is no source audio
     measure_audio: dict = field(default_factory=dict)  # source and target audio at 8 kHz used to measure
     target_gain_db: float | None = None  # overall target audio gain measured while building the audio
     soft_pulldown: set = field(default_factory=set)  # 29.97 videos that are 23.976 with flag-based telecine

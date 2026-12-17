@@ -273,6 +273,8 @@ def load_analysis(path: Path, args: argparse.Namespace):
                 gain_db=float(x.get("gain_db") or 0.0),
                 fade_in=None if x.get("fade_in") is None else float(x["fade_in"]),
                 fade_out=None if x.get("fade_out") is None else float(x["fade_out"]),
+                xfade_in=None if x.get("xfade_in") is None else float(x["xfade_in"]),
+                xfade_out=None if x.get("xfade_out") is None else float(x["xfade_out"]),
             )
         )
     state.run.splices[:] = d.get("splices", [])
@@ -288,6 +290,7 @@ def load_analysis(path: Path, args: argparse.Namespace):
         for x in d.get("audio", []) for m in x.get("markers", [])
     ]  # fmt: skip
     state.run.gap_gains[:] = d.get("gap_gains", [])
+    state.run.blank_ranges[:] = [[float(a), float(b)] for a, b in d.get("blank_ranges", [])]
     log.info(
         _t("  source {0:.3f} fps, target {1:.3f} fps; {2} video segments, {3} audio clips").format(
             source.fps, target.fps, len(segments), len(segs)
