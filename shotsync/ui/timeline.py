@@ -237,7 +237,7 @@ class Timeline(QWidget):
             self.zoom(0.5, self.m.pos)
         elif k == Qt.Key_Minus:
             self.zoom(2, self.m.pos)
-        elif k == Qt.Key_Backslash:
+        elif k == Qt.Key_Backslash or e.text() == "\\":  # (on a Spanish keyboard \\ is AltGr+º)
             self.fit()
         else:
             super().keyPressEvent(e)

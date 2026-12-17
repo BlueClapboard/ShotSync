@@ -52,7 +52,16 @@ class EditorWindow(QMainWindow):
         self.timeline.seek.connect(lambda _t: self._times())
         self._times()
         self.resize(1400, 860)
+        screen = self.screen().availableGeometry()  # inside the free part of the screen (a taskbar on top too)
+        self.resize(min(1400, screen.width() - 40), min(860, screen.height() - 40))
+        self.move(screen.center() - self.rect().center())
         self.timeline.setFocus()
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() == Qt.Key_Escape:  # as the web editor: Esc closes it
+            self.close()
+        else:
+            super().keyPressEvent(e)
 
     def _times(self) -> None:
         self.tc.setText(f"{tc(self.model.pos, self.model.fps)}   /   {tc(self.model.duration, self.model.fps)}")
