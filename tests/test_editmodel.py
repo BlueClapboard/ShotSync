@@ -1,0 +1,173 @@
+"""The Qt editor's model (shotsync/ui/editmodel.py) gives the same edits as the web editor (editor.js): the
+same steps are run on both, from the same analysis, and the model is compared after every step. Needs Node.js
+(skipped without it)."""
+
+import json
+import math
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from shotsync.ui.editmodel import EditModel, Item
+
+RUNNER = Path(__file__).parent / "editor" / "run_editor_js.js"
+FPS = 24000 / 1001
+
+
+def analysis(ratio=1.0):
+    """A small made-up analysis: three picture segments with gaps and a different offset each, source audio
+    in pieces (two checked by the waveform, one by the picture only, one cut), a gain, fades, a changed
+    crossfade, a range left silent, a level of the target audio and markers."""
+    return {
+        "ratio": ratio, "source_frames": 2400, "target_frames": 2600,
+        "segments": [
+            {"a0": 0, "a1": 599, "offset_frames": 12, "shots": 5, "confidence": 0.9},
+            {"a0": 640, "a1": 1399, "offset_frames": 30, "shots": 8, "confidence": 0.8,
+             "non_matching_shots": [[900, 3], [1300, 2]], "markers": [{"a": 700, "text": "x"}]},
+            {"a0": 1450, "a1": 2350, "offset_frames": 70},
+        ],
+        "audio": [
+            {"start": 0.5, "end": 10.0, "A": 0.5, "measured": "waveform", "confidence": 9},
+            {"start": 10.0, "end": 14.0, "A": 0.5, "measured": "picture"},
+            {"start": 14.0, "end": 25.0, "A": 1.25, "measured": "waveform", "gain_db": -3, "fade_in": 200},
+            {"start": 25.0, "end": 40.0, "A": 1.25, "measured": "waveform", "cut": True, "xfade_out": 30,
+             "markers": [{"s": 30.0, "text": "m"}]},
+            {"start": 44.0, "end": 80.0, "A": 2.9, "measured": "unverified"},
+            {"start": 82.0, "end": 100.0, "A": 2.95, "measured": "waveform", "fade_out": 500},
+        ],
+        "markers": [{"t": 12.0, "text": "mark"}],
+        "gap_gains": [{"t": 42.0, "gain_db": 2}],
+        "blanks": [[80.0, 81.0]],
+    }
+
+
+DURATION = 2600 / FPS
+
+SCENARIOS = {
+    "delete a clip, then the silence back to the target audio": [
+        {"sel": ["clip", 1]}, {"op": "remove"}, {"sel": ["gap", "audio", 15.0]}, {"op": "target"}],
+    "target audio left silent, then source audio put there": [
+        {"sel": ["gap", "audio", 42.0]}, {"op": "remove"}, {"sel": ["gap", "audio", 42.0]}, {"op": "fill"}],
+    "use the target audio instead of a clip": [{"sel": ["clip", 3]}, {"op": "cliptarget"}],
+    "delete a segment": [{"sel": ["segment", 1]}, {"op": "remove"}],
+    "split a segment and a clip at the playhead": [
+        {"pos": 40.0, "sel": ["segment", 1]}, {"op": "split"}, {"pos": 20.0, "sel": ["clip", 1]}, {"op": "split"}],
+    "split on the active tracks (Ctrl+K)": [{"pos": 50.0, "split_active": [True, True]},
+                                            {"pos": 12.0, "split_active": [False, True]}],
+    "ripple delete a segment, a clip and a silent range": [
+        {"sel": ["segment", 0]}, {"ripple_delete": 1}, {"sel": ["clip", 1]}, {"ripple_delete": 1},
+        {"sel": ["gap", "audio", 69.5]}, {"ripple_delete": 1}],
+    "move a clip over another one, then a segment": [
+        {"move": [["clip", 3]], "dt": 7.3}, {"move": [["segment", 2]], "dt": -3.0}],
+    "move a clip and a segment together": [{"move": [["clip", 0], ["segment", 0]], "dt": 2.04}],
+    "trim edges: normal, rolling and ripple": [
+        {"edge": ["source", 0, "end", 8.0, False, False]}, {"edge": ["source", 1, "start", 12.0, True, False]},
+        {"edge": ["picture", 1, "end", 50.0, False, True]}, {"edge": ["picture", 0, "start", 3.0, False, False]},
+        {"edge": ["source", 3, "end", 70.0, False, True]}],
+    "gain, fades and an automatic crossfade": [
+        {"sel": ["clip", 0]}, {"op": "gainset", "args": [4.5]}, {"op": "gain", "args": [-1]},
+        {"op": "fade", "args": ["out", 333.6]}, {"op": "fadetoggle", "args": [0]},
+        {"sel": ["xfade", 1]}, {"op": "xfset", "args": [55.4]}, {"sel": ["xfade", 2]}, {"op": "remove"},
+        {"sel": ["gap", "audio", 42.0]}, {"op": "gainset", "args": [-6]}],
+    "slip and shift": [{"sel": ["segment", 1]}, {"op": "slip", "args": [5]}, {"sel": ["clip", 3]},
+                       {"op": "shift", "args": [0.0417]}],
+    "several items: gain, delete, ripple delete": [
+        {"multi": [["clip", 0], ["clip", 2]]}, {"op": "gainset", "args": [2]},
+        {"multi": [["clip", 1], ["segment", 2]]}, {"op": "remove"},
+        {"multi": [["clip", 0], ["segment", 0]]}, {"ripple_delete": 1}],
+    "undo and redo": [{"sel": ["clip", 2]}, {"op": "remove"}, {"sel": ["segment", 0]}, {"op": "remove"},
+                      {"undo": 1}, {"undo": 1}, {"redo": 1}],
+}
+
+
+def run_js(raw, steps):
+    r = subprocess.run(["node", str(RUNNER)], input=json.dumps({"raw": raw, "fps": FPS, "duration": DURATION,
+                       "steps": steps}), capture_output=True, text=True, check=True)  # fmt: skip
+    return [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
+
+
+def pick(m: EditModel, s):
+    if s[0] == "segment":
+        return Item("segment", m.model["segments"][s[1]])
+    if s[0] == "clip":
+        return Item("clip", m.groups[s[1]]["frags"][0])
+    if s[0] == "gap":
+        lst = m.d["a1gaps"] if s[1] == "audio" else [[a, b, False] for a, b in m.gaps(m.d["segments"])]
+        g = next(x for x in lst if x[0] <= s[2] < x[1])
+        return Item("gap", track=s[1], a=g[0], b=g[1], blank=bool(g[2]))
+    if s[0] == "xfade":
+        x = [b for b in m.d["xfades"] if b["kind"] == "x"][s[1]]
+        return Item("xfade", i=x["i"], key=x["key"])
+    raise ValueError(s)
+
+
+def run_py(raw, steps):
+    m, out = EditModel(raw, FPS, DURATION), []
+    for st in steps:
+        if st.get("pos") is not None:
+            m.pos = st["pos"]
+        if st.get("sel"):
+            m.sel, m.msel = pick(m, st["sel"]), []
+        if st.get("multi"):
+            m.set_multi([pick(m, s) for s in st["multi"]])
+        if st.get("op"):
+            m.op(st["op"], *st.get("args", []))
+        if st.get("ripple_delete"):
+            m.ripple_delete()
+        if st.get("split_active"):
+            m.split_active(*st["split_active"])
+        if st.get("move"):
+            base = m.snapshot()
+            items = [pick(m, s) for s in st["move"]]
+            if len(items) > 1:
+                m.set_multi(items)
+            m.drag(base, m.move, m.sel_idx(items), st["dt"])
+            m.end_drag(base)
+        if st.get("edge"):
+            row, i, side, t, roll, ripple = st["edge"]
+            base = m.snapshot()
+            m.drag(base, m.edge_to, row, i, side, m.snap_time(t), roll, ripple)
+            m.end_drag(base)
+        if st.get("undo"):
+            m.undo()
+        if st.get("redo"):
+            m.redo()
+        out.append(json.loads(m.snapshot()))
+    return out
+
+
+def same(a, b, where="model"):
+    if isinstance(a, dict) and isinstance(b, dict):
+        assert sorted(a) == sorted(b), f"{where}: keys {sorted(a)} != {sorted(b)}"
+        for k in a:
+            same(a[k], b[k], f"{where}.{k}")
+    elif isinstance(a, list) and isinstance(b, list):
+        assert len(a) == len(b), f"{where}: {len(a)} items != {len(b)}"
+        for i, (x, y) in enumerate(zip(a, b)):
+            same(x, y, f"{where}[{i}]")
+    elif isinstance(a, bool) or isinstance(b, bool) or a is None or b is None or isinstance(a, str):
+        assert a == b, f"{where}: {a!r} != {b!r}"
+    else:
+        assert math.isclose(a, b, rel_tol=0, abs_tol=1e-9), f"{where}: {a!r} != {b!r}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js to run editor.js")
+@pytest.mark.parametrize("ratio", [1.0, 25 / (24000 / 1001)])
+@pytest.mark.parametrize("name", list(SCENARIOS))
+def test_same_edits_as_the_web_editor(name, ratio):
+    raw = analysis(ratio)
+    steps = SCENARIOS[name]
+    js, py = run_js(raw, steps), run_py(raw, steps)
+    assert len(js) == len(py)
+    for k, (a, b) in enumerate(zip(js, py)):
+        same(a, b, f"step {k} {steps[k]}")
+
+
+def test_derived_plan():
+    m = EditModel(analysis(), FPS, DURATION)
+    assert len(m.groups) == 5  # pieces in a row with the same offset are one clip; a cut starts another
+    assert m.d["audio"][0][2] == "waveform" and m.d["audio"][3][2] == "unverified"
+    assert [g[2] for g in m.d["a1gaps"]].count(True) == 1  # the silent range
+    assert any(x["kind"] == "x" and x["user"] for x in m.d["xfades"])  # the changed crossfade

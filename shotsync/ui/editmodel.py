@@ -1,0 +1,1058 @@
+"""The editor's model: what the analysis keeps that the editor changes (picture segments, source audio clips,
+markers, levels of the target audio, ranges left silent), the derived plan the timeline draws, and every
+editing operation, with undo and redo.
+
+It is the logic of the web editor (launcher/static/editor.js) in Python, operation by operation and with the
+same arithmetic (JavaScript's rounding, the same tolerances), so that the same edits give the same saved
+analysis; tests/test_editmodel.py checks it against editor.js itself. The Qt editor draws ``derived`` and
+calls these operations; the saved file is still written by launcher/editing.py.
+
+Items are the dicts of the model, compared by identity (as the web editor compares its objects): a segment
+is one dict of ``model["segments"]``; an audio clip is a run of pieces of ``model["audio"]`` (pieces in a row
+with the same offset, unless one starts a cut), named by its first piece.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+
+CROSSFADE_MS = 10  # between two different source clips (as the export)
+TARGET_FADE_MS = 80  # with the target audio or a silent range
+GAIN_LIMIT = 20.0  # dB, either way
+FADE_LIMIT = 5000  # ms
+SAMPLE_RATE = 48000  # what the audio moves snap to
+
+
+def jround(x: float) -> int:
+    """JavaScript's Math.round: halves go up (Python's round() takes them to the even number)."""
+    return math.floor(x + 0.5)
+
+
+def _index(items: list, obj) -> int:
+    """indexOf by identity, -1 when missing."""
+    for i, x in enumerate(items):
+        if x is obj:
+            return i
+    return -1
+
+
+def _has(items: list, obj) -> bool:
+    return _index(items, obj) >= 0
+
+
+def _remove(items: list, obj) -> None:
+    i = _index(items, obj)
+    if i >= 0:
+        del items[i]
+
+
+class Item:
+    """A selection: a segment, a clip (its first piece), a range without source item (gap), a crossfade or
+    a marker; ``blank`` for an A1 range left silent."""
+
+    __slots__ = ("kind", "obj", "track", "a", "b", "blank", "i", "key", "clip")
+
+    def __init__(self, kind, obj=None, track=None, a=None, b=None, blank=False, i=None, key=None, clip=None):
+        self.kind, self.obj, self.track, self.a, self.b = kind, obj, track, a, b
+        self.blank, self.i, self.key, self.clip = blank, i, key, clip
+
+    def same(self, other) -> bool:
+        return other is not None and self.kind == other.kind and self.obj is other.obj
+
+    def __repr__(self) -> str:
+        return f"Item({self.kind}, {self.track or ''} {self.a if self.a is not None else ''})"
+
+
+class EditModel:
+    def __init__(self, raw: dict, fps: float, duration: float):
+        """``raw``: the "raw" part of the editor's data (server.analysis_model): ratio, frames, segments,
+        audio, markers, gap_gains, blanks."""
+        self.fps, self.duration = float(fps), float(duration)
+        self.ratio = float(raw["ratio"])
+        self.source_frames, self.target_frames = int(raw["source_frames"]), int(raw["target_frames"])
+        self.model = copy.deepcopy({"segments": raw["segments"], "audio": raw["audio"],
+                                    "markers": raw.get("markers") or [], "gap_gains": raw.get("gap_gains") or [],
+                                    "blanks": raw.get("blanks") or []})  # fmt: skip
+        self.groups: list = []
+        self.d: dict = {}
+        self.sel: Item | None = None
+        self.msel: list = []
+        self.pos = 0.0  # the playhead (s)
+        self.undo_stack: list = []
+        self.redo_stack: list = []
+        self.derive()
+        self.saved = self.snapshot()
+
+    # --- state ---------------------------------------------------------------------------------------
+
+    def snapshot(self) -> str:
+        return json.dumps(self.model, separators=(",", ":"))
+
+    @property
+    def dirty(self) -> bool:
+        return self.snapshot() != self.saved
+
+    def restore(self, snap: str) -> None:
+        self.model = json.loads(snap)
+        self.derive()
+
+    def do(self, fn, *args):
+        """One undoable change: None when it went through (or changed nothing), the message when it could not."""
+        before = self.snapshot()
+        msg = fn(*args)
+        if isinstance(msg, str):
+            return msg
+        if self.snapshot() == before:
+            return None
+        self.undo_stack.append(before)
+        self.redo_stack = []
+        self.derive()
+        return None
+
+    def undo(self) -> None:
+        if not self.undo_stack:
+            return
+        self.redo_stack.append(self.snapshot())
+        self.model = json.loads(self.undo_stack.pop())
+        self.sel, self.msel = None, []
+        self.derive()
+
+    def redo(self) -> None:
+        if not self.redo_stack:
+            return
+        self.undo_stack.append(self.snapshot())
+        self.model = json.loads(self.redo_stack.pop())
+        self.sel, self.msel = None, []
+        self.derive()
+
+    # --- what the timeline draws -------------------------------------------------------------------------
+
+    def n(self, s: dict, a: float) -> int:
+        """The target frame where source frame ``a`` of segment ``s`` is shown."""
+        return jround(self.ratio * a + s["offset_frames"])
+
+    def sort(self) -> None:
+        self.model["segments"].sort(key=lambda s: self.n(s, s["a0"]))
+        self.model["audio"].sort(key=lambda g: g["start"])
+
+    def derive(self) -> None:
+        M, fps, d = self.model, self.fps, self.d
+        self.sort()
+        M["markers"] = M.get("markers") or []
+        M["markers"].sort(key=lambda m: m["t"])
+        M["gap_gains"] = M.get("gap_gains") or []
+        d["segments"] = [[self.n(s, s["a0"]) / fps, (self.n(s, s["a1"]) + 1) / fps, s["offset_frames"] / fps]
+                         for s in M["segments"]]  # fmt: skip
+        d["segments_edited"] = [bool(s.get("edited")) for s in M["segments"]]
+        groups: list = []
+        for g in M["audio"]:
+            G = groups[-1] if groups else None
+            p = G["frags"][-1] if G else None
+            if p and abs(g["start"] - p["end"]) < 1e-6 and abs(g["A"] - p["A"]) <= 1e-6 and not g.get("cut"):
+                G["frags"].append(g)
+            else:
+                groups.append({"frags": [g]})
+        self.groups = groups
+
+        def kind(f):
+            if any(x.get("measured") == "waveform" for x in f):
+                return "waveform"
+            if all(x.get("measured") == "unverified" for x in f):
+                return "unverified"
+            return next((x for x in f if x.get("measured") != "unverified"), f[0]).get("measured")
+
+        d["audio"] = [[G["frags"][0]["start"], G["frags"][-1]["end"], kind(G["frags"]), G["frags"][0]["A"]] for G in groups]
+        d["audio_edited"] = [any(x.get("edited") for x in G["frags"]) for G in groups]
+        d["audio_gain"] = [float(G["frags"][0].get("gain_db") or 0) for G in groups]
+        d["audio_fades"] = [[G["frags"][0].get("fade_in"), G["frags"][-1].get("fade_out")] for G in groups]
+        M["blanks"] = self._trim_blanks(M.get("blanks") or [])
+        gaps = []
+        for p0, p1 in self.gaps(d["audio"]):
+            p = p0
+            for s0, s1 in M["blanks"]:
+                a, b = max(s0, p), min(s1, p1)
+                if b - a <= 1e-6:
+                    continue
+                if a - p > 1e-6:
+                    gaps.append([p, a, False])
+                gaps.append([a, b, True])
+                p = b
+            if p1 - p > 1e-6:
+                gaps.append([p, p1, False])
+        d["a1gaps"] = gaps
+        d["xfades"] = self._xfades()
+        diffs, segs = [], M["segments"]
+        for k in range(len(segs) + 1):
+            L = segs[k - 1] if k > 0 else None
+            R = segs[k] if k < len(segs) else None
+            fa = ((R["a0"] - 1) if R else self.source_frames - 1) - ((L["a1"] + 1) if L else 0) + 1
+            n0 = self.n(L, L["a1"]) + 1 if L else 0
+            fn = ((self.n(R, R["a0"]) - 1) if R else self.target_frames - 1) - n0 + 1
+            if fa <= 0 and fn == 0:
+                continue
+            kd = ("repeated_in_source" if fn < 0 else "missing_from_source" if fa <= 0
+                  else "extra_in_source" if fn <= 0 else "replaced")  # fmt: skip
+            diffs.append([n0 / fps, (n0 + max(fn, 0)) / fps, kd])
+        d["differences"] = diffs
+
+    def gaps(self, items) -> list:
+        """The ranges of a track with nothing on it (longer than half a frame)."""
+        out, half, pos = [], 0.5 / self.fps, 0.0
+        for a, b in sorted(([x[0], x[1]] for x in items), key=lambda x: x[0]):
+            if a - pos > half:
+                out.append([pos, a])
+            pos = max(pos, b)
+        if self.duration - pos > half:
+            out.append([pos, self.duration])
+        return out
+
+    def _trim_blanks(self, blanks) -> list:
+        joined: list = []
+        for a, b in sorted(([float(x[0]), float(x[1])] for x in blanks if float(x[1]) - float(x[0]) > 1e-6),
+                           key=lambda x: x[0]):  # fmt: skip
+            if joined and a <= joined[-1][1] + 1e-6:
+                joined[-1][1] = max(joined[-1][1], b)
+            else:
+                joined.append([a, b])
+        out = []
+        for a, b in joined:
+            for s, e, *_ in self.d["audio"]:
+                if e <= a or s >= b:
+                    continue
+                if s > a:
+                    out.append([a, s])
+                a = max(a, e)
+                if a >= b:
+                    break
+            if b - a > 1e-6:
+                out.append([a, b])
+        return out
+
+    def _xfades(self) -> list:
+        d, out, f = self.d, [], 1e-3
+
+        def room(t):
+            p = next((g for g in d["a1gaps"] if abs(g[0] - t) < f), None)
+            return p[1] - p[0] if p else 0
+
+        def xf(t, auto, i, key, length):
+            frags = self.groups[i]["frags"]
+            fr = frags[0] if key == "xfade_in" else frags[-1]
+            user = fr.get(key) is not None
+            ms = float(fr[key]) if user else auto
+            mx = max(0, min(2000, math.floor(length * 1000)))
+            return {"t0": t, "t1": t + min(ms, mx) / 1000, "kind": "x", "i": i, "key": key, "auto": auto,
+                    "ms": min(ms, mx), "user": user, "max": mx}  # fmt: skip
+
+        A_ = d["audio"]
+        for i, (a, b, _m, A) in enumerate(A_):
+            fi, fo = d["audio_fades"][i]
+            prev = A_[i - 1] if i > 0 else None
+            nxt = A_[i + 1] if i + 1 < len(A_) else None
+            if fi:
+                out.append({"t0": a, "t1": min(b, a + fi / 1000), "kind": "in"})
+            if fo:
+                out.append({"t0": max(a, b - fo / 1000), "t1": b, "kind": "out"})
+            if prev and abs(prev[1] - a) < f:
+                same = abs(prev[3] - A) < 1e-6 and d["audio_gain"][i - 1] == d["audio_gain"][i]
+                if not same and not d["audio_fades"][i - 1][1] and not fi:
+                    out.append(xf(a, CROSSFADE_MS, i, "xfade_in", b - a))
+            elif a > 0.02 and not fi:
+                out.append(xf(a, TARGET_FADE_MS, i, "xfade_in", b - a))
+            if not (nxt and abs(nxt[0] - b) < f) and self.duration - b > 0.02 and not fo:
+                out.append(xf(b, TARGET_FADE_MS, i, "xfade_out", room(b)))
+        return out
+
+    # --- items -------------------------------------------------------------------------------------------
+
+    def group_index(self, frag) -> int:
+        return next((i for i, G in enumerate(self.groups) if _has(G["frags"], frag)), -1)
+
+    def group(self, frag) -> dict:
+        return self.groups[self.group_index(frag)]
+
+    def span(self, row: str, i: int) -> list:
+        it = (self.d["segments"] if row == "picture" else self.d["audio"])[i]
+        return [it[0], it[1]]
+
+    def objs(self, row: str, idx) -> list:
+        return [self.model["segments"][i] for i in idx] if row == "picture" else [x for i in idx for x in self.groups[i]["frags"]]
+
+    def items_from(self, row: str, t: float) -> list:
+        items, f = (self.d["segments"] if row == "picture" else self.d["audio"]), 0.5 / self.fps
+        return [i for i, x in enumerate(items) if x[0] >= t - f]
+
+    def valid(self, it: Item) -> bool:
+        if it.kind == "segment":
+            return _has(self.model["segments"], it.obj)
+        if it.kind == "clip":
+            gi = self.group_index(it.obj)
+            return gi >= 0 and self.groups[gi]["frags"][0] is it.obj
+        return False
+
+    def sel_range(self, sel: Item | None = None):
+        s = sel or self.sel
+        if not s:
+            return None
+        if s.kind == "xfade":
+            return None
+        if s.kind == "segment":
+            i = _index(self.model["segments"], s.obj)
+            return self.span("picture", i) if i >= 0 else None
+        if s.kind == "clip":
+            i = self.group_index(s.obj)
+            return self.span("source", i) if i >= 0 else None
+        if s.kind == "gap":
+            return [s.a, s.b]
+        return None
+
+    def sel_list(self) -> list:
+        m = [it for it in self.msel if self.valid(it)]
+        if len(m) > 1 and self.sel and any(q.same(self.sel) for q in m):
+            return m
+        return [self.sel] if self.sel and self.sel.kind in ("segment", "clip") and self.valid(self.sel) else []
+
+    def sel_idx(self, items) -> dict:
+        o = {"picture": [], "source": []}
+        for it in items:
+            if it.kind == "segment":
+                o["picture"].append(_index(self.model["segments"], it.obj))
+            else:
+                o["source"].append(self.group_index(it.obj))
+        return o
+
+    def set_multi(self, items) -> None:
+        self.msel = list(items) if len(items) > 1 else []
+        self.sel = items[-1] if items else None
+
+    def select_all(self) -> None:
+        items = [Item("segment", s) for s in self.model["segments"]] + [Item("clip", G["frags"][0]) for G in self.groups]
+        self.set_multi(items)
+
+    def item_at(self, row: str, t: float):
+        """What a click at time ``t`` on a track selects (a segment, a clip, or the range with nothing)."""
+        if row == "picture":
+            i = next((k for k, (a, b, *_r) in enumerate(self.d["segments"]) if a <= t < b), -1)
+            if i >= 0:
+                return Item("segment", self.model["segments"][i])
+            g = next((x for x in self.gaps(self.d["segments"]) if x[0] <= t < x[1]), None)
+            return Item("gap", track="picture", a=g[0], b=g[1]) if g else None
+        i = next((k for k, (a, b, *_r) in enumerate(self.d["audio"]) if a <= t < b), -1)
+        if i >= 0:
+            return Item("clip", self.groups[i]["frags"][0])
+        g = next((x for x in self.d["a1gaps"] if x[0] <= t < x[1]), None)
+        return Item("gap", track="audio", a=g[0], b=g[1], blank=g[2]) if g else None
+
+    # --- blanks ------------------------------------------------------------------------------------------
+
+    def blank_add(self, a: float, b: float) -> None:
+        self.model["blanks"].append([a, b])  # (joined and trimmed by derive)
+
+    def blank_remove(self, a: float, b: float) -> None:
+        out = []
+        for s, e in self.model["blanks"]:
+            if e <= a or s >= b:
+                out.append([s, e])
+                continue
+            if s < a:
+                out.append([s, a])
+            if e > b:
+                out.append([b, e])
+        self.model["blanks"] = out
+
+    # --- splitting ---------------------------------------------------------------------------------------
+
+    def _split_marks(self, left: dict, right: dict, row: str) -> None:
+        if not left.get("markers"):
+            return
+        allm = left["markers"]
+        if row == "picture":
+            left["markers"] = [m for m in allm if m["a"] <= left["a1"]]
+            right["markers"] = copy.deepcopy([m for m in allm if m["a"] >= right["a0"]])
+        else:
+            left["markers"] = [m for m in allm if m["s"] + left["A"] < right["start"]]
+            right["markers"] = copy.deepcopy([m for m in allm if m["s"] + right["A"] >= right["start"]])
+
+    def split_at(self, kind: str, obj: dict, t0: float):
+        fps, M = self.fps, self.model
+        t = jround(t0 * fps) / fps
+        if kind == "segment":
+            s, r = obj, self.ratio
+            n = jround(t * fps)
+            a = jround((n - s["offset_frames"]) / r)
+            if not (s["a0"] < a <= s["a1"]):
+                return "Place the playhead inside the segment to split it."
+            right = copy.deepcopy(s)
+            s["a1"] = a - 1
+            right["a0"] = a
+            s["edited"] = right["edited"] = True
+            self._split_marks(s, right, "picture")
+            for k in ("non_matching_shots", "different_length_shots"):
+                if s.get(k):
+                    lo, hi = self.n(s, s["a0"]), self.n(s, s["a1"])
+                    s[k] = [v for v in s[k] if lo <= v[0] <= hi]
+                    lo, hi = self.n(right, right["a0"]), self.n(right, right["a1"])
+                    right[k] = [v for v in right[k] if lo <= v[0] <= hi]
+            M["segments"].append(right)
+        elif kind == "clip":
+            G = self.group(obj)
+            a, b = G["frags"][0]["start"], G["frags"][-1]["end"]
+            if not (a + 0.5 / fps < t < b - 0.5 / fps):
+                return "Place the playhead inside the clip to split it."
+            at = next((x for x in G["frags"] if abs(x["start"] - t) < 0.5 / fps), None)
+            if at:
+                at["cut"] = True
+                at["edited"] = True
+            else:
+                g = next(x for x in G["frags"] if x["start"] < t < x["end"])
+                right = {**g, "start": t, "edited": True, "cut": True}
+                g["end"] = t
+                g["edited"] = True
+                right.pop("xfade_in", None)
+                g.pop("xfade_out", None)
+                self._split_marks(g, right, "source")
+                M["audio"].append(right)
+        return None
+
+    def split_active(self, picture: bool, source: bool):
+        """Ctrl+K: what lies under the playhead on the active tracks, split there."""
+        t, f, jobs = self.pos, 0.5 / self.fps, []
+        if picture:
+            i = next((k for k, (a, b, *_r) in enumerate(self.d["segments"]) if a < t - f and t < b - f), -1)
+            if i >= 0:
+                jobs.append(("segment", self.model["segments"][i]))
+        if source:
+            i = next((k for k, (a, b, *_r) in enumerate(self.d["audio"]) if a < t - f and t < b - f), -1)
+            if i >= 0:
+                jobs.append(("clip", self.groups[i]["frags"][0]))
+        if not jobs:
+            return "The playhead is not inside a clip of the active tracks."
+
+        def run():
+            for k, o in jobs:
+                self.split_at(k, o, t)
+
+        return self.do(run)
+
+    # --- operations on the selection (the web editor's ED_OPS) ------------------------------------------
+
+    def op_slip(self, k: int):
+        s = self.sel.obj
+        if s["a0"] - k < 0 or s["a1"] - k > self.source_frames - 1:
+            return "The source has no more frames there."
+        s["a0"] -= k
+        s["a1"] -= k
+        s["offset_frames"] += k * self.ratio
+        s["edited"] = True
+        return None
+
+    def op_shift(self, sec: float):
+        for g in self.group(self.sel.obj)["frags"]:
+            g["A"] += sec
+            g["edited"] = True
+
+    def op_split(self):
+        return self.split_at(self.sel.kind, self.sel.obj, self.pos)
+
+    def op_remove(self):
+        M, s = self.model, self.sel
+        if s.kind == "marker":
+            lst = s.clip.obj["markers"] if s.clip else M["markers"]
+            _remove(lst, s.obj)
+            self.sel = None
+            return None
+        if s.kind == "xfade":
+            fr = self.xfade_frag(s.i, s.key)
+            if fr is not None:
+                fr[s.key] = 0
+            return None
+        r = self.sel_range()
+        track = "picture" if s.kind == "segment" else "audio"
+        if s.kind == "gap":
+            self.blank_add(r[0], r[1])
+            self.sel = Item("gap", track=track, a=r[0], b=r[1], blank=True)
+            return None
+        if s.kind == "segment":
+            _remove(M["segments"], s.obj)
+        else:
+            for x in list(self.group(s.obj)["frags"]):
+                _remove(M["audio"], x)
+            if r:
+                self.blank_add(r[0], r[1])
+        self.sel = Item("gap", track=track, a=r[0], b=r[1], blank=track == "audio") if r else None
+        return None
+
+    def op_cliptarget(self):
+        r = self.sel_range()
+        for x in list(self.group(self.sel.obj)["frags"]):
+            _remove(self.model["audio"], x)
+        if r:
+            self.blank_remove(r[0], r[1])
+            self.sel = Item("gap", track="audio", a=r[0], b=r[1], blank=False)
+        else:
+            self.sel = None
+
+    def op_target(self):
+        a, b = self.sel.a, self.sel.b
+        self.blank_remove(a, b)
+        self.sel = Item("gap", track="audio", a=a, b=b, blank=False)
+
+    def op_fill(self):
+        M, a, b = self.model, self.sel.a, self.sel.b
+        if not M["audio"]:
+            return "There is no source audio clip to take the offset from."
+        near, best = None, None
+        for g in M["audio"]:
+            dd = min(abs(g["end"] - a), abs(g["start"] - b))
+            if best is None or dd < best:
+                near, best = g, dd
+        clip = {"start": a, "end": b, "A": near["A"], "measured": "unverified", "method": "added in the editor",
+                "confidence": 0, "visual": False, "edited": True}  # fmt: skip
+        M["audio"].append(clip)
+        self.sel = Item("clip", clip)
+        return None
+
+    def op(self, name: str, *args):
+        """An operation on the selection, as the editor's buttons, menus and keys call it (edOp)."""
+        if not self.sel:
+            return None
+        if len(self.sel_list()) > 1:
+            return self._multi_op(name, *args)
+        s = self.sel
+        if name in ("slip", "shift"):
+            return self.do(getattr(self, "op_" + name), *args)
+        if name == "remove" and s.kind == "gap" and (s.track != "audio" or s.blank):
+            return None
+        if name in ("xfset", "xfauto"):
+            if s.kind != "xfade":
+                return None
+            b, fr = self.xfade_of(s), self.xfade_frag(s.i, s.key)
+            if not b or fr is None:
+                return None
+
+            def run():
+                if name == "xfauto":
+                    fr.pop(s.key, None)
+                else:
+                    fr[s.key] = max(0, min(b["max"], jround(args[0])))
+
+            return self.do(run)
+        if name in ("gain", "gainset"):
+            if not (s.kind == "clip" or (s.kind == "gap" and s.track == "audio")):
+                return None
+            now = float(self.group(s.obj)["frags"][0].get("gain_db") or 0) if s.kind == "clip" else self.gap_gain(s)
+            return self.do(self.set_gain, now + args[0] if name == "gain" else args[0])
+        if name == "fade":
+            return self.do(self.set_fade, *args) if s.kind == "clip" else None
+        if name == "fadetoggle":
+            if s.kind != "clip":
+                return None
+            side = "out" if args[0] else "in"
+            G = self.group(s.obj)
+            x = G["frags"][0] if side == "in" else G["frags"][-1]
+            return self.do(self.set_fade, side, None if x.get("fade_" + side) else 500)
+        before = self.sel
+
+        def run():
+            r = getattr(self, "op_" + name)(*args)
+            if isinstance(r, str):
+                self.sel = before
+            return r
+
+        return self.do(run)
+
+    def _multi_op(self, name: str, *args):
+        items = self.sel_list()
+        if name == "remove":
+            return self.multi_remove(False)
+        if name == "ripple":
+            return self.multi_remove(True)
+        clips = [it for it in items if it.kind == "clip"]
+        segs = [it for it in items if it.kind == "segment"]
+        if name in ("gain", "gainset"):
+            if not clips:
+                return None
+
+            def run():
+                for it in clips:
+                    fr = self.group(it.obj)["frags"]
+                    now = float(fr[0].get("gain_db") or 0)
+                    v = now + args[0] if name == "gain" else args[0]
+                    v = jround(max(-GAIN_LIMIT, min(GAIN_LIMIT, v)) * 10) / 10
+                    for x in fr:
+                        if v:
+                            x["gain_db"] = v
+                        else:
+                            x.pop("gain_db", None)
+                        x["edited"] = True
+
+            return self.do(run)
+        if name in ("slip", "shift"):
+
+            def run():
+                k = args[0]
+                if name == "slip":
+                    for it in segs:
+                        s = it.obj
+                        if s["a0"] - k < 0 or s["a1"] - k > self.source_frames - 1:
+                            continue
+                        s["a0"] -= k
+                        s["a1"] -= k
+                        s["offset_frames"] += k * self.ratio
+                        s["edited"] = True
+                else:
+                    for it in clips:
+                        for g in self.group(it.obj)["frags"]:
+                            g["A"] += k
+                            g["edited"] = True
+
+            return self.do(run)
+        return None
+
+    # --- levels and fades --------------------------------------------------------------------------------
+
+    def gap_gain(self, gap: Item) -> float:
+        return sum(float(e["gain_db"]) for e in self.model["gap_gains"] if gap.a <= e["t"] < gap.b)
+
+    def set_gain(self, v: float) -> None:
+        v = jround(max(-GAIN_LIMIT, min(GAIN_LIMIT, v)) * 10) / 10
+        s = self.sel
+        if s.kind == "clip":
+            for x in self.group(s.obj)["frags"]:
+                if v:
+                    x["gain_db"] = v
+                else:
+                    x.pop("gain_db", None)
+                x["edited"] = True
+        elif s.kind == "gap" and s.track == "audio":
+            M = self.model
+            M["gap_gains"] = [e for e in M["gap_gains"] if not (s.a <= e["t"] < s.b)]
+            if v:
+                M["gap_gains"].append({"t": (s.a + s.b) / 2, "gain_db": v})
+
+    def set_gains(self, clips: list, values: list):
+        """The Audio gain window: each clip (its first piece) to its value (dB)."""
+
+        def run():
+            for first, v in zip(clips, values):
+                for x in self.group(first)["frags"]:
+                    if v:
+                        x["gain_db"] = v
+                    else:
+                        x.pop("gain_db", None)
+                    x["edited"] = True
+
+        return self.do(run)
+
+    def set_fade(self, side: str, v) -> None:
+        G = self.group(self.sel.obj)
+        x = G["frags"][0] if side == "in" else G["frags"][-1]
+        k = "fade_" + side
+        if v is None:
+            x.pop(k, None)
+        else:
+            x[k] = max(0, min(FADE_LIMIT, jround(v)))
+        x["edited"] = True
+
+    def xfade_of(self, sel: Item):
+        if not sel or sel.kind != "xfade":
+            return None
+        return next((x for x in self.d["xfades"] if x["kind"] == "x" and x["i"] == sel.i and x["key"] == sel.key), None)
+
+    def xfade_frag(self, i: int, key: str):
+        if i is None or not (0 <= i < len(self.groups)):
+            return None
+        G = self.groups[i]
+        return G["frags"][0] if key == "xfade_in" else G["frags"][-1]
+
+    # --- dragging ---------------------------------------------------------------------------------------
+
+    def drag(self, base: str, fn, *args):
+        """One step of a drag (move, trim, slip, fade): the model as it was when the drag started (``base``),
+        then the change; what it changed is marked as edited (as the web editor's edDragTo). The editor
+        pushes ``base`` on the undo stack when the drag ends with a change (end_drag)."""
+        self.restore(base)
+        before = [(o, json.dumps(o, sort_keys=True)) for o in self.model["segments"] + self.model["audio"]]
+        r = fn(*args)
+        for o, j in before:
+            if (_has(self.model["segments"], o) or _has(self.model["audio"], o)) and json.dumps(o, sort_keys=True) != j:
+                o["edited"] = True
+        self.derive()
+        return r
+
+    def end_drag(self, base: str) -> None:
+        if self.snapshot() != base:
+            self.undo_stack.append(base)
+            self.redo_stack = []
+            self.derive()
+
+    # --- moving items --------------------------------------------------------------------------------------
+
+    def shift_items(self, row: str, idx, dt: float) -> None:
+        """Items moved by dt (their place and what plays in them; the picture by whole frames)."""
+        if row == "picture":
+            k = jround(dt * self.fps)
+            for s in [self.model["segments"][i] for i in idx]:
+                s["offset_frames"] += k
+        else:
+            for x in self.objs(row, idx):
+                x["start"] += dt
+                x["end"] += dt
+                x["A"] += dt
+
+    def overwrite(self, row: str, keep: list, a: float, b: float) -> None:
+        """What is moved over another item covers it, as in Premiere: the other one is cut back, split or gone."""
+        M, fps = self.model, self.fps
+        if row == "picture":
+            n0, n1, r = jround(a * fps), jround(b * fps) - 1, self.ratio
+
+            def a_of(s, n):
+                return jround((n - s["offset_frames"]) / r)
+
+            for s in list(M["segments"]):
+                if _has(keep, s):
+                    continue
+                s0, s1 = self.n(s, s["a0"]), self.n(s, s["a1"])
+                if s1 < n0 or s0 > n1:
+                    continue
+                if s0 >= n0 and s1 <= n1:
+                    _remove(M["segments"], s)
+                    continue
+                if s0 < n0 and s1 > n1:
+                    right = copy.deepcopy(s)
+                    a0 = a_of(right, n1 + 1)
+                    while self.n(right, a0) <= n1:
+                        a0 += 1
+                    right["a0"] = min(right["a1"], a0)
+                    right["edited"] = True
+                    M["segments"].append(right)
+                    a1 = a_of(s, n0 - 1)
+                    while self.n(s, a1) >= n0:
+                        a1 -= 1
+                    s["a1"] = max(s["a0"], a1)
+                    self._split_marks(s, right, "picture")
+                    continue
+                if s0 < n0:
+                    a1 = a_of(s, n0 - 1)
+                    while self.n(s, a1) >= n0:
+                        a1 -= 1
+                    s["a1"] = max(s["a0"], a1)
+                else:
+                    a0 = a_of(s, n1 + 1)
+                    while self.n(s, a0) <= n1:
+                        a0 += 1
+                    s["a0"] = min(s["a1"], a0)
+        else:
+            for x in list(M["audio"]):
+                if _has(keep, x) or x["end"] <= a + 1e-9 or x["start"] >= b - 1e-9:
+                    continue
+                if x["start"] >= a - 1e-9 and x["end"] <= b + 1e-9:
+                    _remove(M["audio"], x)
+                    continue
+                if x["start"] < a and x["end"] > b:
+                    right = {**x, "start": b, "cut": True, "edited": True}
+                    M["audio"].append(right)
+                    x["end"] = a
+                    self._split_marks(x, right, "source")
+                    continue
+                if x["start"] < a:
+                    x["end"] = a
+                else:
+                    x["start"] = b
+                    x["cut"] = True
+
+    def clamp_film(self, row: str) -> None:
+        """Nothing beyond the end of the film (after a ripple)."""
+        M = self.model
+        if row == "picture":
+            last = self.target_frames - 1
+            for s in list(M["segments"]):
+                if self.n(s, s["a0"]) > last:
+                    _remove(M["segments"], s)
+                    continue
+                while s["a1"] > s["a0"] and self.n(s, s["a1"]) > last:
+                    s["a1"] -= 1
+        else:
+            for x in list(M["audio"]):
+                if x["start"] >= self.duration - 1e-6:
+                    _remove(M["audio"], x)
+                elif x["end"] > self.duration:
+                    x["end"] = self.duration
+
+    def move(self, idx: dict, dt: float) -> list:
+        """Items of one or both tracks moved by the same time (the picture by whole frames, the audio to the
+        sample), covering what they land on; ``idx`` = {"picture": [...], "source": [...]} at the start of
+        the move. Returns the moved items as selections. (The editor restores the model to how it was at the
+        start of the drag and moves again on each mouse move: give ``dt`` from that start.)"""
+        rows = [r for r in ("picture", "source") if idx.get(r)]
+        spans = {r: [self.span(r, i) for i in idx[r]] for r in rows}
+        allspans = [s for r in rows for s in spans[r]]
+        s0, s1 = min(s[0] for s in allspans), max(s[1] for s in allspans)
+
+        def clamp(v):
+            return max(-s0, min(self.duration - s1, v))
+
+        dt = clamp(dt)
+        dt = jround(dt * self.fps) / self.fps if "picture" in rows else jround(dt * SAMPLE_RATE) / SAMPLE_RATE
+        dt = clamp(dt)
+        moved = []
+        for r in rows:
+            objs = self.objs(r, idx[r])
+            for i in idx[r]:
+                moved.append(Item("segment", self.model["segments"][i]) if r == "picture" else Item("clip", self.groups[i]["frags"][0]))
+            self.shift_items(r, idx[r], dt)
+            for a, b in spans[r]:
+                self.overwrite(r, objs, a + dt, b + dt)
+        if len(moved) > 1:
+            self.msel = moved
+        self.sel = moved[-1] if moved else None
+        return moved
+
+    # --- edges -------------------------------------------------------------------------------------------
+
+    def move_edge_only(self, track: str, side: str, obj: dict, t: float, roll_ok: bool = True) -> dict:
+        """An edge of a segment or a clip to time t; with roll_ok, the neighbour touching it moves with it
+        (rolling edit). Returns the piece that now holds the edge."""
+        fps, M = self.fps, self.model
+        if track == "picture":
+            s = obj
+            i = _index(M["segments"], s)
+            prev = M["segments"][i - 1] if i > 0 else None
+            nxt = M["segments"][i + 1] if i + 1 < len(M["segments"]) else None
+            r = self.ratio
+
+            def a_of(seg, n):
+                return jround((n - seg["offset_frames"]) / r)
+
+            if side == "start":
+                roll = roll_ok and prev is not None and self.n(prev, prev["a1"]) + 1 == self.n(s, s["a0"])
+                a = a_of(s, jround(t * fps))
+                lo = self.n(prev, prev["a0"]) if roll else (self.n(prev, prev["a1"]) if prev else -1)
+                while self.n(s, a) <= lo:
+                    a += 1
+                a = max(0, min(s["a1"], a))
+                s["a0"] = a
+                if roll:
+                    b = a_of(prev, self.n(s, a) - 1)
+                    while self.n(prev, b) >= self.n(s, a):
+                        b -= 1
+                    prev["a1"] = max(prev["a0"], b)
+            else:
+                roll = roll_ok and nxt is not None and self.n(s, s["a1"]) + 1 == self.n(nxt, nxt["a0"])
+                a = a_of(s, jround(t * fps) - 1)
+                hi = self.n(nxt, nxt["a1"]) if roll else (self.n(nxt, nxt["a0"]) if nxt else self.target_frames)
+                while self.n(s, a) >= hi:
+                    a -= 1
+                a = min(self.source_frames - 1, max(s["a0"], a))
+                s["a1"] = a
+                if roll:
+                    b = a_of(nxt, self.n(s, a) + 1)
+                    while self.n(nxt, b) <= self.n(s, a):
+                        b += 1
+                    nxt["a0"] = min(nxt["a1"], b)
+            return obj
+        gi = self.group_index(obj)
+        G = self.groups[gi]
+        P = self.groups[gi - 1] if gi > 0 else None
+        N = self.groups[gi + 1] if gi + 1 < len(self.groups) else None
+        f = 1 / fps
+
+        def first(X):
+            return X["frags"][0]
+
+        def last(X):
+            return X["frags"][-1]
+
+        def set_start(X, v):
+            cut = first(X).get("cut")
+            for x in list(X["frags"]):
+                if x["end"] <= v + 1e-9 and x is not last(X):
+                    _remove(M["audio"], x)
+            y = next((x for x in X["frags"] if _has(M["audio"], x) and x["end"] > v + 1e-9), last(X))
+            y["start"] = v
+            if cut:
+                y["cut"] = True
+            return y
+
+        def set_end(X, v):
+            for x in list(X["frags"]):
+                if x["start"] >= v - 1e-9 and x is not first(X):
+                    _remove(M["audio"], x)
+            y = next((x for x in reversed(X["frags"]) if _has(M["audio"], x) and x["start"] < v - 1e-9), first(X))
+            y["end"] = v
+            return y
+
+        if side == "start":
+            roll = roll_ok and P is not None and abs(last(P)["end"] - first(G)["start"]) < 1e-6
+            v = max(first(P)["start"] + f if roll else (last(P)["end"] if P else 0), min(last(G)["end"] - f, t))
+            out = set_start(G, v)
+            if roll:
+                set_end(P, v)
+        else:
+            roll = roll_ok and N is not None and abs(first(N)["start"] - last(G)["end"]) < 1e-6
+            v = min(last(N)["end"] - f if roll else (first(N)["start"] if N else self.duration), max(first(G)["start"] + f, t))
+            out = set_end(G, v)
+            if roll:
+                set_start(N, v)
+        return out
+
+    def _obj_at(self, row: str, i: int, side: str):
+        if row == "picture":
+            return self.model["segments"][i]
+        frags = self.groups[i]["frags"]
+        return frags[-1] if side == "end" else frags[0]
+
+    def snap_time(self, t: float, obj=None, snap: bool = False, px_per_s: float = 1.0, near_px: float = 8.0) -> float:
+        """Where a dragged edge lands: on a cut, the playhead or another edge within ``near_px`` when snapping,
+        else on a frame (edSnap)."""
+        frame = jround(t * self.fps) / self.fps
+        if not snap:
+            return frame
+        cands = [self.pos]
+        for i, (a, b, *_r) in enumerate(self.d["segments"]):
+            if self.model["segments"][i] is not obj:
+                cands += [a, b]
+        for i, (a, b, *_r) in enumerate(self.d["audio"]):
+            if not _has(self.groups[i]["frags"], obj):
+                cands += [a, b]
+        best = None
+        for c in cands:
+            dd = abs(c - t) * px_per_s
+            if dd <= near_px and (best is None or dd < best[0]):
+                best = (dd, c)
+        return best[1] if best else frame
+
+    def edge_to(self, row: str, i: int, side: str, t: float, roll: bool = False, ripple: bool = False) -> None:
+        """Dragging the edge of item i (row "picture" or "source") to time t: normal, rolling (roll) or
+        ripple. As the web editor, the model is restored to the start of the drag before each call."""
+        track = "picture" if row == "picture" else "audio"
+        if not ripple:
+            self.move_edge_only(track, side, self._obj_at(row, i, side), t, roll)
+        else:
+            self.ripple(row, i, side, t)
+        self.derive()
+        self.sel = Item("segment" if row == "picture" else "clip", self._obj_at(row, i, "start"))
+
+    def ripple(self, row: str, i: int, side: str, t: float) -> None:
+        """A ripple edit: the edge moves and everything after it on the track moves with it."""
+        track = "picture" if row == "picture" else "audio"
+        span = self.span(row, i)
+        later = [j for j in self.items_from(row, span[1]) if j != i]
+        if side == "end":
+            d = t - span[1]
+            if d > 0:
+                self.shift_items(row, later, d)
+            self.move_edge_only(track, "end", self._obj_at(row, i, "end"), t, False)
+            self.derive()
+            actual = self.span(row, i)[1] - span[1]
+            if abs(actual - max(d, 0)) > 1e-6:
+                self.shift_items(row, later, actual - max(d, 0))
+        else:
+            d = t - span[0]
+            if d > 0:
+                self.move_edge_only(track, "start", self._obj_at(row, i, "start"), t, False)
+                self.derive()
+                actual = self.span(row, i)[0] - span[0]
+                self.shift_items(row, [i, *later], -actual)
+            else:
+                self.shift_items(row, [i, *later], -d)
+                self.derive()
+                self.move_edge_only(track, "start", self._obj_at(row, i, "start"), span[0], False)
+        self.clamp_film(row)
+
+    # --- deleting ----------------------------------------------------------------------------------------
+
+    def _row_of(self, sel: Item):
+        if sel.kind == "segment" or (sel.kind == "gap" and sel.track == "picture"):
+            return "picture"
+        if sel.kind == "clip" or (sel.kind == "gap" and sel.track == "audio"):
+            return "source"
+        return None
+
+    def ripple_delete(self):
+        """Shift+Delete: the selection goes and what comes after it on its track moves back."""
+        s = self.sel
+        if not s:
+            return None
+        if len(self.sel_list()) > 1:
+            return self.multi_remove(True)
+        if s.kind == "marker":
+            return self.op("remove")
+        row, r = self._row_of(s), self.sel_range()
+        if not row or not r:
+            return None
+        later = [j for j in self.items_from(row, r[1]) if self.span(row, j)[0] >= r[0] + 0.5 / self.fps]
+
+        def run():
+            self.shift_items(row, later, -(r[1] - r[0]))
+            if row == "source":
+                d = r[1] - r[0]
+                self.blank_remove(r[0], r[1])
+                self.model["blanks"] = [[a - d, b - d] if a >= r[1] - 1e-6 else [a, b] for a, b in self.model["blanks"]]
+            if s.kind == "segment":
+                _remove(self.model["segments"], s.obj)
+            elif s.kind == "clip":
+                for x in list(self.group(s.obj)["frags"]):
+                    _remove(self.model["audio"], x)
+            self.sel = None
+            self.derive()
+            self.clamp_film(row)
+
+        return self.do(run)
+
+    def multi_remove(self, ripple: bool):
+        items = self.sel_list()
+
+        def run():
+            for row in ("picture", "source"):
+                mine = [it for it in items if (it.kind == "segment") == (row == "picture")]
+
+                def at(it):
+                    i = _index(self.model["segments"], it.obj) if row == "picture" else self.group_index(it.obj)
+                    return self.span(row, i)
+
+                mine.sort(key=lambda it: -at(it)[0])
+                for it in mine:
+                    r = at(it)
+                    if ripple:
+                        later = [j for j in self.items_from(row, r[1]) if self.span(row, j)[0] >= r[0] + 0.5 / self.fps]
+                        self.shift_items(row, later, -(r[1] - r[0]))
+                        if row == "source":
+                            d = r[1] - r[0]
+                            self.blank_remove(r[0], r[1])
+                            self.model["blanks"] = [[a - d, b - d] if a >= r[1] - 1e-6 else [a, b]
+                                                    for a, b in self.model["blanks"]]  # fmt: skip
+                    if row == "picture":
+                        _remove(self.model["segments"], it.obj)
+                    else:
+                        for x in list(self.group(it.obj)["frags"]):
+                            _remove(self.model["audio"], x)
+                        if not ripple:
+                            self.blank_add(r[0], r[1])
+                    self.derive()
+                if ripple:
+                    self.clamp_film(row)
+            self.sel, self.msel = None, []
+
+        return self.do(run)
+
+    # --- markers -----------------------------------------------------------------------------------------
+
+    def add_marker(self, t: float, text: str = "", color: str = "") -> dict:
+        m = {"t": t}
+        if text:
+            m["text"] = text
+        if color:
+            m["color"] = color
+        self.do(lambda: self.model["markers"].append(m))
+        return m
+
+    # --- saving ------------------------------------------------------------------------------------------
+
+    def save_payload(self) -> dict:
+        """What launcher/editing.save_edits takes (as the web editor posts it)."""
+        M = self.model
+        return {"segments": M["segments"], "audio": M["audio"], "markers": M["markers"],
+                "gap_gains": M["gap_gains"], "blanks": M["blanks"]}  # fmt: skip
