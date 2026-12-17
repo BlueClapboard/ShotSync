@@ -16,6 +16,7 @@ frames both could take go to the one that matches them better, and a source fram
 
 from __future__ import annotations
 
+import functools
 import subprocess
 
 import numpy as np
@@ -33,19 +34,26 @@ WIDTH = 320  # width of the frames re-read for the comparisons 3 and 4 (active a
 MIN_SCALE, MAX_SCALE = 0.5, 2.0  # sizes tried in the comparison 4: from half to double
 SCALE_STEP = 1.02  # 2 % between one size and the next (then refined)
 RUN = 24  # frames read in one go when one is needed (see _Frames.get)
+RUN_MAX = 192  # frames read in one go at most when the frames are walked one after another (see _Frames.get)
 
 
 class _Frames:
     """Frames of a video re-read at WIDTH (greyscale, active area), read in ranges and kept while needed."""
 
     def __init__(self, v: Video):
-        self.v, self.cache, self.missing = v, {}, set()
+        self.v, self.cache, self.missing, self.last = v, {}, set(), None
 
     def read(self, f0: int, count: int) -> None:
         v = self.v
         f0, count = max(f0, 0), min(count, len(v) - max(f0, 0))
+        # the frames already read are not read again: from the first missing one to the last missing one
+        while count > 0 and (f0 in self.cache or f0 in self.missing):
+            f0, count = f0 + 1, count - 1
+        while count > 0 and (f0 + count - 1 in self.cache or f0 + count - 1 in self.missing):
+            count -= 1
         if count <= 0 or getattr(v, "ivtc", False) or not hasattr(v, "trim"):
             return
+        self.last = (f0, f0 + count)
         # half a frame before f0: ffmpeg gives the frames that start at that time or later (see _hires_read)
         cmd = ["ffmpeg", "-v", "error", *hw(hires_workers()), "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
                "0:v:0", "-an", "-sn", "-frames:v", str(count), "-vf",
@@ -78,13 +86,24 @@ class _Frames:
             # the frames next to it are usually needed too (the edges are walked frame by frame): a whole
             # block of RUN frames in one go, instead of opening and seeking the file for every frame (on a
             # hard disk, each seek in a large file costs a lot); the frames are the same either way
-            f0 = f - f % RUN
-            self.read(f0, RUN)
-            self.missing.update(k for k in range(f0, f0 + RUN) if k not in self.cache)
+            # when the frames are walked one after another (the block right after or right before the last
+            # one read), each read takes twice as many frames as the last one, up to RUN_MAX: fewer reads, each
+            # one costs a lot before its first frame
+            f0, count = f - f % RUN, RUN
+            if self.last:
+                a, b = self.last
+                if f0 == b:  # forwards
+                    count = min(2 * (b - a), RUN_MAX)
+                elif f0 + RUN == a:  # backwards
+                    count = min(2 * (b - a), RUN_MAX)
+                    f0 = max(0, a - count)
+                    count = a - f0
+            self.read(f0, count)
+            self.missing.update(k for k in range(f0, f0 + count) if k not in self.cache)
         return self.cache.get(f)
 
     def forget(self) -> None:
-        self.cache, self.missing = {}, set()
+        self.cache, self.missing, self.last = {}, set(), None
 
 
 def _prep(img: np.ndarray, size: tuple) -> np.ndarray:
@@ -103,9 +122,13 @@ def _ncc(a: np.ndarray, b: np.ndarray, mask: np.ndarray | None = None) -> float:
     return float((a * b).sum() / max(np.sqrt((a * a).sum() * (b * b).sum()), 1e-6))
 
 
+@functools.lru_cache(maxsize=64)
 def _shown(shape: tuple, scale: float, dx: float, dy: float) -> np.ndarray:
-    """Part of the target picture that the corrected source picture covers (what both versions show)."""
-    return _warp(np.ones(shape, np.float32), scale, dx, dy) > 0.99
+    """Part of the target picture that the corrected source picture covers (what both versions show). The same
+    for every frame of a gap (same size and correction): worked out once and kept (read only)."""
+    m = _warp(np.ones(shape, np.float32), scale, dx, dy) > 0.99
+    m.flags.writeable = False
+    return m
 
 
 def _warp(img: np.ndarray, scale: float, dx: float, dy: float) -> np.ndarray:

@@ -111,7 +111,7 @@ def _image_signature(img: np.ndarray, mode: str):
     else:
         size = (24, 14)
     p = cv2.GaussianBlur(
-        cv2.resize(img.astype(np.float32), size, interpolation=cv2.INTER_AREA), (3, 3), 0
+        cv2.resize(img.astype(np.float32, copy=False), size, interpolation=cv2.INTER_AREA), (3, 3), 0
     ).ravel()
     p = p - p.mean()
     n = float(np.linalg.norm(p))
@@ -127,7 +127,7 @@ DETAIL_BLUR = 5.0  # blur (in DETAIL_SIZE pixels) that separates the smooth ligh
 
 def _detail_signature(img: np.ndarray):
     """Signature of the detail of an image (normalised)."""
-    p = cv2.resize(img.astype(np.float32), DETAIL_SIZE, interpolation=cv2.INTER_AREA)
+    p = cv2.resize(img.astype(np.float32, copy=False), DETAIL_SIZE, interpolation=cv2.INTER_AREA)  # no copy if it already is
     p = (cv2.GaussianBlur(p, (0, 0), 0.7) - cv2.GaussianBlur(p, (0, 0), DETAIL_BLUR)).ravel()
     p = p - p.mean()
     return p / max(float(np.linalg.norm(p)), 1e-6)

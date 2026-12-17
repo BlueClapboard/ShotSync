@@ -61,6 +61,11 @@ TRANSITION_MIN_CONTRAST = 4.0  # standard deviation (0-255) below which a frame 
 HIRES_WIDTH = 640  # width of the frames re-read at higher resolution
 HIRES_RUN = 24  # frames read in one go around a frame that is needed (the next ones are usually needed too)
 HIRES_KEEP = 1500  # frames kept in memory (the least recently used are dropped)
+# Each read costs a lot before its first frame (starting ffmpeg, the decoder, seeking): runs of frames that are
+# close are read as one (the frames in between are decoded too, cheaper than another read), and the frames
+# already in memory are not read again. The frames are the same however they are read.
+HIRES_JOIN_GAP = 24  # runs at most this many frames apart are read in one go
+HIRES_JOIN_MAX = 240  # frames in one joined read at most (so that several reads still run at the same time)
 _HIRES = OrderedDict()  # (path, frame) -> greyscale active area (uint8) or None
 
 
@@ -140,6 +145,30 @@ def _prefetched(fn, *args):
     return fn(*args)
 
 
+def _missing_run(v: Video, f: int, count: int, covered=()) -> int:
+    """How many of the frames f .. f+count-1 of v can be read from f without reading again one that is in
+    memory (or already in `covered`): up to the first one that is (at least 1)."""
+    path = str(v.path)
+    for k in range(1, count):
+        if (path, f + k) in _HIRES or (path, f + k) in covered:
+            return k
+    return count
+
+
+def _joined(runs: list) -> list:
+    """The runs (video, first frame, count), sorted by video and frame, with those close together joined into
+    one read (HIRES_JOIN_GAP, HIRES_JOIN_MAX)."""
+    out = []
+    for v, f, count in runs:
+        if out:
+            pv, pf, pc = out[-1]
+            if str(pv.path) == str(v.path) and f - (pf + pc) <= HIRES_JOIN_GAP and f + count - pf <= HIRES_JOIN_MAX:
+                out[-1] = (pv, pf, max(pc, f + count - pf))
+                continue
+        out.append((v, f, count))
+    return out
+
+
 def _hires_prefetch(wanted: list) -> None:
     """Reads in parallel the runs of frames that cover `wanted` and are not in memory yet."""
     from concurrent.futures import ThreadPoolExecutor
@@ -150,11 +179,18 @@ def _hires_prefetch(wanted: list) -> None:
         key = (str(v.path), f)
         if key in covered or key in _HIRES:
             continue
-        count = min(HIRES_RUN, len(v) - f)
+        count = _missing_run(v, f, min(HIRES_RUN, len(v) - f), covered)
         runs.append((v, f, count))
         covered.update((str(v.path), f + k) for k in range(count))
-    runs = runs[: max(1, HIRES_KEEP // HIRES_RUN // 2)]  # never more than fits in memory
-    if len(runs) < 2:
+    runs = _joined(runs)
+    budget, kept = HIRES_KEEP // 2, []  # never more frames than fit in memory
+    for r in runs:
+        if kept and budget - r[2] < 0:
+            break
+        kept.append(r)
+        budget -= r[2]
+    runs = kept
+    if len(runs) < 2 and not (runs and runs[0][2] > HIRES_RUN):
         return  # nothing to gain: it is read when needed, as always
     with ThreadPoolExecutor(hires_workers()) as pool:
         results = list(pool.map(lambda r: _hires_decode(*r), runs))
@@ -173,7 +209,7 @@ def _hires_frame(v: Video, f: int) -> np.ndarray | None:
         return None
     key = (str(v.path), f)
     if key not in _HIRES:
-        _hires_read(v, f, min(HIRES_RUN, len(v) - f))
+        _hires_read(v, f, _missing_run(v, f, min(HIRES_RUN, len(v) - f)))
     else:
         _HIRES.move_to_end(key)
     img = _HIRES.get(key)
@@ -226,7 +262,7 @@ def _detail_of(v: Video, f: int) -> np.ndarray:
     key = (id(v), f)
     sig = _DETAIL.get(key)
     if sig is None:
-        sig = _detail_signature(_active(v, f)).astype(np.float32)
+        sig = _detail_signature(_active(v, f)).astype(np.float32, copy=False)
         _DETAIL[key] = sig
         if len(_DETAIL) > DETAIL_KEEP:
             _DETAIL.popitem(last=False)
