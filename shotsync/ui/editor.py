@@ -67,7 +67,7 @@ class EditorWindow(QMainWindow):
         self.source, self.target = data["source_path"], data["target_path"]
         self.mode, self.alpha = "side", 0.5
         self.rev_timer = None  # J: backwards, the picture every 100 ms
-        self.setWindowTitle(f"{T('Editor')} · {self.target.replace(chr(92), '/').split('/')[-1]}")
+        self.setWindowTitle(f"{T('Editor')} · {self.target.replace(chr(92), '/').split('/')[-1]}[*]")
         page = QWidget()
         page.setObjectName("page")
         lay = QVBoxLayout(page)
@@ -84,6 +84,17 @@ class EditorWindow(QMainWindow):
         self.timeline.seek.connect(self._seek)
         self.timeline.play_at.connect(self._play_at)
         self.timeline.tracks_changed.connect(self._tracks)
+        self.timeline.edited.connect(self._edited)
+        self.timeline.message.connect(self._message)
+        self.timeline.selection_changed.connect(self._info)
+        self.timeline.tool_changed.connect(lambda _t: self._info())
+        self.rebuild = QTimer(self)  # the player plays the changes, a moment after the last one
+        self.rebuild.setSingleShot(True)
+        self.rebuild.setInterval(300)
+        self.rebuild.timeout.connect(self._replay)
+        self.msg_timer = QTimer(self)
+        self.msg_timer.setSingleShot(True)
+        self.msg_timer.timeout.connect(lambda: self.msg.setText(""))
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._advance)
         self._new_player(0.0)
@@ -137,10 +148,12 @@ class EditorWindow(QMainWindow):
         self.total = QLabel()
         self.total.setProperty("muted", True)
         bar.addWidget(self.total)
-        bar.addStretch(1)
-        hint = QLabel(T("Space: play · J/K/L · ←/→: one frame · double click: play from there · wheel: zoom · \\: the whole film"))
-        hint.setProperty("muted", True)
-        bar.addWidget(hint)
+        self.info = QLabel()
+        self.info.setStyleSheet("padding-left:16px;")
+        bar.addWidget(self.info, 1)
+        self.msg = QLabel()
+        self.msg.setStyleSheet(f"color:{theme.WARN};")
+        bar.addWidget(self.msg)
         return bar
 
     # --- the player ----------------------------------------------------------------------------------------
@@ -205,6 +218,51 @@ class EditorWindow(QMainWindow):
             self._times()
         self.play_btn.setText("❚❚" if not p.paused else "▶")
         self._pace()
+
+    def _edited(self) -> None:
+        self.setWindowModified(self.model.dirty)
+        self._info()
+        self.rebuild.start()
+
+    def _replay(self) -> None:
+        """A new player with the edits, at the same point (playing if it was)."""
+        p = self.player
+        playing = bool(p and not p.paused)
+        t = p.pos if playing else self.model.pos
+        self._new_player(t, playing)
+
+    def _message(self, text: str) -> None:
+        self.msg.setText(text)
+        self.msg_timer.start(4000)
+
+    def _info(self) -> None:
+        """What is selected, in a line (as the web editor's information under the pictures)."""
+        m, fps = self.model, self.model.fps
+        s, items = m.sel, m.sel_list()
+        if len(items) > 1:
+            ns = sum(1 for q in items if q.kind == "segment")
+            text = T("{0} items selected", len(items)) + (f" · {T('{0} segments', ns)}" if ns else "") + \
+                (f" · {T('{0} audio clips', len(items) - ns)}" if len(items) - ns else "")  # fmt: skip
+        elif not s:
+            text = ""
+        elif s.kind == "segment":
+            i = m.model["segments"].index(s.obj)
+            a, b, off = m.d["segments"][i]
+            text = f"{T('Segment')} {i + 1} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {off:+.3f} s"
+        elif s.kind == "clip":
+            i = m.group_index(s.obj)
+            a, b, _k, A = m.d["audio"][i]
+            gain = m.d["audio_gain"][i]
+            text = f"{T('Audio clip')} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {A * 1000:.2f} ms" + (f" · {T('gain')} {gain:+g} dB" if gain else "")
+        elif s.kind == "gap":
+            what = ("Silence here" if s.blank else "Target audio here") if s.track == "audio" else "No synced picture here"
+            text = f"{T(what)} · {tc(s.a, fps)} – {tc(s.b, fps)} · {s.b - s.a:.2f} s"
+        elif s.kind == "xfade":
+            b = m.xfade_of(s)
+            text = f"{T('Crossfade')} · {tc(b['t0'], fps)} · {b['ms']:g} ms" if b else ""
+        else:
+            text = ""
+        self.info.setText(text)
 
     def _times(self) -> None:
         self.tc.setText(tc(self.model.pos, self.model.fps))

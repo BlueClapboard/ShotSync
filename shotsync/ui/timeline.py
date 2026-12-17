@@ -17,6 +17,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from . import theme
+from .editmodel import Item
 from .i18n import T
 
 LABEL, RULER, GAP, STRIP = theme.LABEL_WIDTH, theme.RULER_HEIGHT, theme.TRACK_GAP, theme.CLIP_STRIP
@@ -121,6 +122,10 @@ class Timeline(QWidget):
     seek = Signal(float)  # the playhead moved by the user (s)
     play_at = Signal(float)  # a double click on the tracks: play from there
     tracks_changed = Signal()  # an eye, M or S of the headers
+    edited = Signal()  # the model changed: the player plays the new version
+    selection_changed = Signal()
+    tool_changed = Signal(str)
+    message = Signal(str)  # a short note for the person (a toast in the web editor)
     view_changed = Signal()
     _waves_ready = Signal()  # (from the threads that read the waveforms)
 
@@ -135,6 +140,11 @@ class Timeline(QWidget):
         self.waves = {"source": Wave(source, target, self._waves_ready.emit), "target": Wave(target, target, self._waves_ready.emit)}
         self._scrub = False
         self._last_seek = 0.0
+        self.tool, self.snap = "select", True
+        self.drag = None
+        self.mouse = None
+        self.edge = self.cut_at = self.track_sel = self.xf_hover = None
+        self.hover_clip = -1
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumHeight(self.rows()["height"])
@@ -197,7 +207,148 @@ class Timeline(QWidget):
             self.b = self.a + span
             self.view_changed.emit()
 
-    # --- events --------------------------------------------------------------------------------------------
+    # --- tools, selection and editing with the mouse and the keys (editor.js: edDragStart, edDragTo...) ----
+
+    TOOLS = {"select": Qt.Key_V, "cut": Qt.Key_C, "hand": Qt.Key_H, "track": Qt.Key_A, "ripple": Qt.Key_B,
+             "slip": Qt.Key_Y, "zoom": Qt.Key_Z}  # fmt: skip
+
+    def set_tool(self, tool: str) -> None:
+        self.tool = tool
+        self.cut_at = self.edge = None
+        self._hover(self.mouse)
+        self.tool_changed.emit(tool)
+        self.update()
+
+    def locked(self, row) -> bool:
+        return bool(row and self.trk.get(row, {}).get("lock"))
+
+    def active(self, row: str) -> bool:
+        return self.trk[row].get("tg") is not False
+
+    def row_at(self, y: float):
+        rows = self.rows()
+        for k in ("picture", "source"):
+            r = rows[k]
+            if r["y"] <= y < r["y"] + r["h"]:
+                return k
+        return None
+
+    def sel_row(self):
+        s = self.m.sel
+        if not s:
+            return None
+        if s.kind == "segment" or (s.kind == "gap" and s.track == "picture"):
+            return "picture"
+        if s.kind in ("clip", "xfade") or (s.kind == "gap" and s.track == "audio"):
+            return "source"
+        return None
+
+    def px_per_s(self) -> float:
+        return self.track_width() / (self.b - self.a)
+
+    def fade_handles(self, i: int) -> list:
+        a, b = self.m.d["audio"][i][0], self.m.d["audio"][i][1]
+        fi, fo = self.m.d["audio_fades"][i]
+        x0, x1 = self.x(a), self.x(b)
+        w = x1 - x0
+        if w < 24:
+            return []
+        return [(min(x0 + max(6, self.x(a + fi / 1000) - x0 if fi else 0), x0 + w / 2), "in"),
+                (max(x1 - max(6, x1 - self.x(b - fo / 1000) if fo else 0), x0 + w / 2), "out")]  # fmt: skip
+
+    def fade_handle_at(self, x: float, y: float):
+        r = self.rows()["source"]
+        if y < r["y"] + STRIP or y > r["y"] + STRIP + 14:
+            return None
+        t = self.t(x)
+        i = next((k for k, (a, b, *_r) in enumerate(self.m.d["audio"]) if a <= t < b), -1)
+        if i < 0:
+            return None
+        return next(((i, side) for hx, side in self.fade_handles(i) if abs(hx - x) <= 6), None)
+
+    def edge_at(self, x: float, y: float):
+        row = self.row_at(y)
+        if not row or x < LABEL:
+            return None
+        items = self.m.d["segments"] if row == "picture" else self.m.d["audio"]
+        best = None
+        for i, (a, b, *_r) in enumerate(items):
+            for t, side in ((a, "start"), (b, "end")):
+                d = abs(self.x(t) - x)
+                if d > 5:
+                    continue
+                pref = -0.1 if (side == "end" and x < self.x(t)) or (side == "start" and x > self.x(t)) else 0
+                if best is None or d + pref < best["d"]:
+                    best = {"d": d + pref, "row": row, "i": i, "side": side, "t": t}
+        return best
+
+    def xfade_at(self, x: float, y: float):
+        r = self.rows()["source"]
+        if y < r["y"] + STRIP + 1 or y > r["y"] + r["h"] - 2:
+            return None
+        best = None
+        for b in self.m.d["xfades"]:
+            if b["kind"] != "x":
+                continue
+            x0, x1 = self.x(b["t0"]), self.x(b["t1"])
+            if x1 - x0 < 3:
+                mx = (x0 + x1) / 2
+                x0, x1 = mx - 1.5, mx + 1.5
+            if x0 - 1 <= x <= x1 + 1 and (best is None or x1 - x0 < best[1]):
+                best = (b, x1 - x0)
+        return best[0] if best else None
+
+    def item_at(self, x: float, y: float):
+        row = self.row_at(y)
+        if not row or x < LABEL:
+            return None
+        if row == "source":
+            xb = self.xfade_at(x, y)
+            if xb:  # (a crossfade box before the clip under it, as the web editor)
+                return Item("xfade", i=xb["i"], key=xb["key"])
+        return self.m.item_at(row, self.t(x))
+
+    def _hover(self, pos) -> None:
+        """The cursor and what the tool would do where the mouse is."""
+        self.edge = self.cut_at = self.track_sel = self.xf_hover = None
+        self.hover_clip = -1
+        if pos is None:
+            self.setCursor(Qt.ArrowCursor)
+            return
+        x, y = pos
+        row = self.row_at(y)
+        tracks = x >= LABEL and row is not None
+        fh = self.fade_handle_at(x, y) if tracks and self.tool == "select" and row == "source" and not self.locked("source") else None
+        if tracks and self.tool in ("select", "ripple") and not fh:
+            e = self.edge_at(x, y)
+            self.edge = e if e and not self.locked(e["row"]) else None
+        if tracks and self.tool == "track" and not self.locked(row):
+            self.track_sel = (row, self.m.items_from(row, self.t(x)))
+        if tracks and self.tool == "cut":
+            it = self.m.item_at(row, self.t(x))
+            if it and it.kind in ("segment", "clip") and not self.locked(row):
+                self.cut_at = (it, self.m.snap_time(self.t(x), it.obj, self.snap, self.px_per_s()))
+        if tracks and row == "source" and self.tool == "select":
+            t = self.t(x)
+            self.hover_clip = next((k for k, (a, b, *_r) in enumerate(self.m.d["audio"]) if a <= t < b), -1)
+            if not self.edge and not fh:
+                self.xf_hover = self.xfade_at(x, y)
+        hd = self.header_at(x, y)
+        if hd:
+            cur = Qt.PointingHandCursor
+        elif fh or self.edge or self.xf_hover:
+            cur = Qt.SizeHorCursor
+        elif self.tool == "hand":
+            cur = Qt.OpenHandCursor
+        elif self.tool == "cut" and tracks:
+            cur = Qt.CrossCursor
+        elif self.tool == "slip" and tracks:
+            cur = Qt.SizeHorCursor
+        elif self.tool == "zoom" and tracks:
+            cur = Qt.PointingHandCursor
+        else:
+            cur = Qt.ArrowCursor
+        self.setCursor(cur)
 
     def wheelEvent(self, e) -> None:
         d = e.angleDelta()
@@ -206,6 +357,107 @@ class Timeline(QWidget):
         else:
             self.zoom(math.exp(max(-2000, min(2000, -d.y())) * 0.0019), self.t(e.position().x()))
         e.accept()
+
+    def _start_drag(self, x: float, y: float):
+        row = self.row_at(y)
+        if not row:
+            return None
+        base, t = self.m.snapshot(), self.t(x)
+        common = {"x": x, "a": self.a, "moved": False, "base": base, "row": row}
+        if self.locked(row):
+            if self.tool in ("select", "track", "ripple", "slip") and self.item_at(x, y):
+                self.message.emit(T("The track is locked."))
+            return None
+        if self.tool == "track":
+            idx = self.m.items_from(row, t)
+            return {**common, "kind": "move", "idx": {row: idx}} if idx else None
+        if self.tool == "select" and row == "source":
+            fh = self.fade_handle_at(x, y)
+            if fh:
+                return {**common, "kind": "fade", "i": fh[0], "side": fh[1]}
+        if self.tool in ("select", "ripple"):
+            e = self.edge_at(x, y)
+            if e:
+                return {**common, "kind": "edge", "i": e["i"], "side": e["side"], "t0": e["t"], "ripple": self.tool == "ripple"}
+        it = self.item_at(x, y)
+        if it and it.kind == "xfade" and self.tool == "select":
+            b = self.m.xfade_of(it)
+            return {**common, "kind": "xfade", "i": it.i, "key": it.key, "t0": b["t0"], "max": b["max"]} if b else None
+        if not it or it.kind not in ("segment", "clip"):
+            return None
+        i = self.m.model["segments"].index(it.obj) if it.kind == "segment" else self.m.group_index(it.obj)
+        if self.tool == "select":
+            items = self.m.sel_list()
+            if len(items) > 1 and any(q.same(it) for q in items):
+                idx = self.m.sel_idx(items)
+                if any(idx[r] and self.locked(r) for r in ("picture", "source")):
+                    self.message.emit(T("The track is locked."))
+                    return None
+                return {**common, "kind": "move", "idx": idx, "multi": True}
+            self.m.msel = []
+            return {**common, "kind": "move", "idx": {row: [i]}}
+        if self.tool == "slip":
+            return {**common, "kind": "slip", "i": i}
+        return None
+
+    def _drag_to(self, d: dict, x: float, ctrl: bool) -> None:
+        m = self.m
+
+        def move():
+            idx = d["idx"]
+            rows = [r for r in ("picture", "source") if idx.get(r)]
+            spans = [m.span(r, i) for r in rows for i in idx[r]]
+            s0, s1 = min(s[0] for s in spans), max(s[1] for s in spans)
+
+            def clamp(v):
+                return max(-s0, min(m.duration - s1, v))
+
+            dt = clamp(m.snap_move(clamp(self.t(x) - self.t(d["x"])), spans, idx, self.snap, self.px_per_s()))
+            m.move(idx, dt)
+            moved = (m.span(rows[0], idx[rows[0]][0])[0] - spans[0][0]) if rows else 0
+            d["label"] = self._delta_text("picture" if "picture" in rows else "source", moved)
+
+        def edge():
+            row, i, side = d["row"], d["i"], d["side"]
+            obj = m._obj_at(row, i, side)
+            t = m.snap_time(self.t(x), obj, self.snap, self.px_per_s())
+            m.edge_to(row, i, side, t, roll=ctrl, ripple=d["ripple"])
+            now = m.span(row, i)[0 if side == "start" else 1]
+            kind = T("Ripple") + " " if d["ripple"] else T("Roll") + " " if ctrl else ""
+            d["label"] = kind + self._delta_text(row, now - d["t0"])
+
+        def slip():
+            moved = m.slip(d["row"], d["i"], self.t(x) - self.t(d["x"]))
+            d["label"] = self._delta_text(d["row"], moved, "Slip")
+
+        def fade():
+            a, b = m.span("source", d["i"])
+            edge_x = self.x(a if d["side"] == "in" else b)
+            ms = m.fade_to(d["i"], d["side"], self.t(x), abs(x - edge_x) <= 4)
+            name = T("Fade in" if d["side"] == "in" else "Fade out")
+            d["label"] = f"{name} · {T('usual')}" if ms is None else f"{name} {ms} ms"
+
+        def xfade():
+            fr = m.xfade_frag(d["i"], d["key"])
+            ms = max(0, min(d["max"], round((self.t(x) - d["t0"]) * 1000)))
+            if fr is not None:
+                fr[d["key"]] = ms
+            m.sel = Item("xfade", i=d["i"], key=d["key"])
+            d["label"] = f"{T('Crossfade')} {ms} ms"
+
+        m.drag(d["base"], {"move": move, "edge": edge, "slip": slip, "fade": fade, "xfade": xfade}[d["kind"]])
+        self.update()
+
+    def _delta_text(self, row: str, dt: float, what: str = "") -> str:
+        sign = "+" if dt > 0 else "−" if dt < 0 else "±"
+        a = abs(dt)
+        if row == "picture":
+            v = T("{0} fr.", round(a * self.m.fps))
+        elif a < 1:
+            v = f"{a * 1000:.2f} ms · {round(a * SR)} {T('smp')}"
+        else:
+            v = f"{a:.3f} s"
+        return (T(what) + " " if what else "") + sign + v
 
     def mousePressEvent(self, e) -> None:
         x, y = e.position().x(), e.position().y()
@@ -220,20 +472,159 @@ class Timeline(QWidget):
         if y < self.rows()["picture"]["y"]:  # the ruler and the Sync bar: the playhead follows the mouse
             self._scrub = True
             self._seek_to(x)
+            return
+        mods = e.modifiers()
+        self.drag = None
+        if self.tool in ("hand", "zoom"):
+            self.drag = {"x": x, "a": self.a, "moved": False, "tool": self.tool}
+            if self.tool == "hand":
+                self.setCursor(Qt.ClosedHandCursor)
+            return
+        if self.tool == "cut":
+            self.drag = {"x": x, "a": self.a, "moved": False, "cut": True}
+            return
+        mod = bool(mods & (Qt.ShiftModifier | Qt.ControlModifier))
+        under = self.item_at(x, y)
+        if self.tool == "select" and mod and under and under.kind in ("segment", "clip"):
+            self.drag = {"x": x, "a": self.a, "moved": False, "toggle": True}
+            return
+        d = self._start_drag(x, y)
+        if d:
+            self.drag = d
+        elif self.tool == "select" and not (under and under.kind == "xfade"):
+            self.drag = {"x": x, "y": y, "a": self.a, "moved": False, "box": True, "add": mod, "start": self.m.sel_list()}
+        else:
+            self.drag = {"x": x, "a": self.a, "moved": False}
 
     def mouseMoveEvent(self, e) -> None:
+        x, y = e.position().x(), e.position().y()
+        self.mouse = (x, y)
         if self._scrub:
-            self._seek_to(e.position().x(), throttle=True)
+            self._seek_to(x, throttle=True)
+            return
+        d = self.drag
+        if d:
+            if abs(x - d["x"]) > 3:
+                d["moved"] = True
+            if d.get("toggle") or d.get("tool") == "zoom" or d.get("cut"):
+                pass
+            elif d.get("box"):
+                if d["moved"]:
+                    d["x1"], d["y1"] = x, y
+                    got = self._box_items(d["x"], d["y"], x, y)
+                    items = list(d["start"]) if d["add"] else []
+                    for it in got:
+                        if not any(q.same(it) for q in items):
+                            items.append(it)
+                    self.m.set_multi(items)
+                    self.selection_changed.emit()
+            elif d.get("kind"):
+                if d["moved"]:
+                    self._drag_to(d, x, bool(e.modifiers() & Qt.ControlModifier))
+            elif d["moved"]:  # an empty place with the other tools: the view moves
+                span = self.b - self.a
+                self.a = self.view_a(d["a"] - (x - d["x"]) / self.track_width() * span, span)
+                self.b = self.a + span
+                self.view_changed.emit()
+            self.update()
+            return
+        self._hover((x, y))
+        self.setToolTip(self.hover_text(x, y))
+        self.update()
+
+    def _box_items(self, x0, y0, x1, y1) -> list:
+        rows, d = self.rows(), self.m.d
+        t0, t1 = self.t(min(x0, x1)), self.t(max(x0, x1))
+        ya, yb = min(y0, y1), max(y0, y1)
+        out = []
+
+        def hit(r):
+            return yb >= r["y"] and ya <= r["y"] + r["h"]
+
+        if hit(rows["picture"]) and not self.locked("picture"):
+            out += [Item("segment", self.m.model["segments"][i]) for i, (a, b, *_r) in enumerate(d["segments"]) if b > t0 and a < t1]
+        if hit(rows["source"]) and not self.locked("source"):
+            out += [Item("clip", self.m.groups[i]["frags"][0]) for i, (a, b, *_r) in enumerate(d["audio"]) if b > t0 and a < t1]
+        return out
 
     def mouseReleaseEvent(self, e) -> None:
+        x, y = e.position().x(), e.position().y()
         if self._scrub:
             self._scrub = False
             self.seek.emit(self.m.pos)  # the exact picture where the mouse let go
+            return
+        d, self.drag = self.drag, None
+        if not d:
+            return
+        self._hover((x, y))
+        if d.get("tool") == "zoom":
+            if not d["moved"]:
+                self.zoom(2 if e.modifiers() & Qt.AltModifier else 0.5, self.t(x))
+            return
+        if d.get("tool") == "hand":
+            return
+        if d.get("toggle"):
+            it = self.item_at(x, y)
+            if it and it.kind in ("segment", "clip"):
+                items = list(self.m.sel_list())
+                k = next((n for n, q in enumerate(items) if q.same(it)), -1)
+                if k >= 0:
+                    del items[k]
+                else:
+                    items.append(it)
+                self.m.set_multi(items)
+                self.selection_changed.emit()
+            self.update()
+            return
+        if d.get("cut"):
+            if d["moved"] or not self.cut_at:
+                return
+            it, t = self.cut_at
+            row = "picture" if it.kind == "segment" else "source"
+            if self.locked(row):
+                self.message.emit(T("The track is locked."))
+                return
+
+            def cut():
+                self.m.sel = Item(it.kind, it.obj)
+                return self.m.split_at(it.kind, it.obj, t)
+
+            self._done(self.m.do(cut))
+            return
+        if d.get("box") and d["moved"]:
+            self.update()
+            return
+        if d.get("kind") and d["moved"]:
+            self.m.end_drag(d["base"])
+            self._done(None)
+            return
+        if d.get("moved"):
+            return
+        if x < LABEL:
+            return
+        self.m.sel, self.m.msel = self.item_at(x, y), []
+        self.selection_changed.emit()
+        self.m.pos = self.frame(self.t(x))
+        self.seek.emit(self.m.pos)
+        self.update()
+
+    def _done(self, msg) -> None:
+        """After an edit: its message, if it could not be done; else the player plays the new version."""
+        if isinstance(msg, str):
+            self.message.emit(T(msg))
+        self.edited.emit()
+        self.selection_changed.emit()
+        self.update()
 
     def mouseDoubleClickEvent(self, e) -> None:
         x = e.position().x()
-        if x >= LABEL and e.position().y() >= self.rows()["picture"]["y"]:
+        if self.tool != "cut" and x >= LABEL and e.position().y() >= self.rows()["picture"]["y"]:
             self.play_at.emit(self.frame(self.t(x)))
+
+    def leaveEvent(self, _e) -> None:
+        self.mouse = None
+        self._hover(None)
+        self.update()
 
     def frame(self, t: float) -> float:
         fps = self.m.fps
@@ -247,16 +638,158 @@ class Timeline(QWidget):
             self._last_seek = now
             self.seek.emit(self.m.pos)
 
+    def hover_text(self, x: float, y: float) -> str:
+        if x < LABEL:
+            return ""
+        d, t, row = self.m.d, self.t(x), self.row_at(y)
+        fps = self.m.fps
+        if row == "picture":
+            for g_ in self.m.model["audio"]:
+                if g_.get("measured") == "unverified" and g_["start"] <= t < g_["end"]:
+                    return f"{tc(g_['start'], fps)} – {tc(g_['end'], fps)} · {T('Range not confirmed')}"
+            i = next((k for k, (a, b, *_r) in enumerate(d["segments"]) if a <= t < b), -1)
+            if i >= 0:
+                a, b, off = d["segments"][i]
+                return f"{T('Segment')} {i + 1} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {off:.3f} s"
+            return T("No segment")
+        if row == "source":
+            i = next((k for k, (a, b, *_r) in enumerate(d["audio"]) if a <= t < b), -1)
+            if i < 0:
+                xb = self.xfade_at(x, y)
+                if xb:
+                    return f"{T('Crossfade')} {xb['ms']:g} ms" + ("" if xb["user"] else f" ({T('automatic')})")
+                p = next((g_ for g_ in d["a1gaps"] if g_[0] <= t < g_[1]), None)
+                return T("Silence" if p and p[2] else "Target audio")
+            a, b, _m, A = d["audio"][i]
+            return f"{tc(a, fps)} – {tc(b, fps)} · {T('offset')} {A:.3f} s"
+        return ""
+
+    # --- keys ----------------------------------------------------------------------------------------------
+
     def keyPressEvent(self, e) -> None:
-        k = e.key()
-        if k in (Qt.Key_Plus, Qt.Key_Equal):
-            self.zoom(0.5, self.m.pos)
+        k, mods = e.key(), e.modifiers()
+        ctrl, shift, alt = bool(mods & Qt.ControlModifier), bool(mods & Qt.ShiftModifier), bool(mods & Qt.AltModifier)
+        m = self.m
+        if ctrl and k == Qt.Key_Z and not shift:
+            m.undo()
+            self._done(None)
+        elif ctrl and (k == Qt.Key_Y or (k == Qt.Key_Z and shift)):
+            m.redo()
+            self._done(None)
+        elif ctrl and k == Qt.Key_K:
+            pic, src = self.active("picture") and not self.locked("picture"), self.active("source") and not self.locked("source")
+            if not (self.active("picture") or self.active("source")):
+                self.message.emit(T("No track is active: click V2 or A1 to activate it."))
+            else:
+                self._done(m.split_active(pic, src))
+        elif ctrl and k == Qt.Key_A:
+            if shift:
+                m.sel, m.msel = None, []
+            else:
+                items = ([Item("segment", s) for s in m.model["segments"]] if not self.locked("picture") else []) + \
+                        ([Item("clip", G["frags"][0]) for G in m.groups] if not self.locked("source") else [])  # fmt: skip
+                m.set_multi(items)
+            self.selection_changed.emit()
+            self.update()
+        elif not ctrl and not alt and k in self.TOOLS.values():
+            self.set_tool(next(t for t, key in self.TOOLS.items() if key == k))
+        elif not ctrl and k == Qt.Key_S:
+            self.snap = not self.snap
+            self.message.emit(T("Snap on" if self.snap else "Snap off"))
+        elif k in (Qt.Key_Delete, Qt.Key_Backspace):
+            self._delete(shift)
+        elif k in (Qt.Key_Up, Qt.Key_Down):
+            f = 1 / m.fps
+            cuts = m.cuts(self.active("picture"), self.active("source"))
+            if k == Qt.Key_Up:
+                c = [x for x in cuts if x < m.pos - f / 2]
+                if c:
+                    self._go(c[-1] + f / 4)
+            else:
+                c = [x for x in cuts if x > m.pos + f / 2]
+                if c:
+                    self._go(c[0] + f / 4)
+        elif alt and k in (Qt.Key_Left, Qt.Key_Right) and m.sel:
+            dd = -1 if k == Qt.Key_Left else 1
+            if self.locked(self.sel_row()):
+                self.message.emit(T("The track is locked."))
+                return
+            items = m.sel_list()
+            if len(items) > 1:
+                if any(q.kind == "segment" for q in items):
+                    m.op("slip", dd)
+                if any(q.kind == "clip" for q in items):
+                    m.op("shift", dd / m.fps)
+            elif m.sel.kind == "segment":
+                self._done(m.op("slip", dd))
+            elif m.sel.kind == "clip":
+                self._done(m.op("shift", dd / m.fps))
+            self._done(None)
+        elif not ctrl and k in (Qt.Key_Q, Qt.Key_W):
+            row = self.sel_row()
+            if not row:
+                self.message.emit(T("Select a clip or a segment of the track first."))
+            elif self.locked(row):
+                self.message.emit(T("The track is locked."))
+            else:
+                self._done(m.ripple_trim("start" if k == Qt.Key_Q else "end", row))
+                self.seek.emit(m.pos)
+        elif k == Qt.Key_Tab or k == Qt.Key_Backtab:
+            self._next_item(-1 if (shift or k == Qt.Key_Backtab) else 1)
+        elif not ctrl and k == Qt.Key_M:
+            m.add_marker(self.frame(m.pos))
+            self._done(None)
+        elif k in (Qt.Key_Plus, Qt.Key_Equal):
+            self.zoom(0.5, m.pos)
         elif k == Qt.Key_Minus:
-            self.zoom(2, self.m.pos)
-        elif k == Qt.Key_Backslash or e.text() == "\\":  # (on a Spanish keyboard \\ is AltGr+º)
+            self.zoom(2, m.pos)
+        elif k == Qt.Key_Backslash or e.text() == "\\":  # (on a Spanish keyboard \ is AltGr+º)
             self.fit()
         else:
             super().keyPressEvent(e)
+
+    def focusNextPrevChild(self, _next: bool) -> bool:  # Tab is for the clips, not for moving the focus
+        return False
+
+    def _go(self, t: float) -> None:
+        self.m.pos = self.frame(t)
+        self.follow()
+        self.seek.emit(self.m.pos)
+        self.update()
+
+    def _next_item(self, direction: int) -> None:
+        m, s = self.m, self.m.sel
+        row = "source" if s and (s.kind == "clip" or s.track == "audio") else "picture"
+        items = m.d["segments"] if row == "picture" else m.d["audio"]
+        if not items:
+            return
+        ref = (m.sel_range() or [m.pos, m.pos]) if s else [m.pos, m.pos]
+        if direction > 0:
+            i = next((k for k, x in enumerate(items) if x[0] > ref[0] + 1e-6), -1)
+        else:
+            i = max((k for k, x in enumerate(items) if x[0] < ref[0] - 1e-6), default=-1)
+        if i < 0:
+            return
+        m.sel, m.msel = (Item("segment", m.model["segments"][i]) if row == "picture" else Item("clip", m.groups[i]["frags"][0])), []
+        a = items[i][0]
+        if a < self.a or a > self.b:
+            span = self.b - self.a
+            self.a = self.view_a(a - span * 0.1, span)
+            self.b = self.a + span
+            self.view_changed.emit()
+        self.selection_changed.emit()
+        self._go(a)
+
+    def _delete(self, ripple: bool) -> None:
+        m = self.m
+        if not m.sel:
+            return
+        items = m.sel_list()
+        rows = {("picture" if q.kind == "segment" else "source") for q in items} if len(items) > 1 else {self.sel_row()}
+        if any(self.locked(r) for r in rows if r):
+            self.message.emit(T("The track is locked."))
+            return
+        self._done(m.ripple_delete() if ripple else m.op("remove"))
 
     # --- headers -------------------------------------------------------------------------------------------
 
@@ -290,8 +823,12 @@ class Timeline(QWidget):
         st = self.trk[k]
         if what == "lock":
             if HEAD[k].get("fixed"):
+                self.message.emit(T("The target cannot be changed: its track is always locked."))
                 return
             st["lock"] = not st["lock"]
+            if st["lock"] and self.sel_row() == k:
+                self.m.sel, self.m.msel = None, []
+                self.selection_changed.emit()
         elif what == "tg":
             st["tg"] = st.get("tg") is False
         else:
@@ -324,10 +861,106 @@ class Timeline(QWidget):
             y0 = rows["sync"]["y"]
             g.fillRect(QRectF(max(xe, LABEL), y0, W, rows["height"] - y0), rgba("rgba(0,0,0,.35)"))
             g.fillRect(QRectF(round(xe), y0, 1, rows["height"] - y0), rgba("rgba(255,255,255,.25)"))
+        self.draw_selection(g, rows)
         self.draw_markers(g, rows)
         g.restore()
+        self.draw_lines(g, rows)
         self.draw_playhead(g, rows)
+        self.draw_drag_label(g)
         g.end()
+
+    def draw_selection(self, g, rows: dict) -> None:
+        m = self.m
+        if self.track_sel:  # the tool A: what it would move
+            row, idx = self.track_sel
+            r = rows[row]
+            items = m.d["segments"] if row == "picture" else m.d["audio"]
+            for i in idx:
+                a, b = items[i][0], items[i][1]
+                g.fillPath(self.round_rect(g, self.x(a) + 1, r["y"] + 2, max(self.x(b) - self.x(a) - 2, 2), r["h"] - 4), rgba("rgba(255,255,255,.14)"))
+        many = m.sel_list()
+        pen = QPen(QColor("#ffffff"), 2)
+        if len(many) > 1:
+            for it in many:
+                row = "picture" if it.kind == "segment" else "source"
+                i = m.model["segments"].index(it.obj) if row == "picture" else m.group_index(it.obj)
+                a, b = m.span(row, i)
+                r = rows[row]
+                p = self.round_rect(g, self.x(a) + 1, r["y"] + 1, max(self.x(b) - self.x(a) - 2, 2), r["h"] - 2, 4)
+                g.fillPath(p, rgba("rgba(255,255,255,.10)"))
+                g.setPen(pen)
+                g.setBrush(Qt.NoBrush)
+                g.drawPath(p)
+            return
+        rng = m.sel_range()
+        if rng and m.sel:
+            r = rows["picture" if self.sel_row() == "picture" else "source"]
+            x0, x1 = self.x(rng[0]), self.x(rng[1])
+            if m.sel.kind == "gap":
+                pen = QPen(QColor("#ffffff"), 2, Qt.DashLine)
+                pen.setDashPattern([2.5, 2])
+            g.setPen(pen)
+            g.setBrush(Qt.NoBrush)
+            g.drawPath(self.round_rect(g, x0 + 1, r["y"] + 1, max(x1 - x0 - 2, 2), r["h"] - 2, 4))
+        # the fade handles of the clip under the mouse or selected
+        show = set()
+        if self.hover_clip >= 0:
+            show.add(self.hover_clip)
+        if m.sel and m.sel.kind == "clip" and len(many) <= 1:
+            show.add(m.group_index(m.sel.obj))
+        if self.drag and self.drag.get("kind") == "fade":
+            show.add(self.drag["i"])
+        r = rows["source"]
+        for i in show:
+            if 0 <= i < len(m.d["audio"]):
+                for hx, _side in self.fade_handles(i):
+                    g.fillRect(QRectF(hx - 4, r["y"] + 1.5 + STRIP + 2, 8, 8), QColor("#d9d9d9"))
+                    g.setPen(QPen(QColor("#111111"), 1))
+                    g.drawRect(QRectF(hx - 3.5, r["y"] + 1.5 + STRIP + 2.5, 7, 7))
+
+    def draw_lines(self, g, rows: dict) -> None:
+        """The edge ready to be dragged (or being dragged), where the cut tool would cut, the box being dragged."""
+        d = self.drag
+        e = None
+        if d and d.get("kind") == "edge":
+            e = (d["row"], self.m.span(d["row"], d["i"])[0 if d["side"] == "start" else 1])
+        elif not d and self.edge:
+            e = (self.edge["row"], self.edge["t"])
+        if e:
+            r = rows[e[0]]
+            x = round(self.x(e[1])) + 0.5
+            g.fillRect(QRectF(x - 1.5, r["y"] - 3, 3, r["h"] + 6), QColor("#ffffff"))
+        if self.cut_at:
+            it, t = self.cut_at
+            r = rows["picture" if it.kind == "segment" else "source"]
+            x = round(self.x(t)) + 0.5
+            pen = QPen(rgba("rgba(255,255,255,.8)"), 1, Qt.DashLine)
+            pen.setDashPattern([4, 3])
+            g.setPen(pen)
+            g.drawLine(QPointF(x, RULER), QPointF(x, rows["height"] - GAP))
+            g.fillRect(QRectF(x - 1, r["y"] - 3, 2, r["h"] + 6), QColor("#ffffff"))
+        if d and d.get("box") and d.get("moved") and d.get("x1") is not None:
+            x0, y0 = max(LABEL, min(d["x"], d["x1"])), min(d["y"], d["y1"])
+            w, h = abs(d["x1"] - d["x"]), abs(d["y1"] - d["y"])
+            g.fillRect(QRectF(x0, y0, w, h), rgba("rgba(45,140,235,.15)"))
+            g.setPen(QPen(rgba("rgba(120,180,255,.9)"), 1))
+            g.setBrush(Qt.NoBrush)
+            g.drawRect(QRectF(x0 + 0.5, y0 + 0.5, w, h))
+
+    def draw_drag_label(self, g) -> None:
+        d = self.drag
+        if not d or not d.get("moved") or not d.get("label") or not self.mouse:
+            return
+        g.setFont(self.font_label)
+        w = g.fontMetrics().horizontalAdvance(d["label"]) + 12
+        x = min(self.mouse[0] + 14, self.width() - w - 10)
+        y = max(2, self.mouse[1] - 30)
+        p = self.round_rect(g, x, y, w, 20, 4)
+        g.fillPath(p, rgba("rgba(12,12,12,.9)"))
+        g.setPen(QPen(QColor("#2d8ceb"), 1))
+        g.drawPath(p)
+        g.setPen(QColor("#ffffff"))
+        g.drawText(QRectF(x, y, w, 20), Qt.AlignCenter, d["label"])
 
     def round_rect(self, g, x, y, w, h, r=3.0) -> QPainterPath:
         p = QPainterPath()
@@ -655,8 +1288,12 @@ class Timeline(QWidget):
                 mx = (x0 + x1) / 2
                 x0, x1 = mx - 1.5, mx + 1.5
             user = kind != "x" or bx.get("user")
+            sel = kind == "x" and self.m.sel is not None and self.m.sel.kind == "xfade" and self.m.sel.i == bx["i"] and self.m.sel.key == bx["key"]
+            hov = kind == "x" and self.xf_hover is not None and self.xf_hover["i"] == bx["i"] and self.xf_hover["key"] == bx["key"]
+            if sel or hov:
+                g.fillRect(QRectF(x0 - 1, y0 - 1, x1 - x0 + 2, h + 2), rgba("rgba(45,140,235,.45)" if sel else "rgba(255,255,255,.12)"))
             g.fillRect(QRectF(x0, y0, x1 - x0, h), rgba("rgba(20,20,28,.5)" if user else "rgba(20,20,28,.35)"))
-            g.setPen(QPen(rgba("rgba(255,255,255,.85)" if user else "rgba(255,255,255,.45)"), 1))
+            g.setPen(QPen(QColor("#ffffff") if sel else rgba("rgba(255,255,255,.85)" if user else "rgba(255,255,255,.45)"), 2 if sel else 1))
             g.setBrush(Qt.NoBrush)
             g.drawRect(QRectF(round(x0) + 0.5, y0 + 0.5, max(round(x1 - x0) - 1, 1), h - 1))
             if x1 - x0 < 8:

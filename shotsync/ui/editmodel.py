@@ -810,6 +810,92 @@ class EditModel:
         self.sel = moved[-1] if moved else None
         return moved
 
+    def snap_move(self, dt: float, spans: list, excl: dict, snap: bool, px_per_s: float, near_px: float = 8.0) -> float:
+        """A move snaps one of the edges of what moves to the cuts, the playhead or the markers (edSnapMove)."""
+        if not snap:
+            return dt
+        cands = [self.pos] + [m["t"] for m in self.model["markers"]]
+        for i, (a, b, *_r) in enumerate(self.d["segments"]):
+            if i not in excl.get("picture", []):
+                cands += [a, b]
+        for i, (a, b, *_r) in enumerate(self.d["audio"]):
+            if i not in excl.get("source", []):
+                cands += [a, b]
+        best = None
+        for a, b in spans:
+            for e in (a, b):
+                for c in cands:
+                    dd = abs((e + dt - c) * px_per_s)
+                    if dd <= near_px and (best is None or dd < best[0]):
+                        best = (dd, c - e)
+        return best[1] if best else dt
+
+    def slip(self, row: str, i: int, dt: float) -> float:
+        """The tool Y: what plays in the item moves, the item stays (edSlipTo); returns how far it went (s)."""
+        if row == "picture":
+            s, r = self.model["segments"][i], self.ratio
+            k = jround(dt * self.fps / r)
+            k = max(s["a1"] - (self.source_frames - 1), min(s["a0"], k))
+            s["a0"] -= k
+            s["a1"] -= k
+            s["offset_frames"] += k * r
+            self.sel = Item("segment", s)
+            return k * r / self.fps
+        dt = jround(dt * SAMPLE_RATE) / SAMPLE_RATE
+        for f in self.groups[i]["frags"]:
+            f["A"] += dt
+        self.sel = Item("clip", self.groups[i]["frags"][0])
+        return dt
+
+    def fade_to(self, i: int, side: str, t: float, at_edge: bool):
+        """Dragging a fade handle of clip i to time t (edFadeTo); at_edge: back at the clip's edge, no fade.
+        Returns the fade (ms) or None."""
+        G = self.groups[i]
+        a, b = G["frags"][0]["start"], G["frags"][-1]["end"]
+        ms = jround((t - a if side == "in" else b - t) * 100) * 10
+        ms = max(0, min(FADE_LIMIT, jround((b - a) * 1000), ms))
+        x = G["frags"][0 if side == "in" else -1]
+        k = "fade_" + side
+        if at_edge:
+            x.pop(k, None)
+        else:
+            x[k] = ms
+        self.sel = Item("clip", G["frags"][0])
+        return None if at_edge else ms
+
+    def ripple_trim(self, side: str, row: str):
+        """Q / W: the start or the end of the item under the playhead to the playhead, the rest of the track
+        following (edRippleTrim)."""
+        items, f = (self.d["segments"] if row == "picture" else self.d["audio"]), 0.5 / self.fps
+        t = jround(self.pos * self.fps) / self.fps
+        i = next((k for k, (a, b, *_r) in enumerate(items) if a < t - f and t < b - f), -1)
+        if i < 0:
+            return "The playhead is not inside a clip of that track."
+        a = items[i][0]
+
+        def run():
+            self.ripple(row, i, side, t)
+            self.derive()
+            self.sel = Item("segment" if row == "picture" else "clip", self._obj_at(row, i, "start"))
+
+        r = self.do(run)
+        if r is None and side == "start":
+            self.pos = a
+        return r
+
+    def cuts(self, picture: bool = True, source: bool = True) -> list:
+        """The edit points of the active tracks (↑ / ↓)."""
+        c = set()
+        if picture:
+            for a, b, *_r in self.d["segments"]:
+                c.update((a, b))
+        if source:
+            for a, b, *_r in self.d["audio"]:
+                c.update((a, b))
+            for a, b in self.model["blanks"]:
+                c.update((a, b))
+        return sorted(c)
+
     # --- edges -------------------------------------------------------------------------------------------
 
     def move_edge_only(self, track: str, side: str, obj: dict, t: float, roll_ok: bool = True) -> dict:

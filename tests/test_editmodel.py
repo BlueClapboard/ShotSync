@@ -77,6 +77,10 @@ SCENARIOS = {
         {"multi": [["clip", 0], ["clip", 2]]}, {"op": "gainset", "args": [2]},
         {"multi": [["clip", 1], ["segment", 2]]}, {"op": "remove"},
         {"multi": [["clip", 0], ["segment", 0]]}, {"ripple_delete": 1}],
+    "slip, fades and ripple trim by dragging": [
+        {"slip": ["picture", 1, 0.5]}, {"slip": ["source", 2, -0.0123]}, {"fade": [0, "in", 1.37]},
+        {"fade": [0, "out", 13.2]}, {"fade": [0, "in", 0.5015]},
+        {"rtrim": ["end", ["clip", 3], 60.0]}, {"rtrim": ["start", ["segment", 1], 30.0]}],
     "undo and redo": [{"sel": ["clip", 2]}, {"op": "remove"}, {"sel": ["segment", 0]}, {"op": "remove"},
                       {"undo": 1}, {"undo": 1}, {"redo": 1}],
 }
@@ -130,6 +134,21 @@ def run_py(raw, steps):
             base = m.snapshot()
             m.drag(base, m.edge_to, row, i, side, m.snap_time(t), roll, ripple)
             m.end_drag(base)
+        if st.get("slip"):
+            row, i, dt = st["slip"]
+            base = m.snapshot()
+            m.drag(base, m.slip, row, i, dt)
+            m.end_drag(base)
+        if st.get("fade"):
+            i, side, t = st["fade"]
+            base = m.snapshot()
+            a, b = m.span("source", i)
+            m.drag(base, m.fade_to, i, side, t, abs(t * 1000 - (a if side == "in" else b) * 1000) <= 4)
+            m.end_drag(base)
+        if st.get("rtrim"):
+            side, sel, pos = st["rtrim"]
+            m.pos, m.sel = pos, pick(m, sel)
+            m.ripple_trim(side, "picture" if sel[0] == "segment" else "source")
         if st.get("undo"):
             m.undo()
         if st.get("redo"):

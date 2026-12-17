@@ -20,14 +20,14 @@ const ctx = {
 };
 ctx.window.document = ctx.document; ctx.globalThis = ctx;
 vm.createContext(ctx);
-const prelude = "var $=id=>document.getElementById(id); var esc=s=>String(s); var toast=()=>{}; var V={};";
+const prelude = "var $=id=>document.getElementById(id); var esc=s=>String(s); var toast=()=>{}; var V={}; var tc=()=>''; var MODEL={};";
 vm.runInContext(prelude, ctx);
 vm.runInContext(fs.readFileSync(path.join(STATIC, 'i18n.js'), 'utf8').replace(/^const /gm, 'var ').replace(/^let /gm, 'var '), ctx);
 vm.runInContext(fs.readFileSync(path.join(STATIC, 'editor.js'), 'utf8').replace(/^const /gm, 'var ').replace(/^let /gm, 'var '), ctx);
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const drive = `
 (function(input){
-  LANG='en'; ED.snap=false; edT=x=>x; edDraw=()=>{}; edInfo=()=>{}; edButtons=()=>{}; edSendModel=()=>{}; edMeasure=()=>{}; edTools=()=>{};
+  LANG='en'; ED.snap=false; edT=x=>x/1000; edX=t=>t*1000; edDraw=()=>{}; edInfo=()=>{}; edButtons=()=>{}; edSendModel=()=>{}; edMeasure=()=>{}; edTools=()=>{};
   const fps=input.fps;
   ED.data={fps, duration:input.duration, raw:input.raw, audio_speed:1};
   ED.model=JSON.parse(JSON.stringify({segments:input.raw.segments, audio:input.raw.audio, markers:input.raw.markers||[], gap_gains:input.raw.gap_gains||[], blanks:input.raw.blanks||[]}));
@@ -51,10 +51,15 @@ const drive = `
     if(st.move){ const base=edSnapshot(); const list=st.move.map(pick); const idx=edSelIdx(list);
       const d = list.length>1 ? {kind:'mmove', idx, x:0, base} : {kind:'move', row:list[0].kind==='segment'?'picture':'source', idx:list[0].kind==='segment'?idx.picture:idx.source, x:0, base};
       if(list.length>1){ ED.msel=list; ED.sel=list[list.length-1]; }
-      edDragTo(d, st.dt, {ctrlKey:false, metaKey:false}); if(edSnapshot()!==base){ ED.undo.push(base); ED.redo=[]; edChanged(); } }
+      edDragTo(d, st.dt*1000, {ctrlKey:false, metaKey:false}); if(edSnapshot()!==base){ ED.undo.push(base); ED.redo=[]; edChanged(); } }
     if(st.edge){ const [row,i,side,t,roll,ripple]=st.edge; const base=edSnapshot();
       const d={kind:'edge', row, i, side, t0:edSpan(row,i)[side==='start'?0:1], ripple:!!ripple, x:0, base};
-      edDragTo(d, t, {ctrlKey:!!roll, metaKey:false}); if(edSnapshot()!==base){ ED.undo.push(base); ED.redo=[]; edChanged(); } }
+      edDragTo(d, t*1000, {ctrlKey:!!roll, metaKey:false}); if(edSnapshot()!==base){ ED.undo.push(base); ED.redo=[]; edChanged(); } }
+    if(st.slip){ const [row,i,dt]=st.slip; const base=edSnapshot(); const d={kind:'slip', row, idx:[i], x:0, base};
+      edDragTo(d, dt*1000, {ctrlKey:false, metaKey:false}); if(edSnapshot()!==base){ ED.undo.push(base); ED.redo=[]; edChanged(); } }
+    if(st.fade){ const [i,side,t]=st.fade; const base=edSnapshot(); const d={kind:'fade', row:'source', i, side, x:0, base};
+      edDragTo(d, t*1000, {ctrlKey:false, metaKey:false}); if(edSnapshot()!==base){ ED.undo.push(base); ED.redo=[]; edChanged(); } }
+    if(st.rtrim){ ED.pos=st.rtrim[2]; ED.sel=pick(st.rtrim[1]); edRippleTrim(st.rtrim[0]); }
     if(st.undo) edUndo();
     if(st.redo) edRedo();
     out.push(JSON.stringify(ED.model));
