@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
@@ -118,6 +119,8 @@ class Timeline(QWidget):
     """The tracks of the editor for an EditModel (shotsync.ui.editmodel)."""
 
     seek = Signal(float)  # the playhead moved by the user (s)
+    play_at = Signal(float)  # a double click on the tracks: play from there
+    tracks_changed = Signal()  # an eye, M or S of the headers
     view_changed = Signal()
     _waves_ready = Signal()  # (from the threads that read the waveforms)
 
@@ -131,6 +134,7 @@ class Timeline(QWidget):
         self._waves_ready.connect(self.update, Qt.QueuedConnection)
         self.waves = {"source": Wave(source, target, self._waves_ready.emit), "target": Wave(target, target, self._waves_ready.emit)}
         self._scrub = False
+        self._last_seek = 0.0
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumHeight(self.rows()["height"])
@@ -219,17 +223,29 @@ class Timeline(QWidget):
 
     def mouseMoveEvent(self, e) -> None:
         if self._scrub:
-            self._seek_to(e.position().x())
+            self._seek_to(e.position().x(), throttle=True)
 
     def mouseReleaseEvent(self, e) -> None:
-        self._scrub = False
+        if self._scrub:
+            self._scrub = False
+            self.seek.emit(self.m.pos)  # the exact picture where the mouse let go
 
-    def _seek_to(self, x: float) -> None:
+    def mouseDoubleClickEvent(self, e) -> None:
+        x = e.position().x()
+        if x >= LABEL and e.position().y() >= self.rows()["picture"]["y"]:
+            self.play_at.emit(self.frame(self.t(x)))
+
+    def frame(self, t: float) -> float:
         fps = self.m.fps
-        t = max(0.0, min(self.m.duration - 1 / fps, math.floor(self.t(x) * fps + 1e-6) / fps))
-        self.m.pos = t
+        return max(0.0, min(self.m.duration - 1 / fps, math.floor(t * fps + 1e-6) / fps))
+
+    def _seek_to(self, x: float, throttle: bool = False) -> None:
+        now = time.monotonic()
+        self.m.pos = self.frame(self.t(x))
         self.update()
-        self.seek.emit(t)
+        if not throttle or now - self._last_seek > 0.08:  # the player is asked for the picture at most every 80 ms
+            self._last_seek = now
+            self.seek.emit(self.m.pos)
 
     def keyPressEvent(self, e) -> None:
         k = e.key()
@@ -280,6 +296,7 @@ class Timeline(QWidget):
             st["tg"] = st.get("tg") is False
         else:
             st[what] = not st[what]
+            self.tracks_changed.emit()
         self.update()
 
     # --- drawing -------------------------------------------------------------------------------------------
