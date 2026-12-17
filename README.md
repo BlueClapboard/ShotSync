@@ -98,7 +98,7 @@ line: `--hw-decode`, `--gpu-compute`, `--threads`, `--priority`):
   (`addons/cuda`, CuPy with NVIDIA's CUDA libraries). From the source code: `pip install "cupy-cuda12x[ctk]"`.
 - **Processor threads**: the most threads the analysis uses at the same time (automatic: half of the logical
   processors).
-- **Analysis priority**: low by default, so the computer keeps responding while it analyses.
+- **Analysis priority**: normal by default; low makes the analysis give way to the other programs.
 
 The AAF export uses [pyaaf2](https://github.com/markreidvfx/pyaaf2) (MIT license), bundled in
 `shotsync/vendor/aaf2`.

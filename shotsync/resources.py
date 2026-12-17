@@ -6,7 +6,7 @@
   when it is installed and works (cuda);
 - processor threads: the most threads the analysis uses at the same time, in every part (worker processes,
   the numeric libraries, ffmpeg); by default half of the computer's logical processors;
-- priority: the analysis runs below normal priority by default, so the computer keeps responding.
+- priority: normal by default; low makes the analysis give way to the other programs.
 
 The settings travel as environment variables (SHOTSYNC_*), so the processes the analysis starts (ffmpeg, the
 measurement workers) follow them too. Nothing here imports numpy: early() must run before it is imported."""
@@ -89,7 +89,7 @@ def configure(args) -> None:
     os.environ[DECODE] = getattr(args, "hw_decode", None) or "auto"
     os.environ[COMPUTE] = getattr(args, "gpu_compute", None) or "auto"
     os.environ[THREADS] = str(getattr(args, "threads", 0) or 0)
-    os.environ[PRIORITY] = getattr(args, "priority", None) or "low"
+    os.environ[PRIORITY] = getattr(args, "priority", None) or "normal"
     _limit_libraries(threads())
     if os.environ[PRIORITY] == "low":
         lower_priority()

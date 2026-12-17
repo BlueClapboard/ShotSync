@@ -43,7 +43,7 @@ const CONTAINERS={auto:'Automatic (MP4 for H.264/HEVC, MPG for MPEG-2, MOV other
 const PROJECT_FORMATS={fcp7xml:'FCP7 XML (Premiere Pro, DaVinci Resolve)',fcpxml:'FCPXML (Final Cut Pro, DaVinci Resolve)',otio:'OTIO · OpenTimelineIO (DaVinci Resolve and others)',aaf:'AAF (Avid, Pro Tools, Premiere Pro, DaVinci Resolve)'};
 const CHOICE_NAMES={
   hw_decode:{auto:'Automatic',off:'Off (processor)'}, gpu_compute:{auto:'Automatic',off:'Off (processor)'},
-  priority:{low:'Low (the computer keeps responding)',normal:'Normal'},
+  priority:{normal:'Normal',low:'Low (gives way to the other programs)'},
   pitch:{keep:'With pitch correction', speed:'Without pitch correction'},
   project_source_video:VIDEO_MODES, project_target_video:VIDEO_MODES,
   project_source_container:CONTAINERS, project_target_container:CONTAINERS,
@@ -607,6 +607,9 @@ function loadSaved(){
   // the default of the pitch changed to "with correction": a value saved before that is not kept (once)
   if(!(g && g.pitch_default_keep)) V.pitch='keep';
   V.pitch_default_keep=true;
+  // the default priority changed to normal: a value saved before that is not kept (once)
+  if('priority' in V && !(g && g.priority_default_normal)) V.priority='normal';
+  V.priority_default_normal=true;
 }
 // the program always writes in English (its log); the progress labels shown in the status line are translated
 // here with the program's own translations (locale/<language>.json), also those with values in them

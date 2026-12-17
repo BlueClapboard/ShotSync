@@ -16,7 +16,7 @@ const ES={
  "Processor threads": "Hilos del procesador",
  "Analysis priority": "Prioridad del análisis",
  "Off (processor)": "Desactivada (procesador)",
- "Low (the computer keeps responding)": "Baja (el equipo sigue respondiendo)",
+ "Low (gives way to the other programs)": "Baja (cede el paso a los demás programas)",
  "Normal": "Normal",
  "Automatic ({0})": "Automático ({0})",
  "checking…": "comprobando…",

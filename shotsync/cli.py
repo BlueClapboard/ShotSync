@@ -384,9 +384,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--priority",
-        choices=["low", "normal"],
-        default="low",
-        help=_t("priority of the analysis: low (the computer keeps responding, default) or normal"),
+        choices=["normal", "low"],
+        default="normal",
+        help=_t("priority of the analysis: normal (default) or low (gives way to the other programs)"),
     )
     p.add_argument(
         "--bits",
