@@ -18,9 +18,9 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
-    QDialog,
     QFileDialog,
     QFrame,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import i18n, theme
+from . import i18n, icons, theme
 from .i18n import T
 from .options import (
     AUDIO_EXT,
@@ -57,28 +57,29 @@ from .options import (
 )
 from .syncbar import FramesDialog, ReviewPanel, SyncPanel
 from .syncmodel import PHASES, SyncModel
+from .widgets import FlowLayout, IconButton, Overlay, Segmented, Toast, svg_pixmap
 
 EXTRA_STYLE = f"""
 QFrame#card {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 10px; }}
 QFrame#card[side="source"] {{ border-top: 3px solid {theme.SOURCE}; }}
 QFrame#card[side="target"] {{ border-top: 3px solid {theme.TARGET}; }}
 QFrame#export {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 10px; }}
-QFrame#export[on="true"] {{ border-color: {theme.ACCENT}; }}
+QFrame#export[on="true"] {{ border-color: {theme.TARGET}; }}
 QFrame#topbar {{ border-bottom: 1px solid #262a31; }}
 QFrame#side {{ border-left: 1px solid #262a31; }}
 QLabel#tag[side="source"] {{ color: {theme.SOURCE}; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
 QLabel#tag[side="target"] {{ color: #5aa6ee; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
 QLabel#brand {{ font-size: 18px; font-weight: 700; }}
-QLabel#info, QLabel#note, QLabel#help, QLabel#sum {{ color: {theme.MUTED}; font-size: 12px; }}
-QLabel#flag {{ color: {theme.MUTED}; font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 11px; }}
+QLabel#info, QLabel#note, QLabel#sum {{ color: {theme.MUTED}; font-size: 12px; }}
+QLabel#help {{ color: {theme.MUTED}; font-size: 11.5px; }}
+QLabel#flag {{ color: #7d8492; font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 11px; }}
 QLabel#modified {{ color: {theme.WARN}; }}
 QLabel#error {{ color: {theme.BAD}; font-size: 12px; }}
-QWidget#row[off="true"] QLabel, QWidget#row[off="true"] QLineEdit, QWidget#row[off="true"] QComboBox {{ color: #5b616b; }}
 QPushButton#lang {{ border: 0; border-radius: 0; background: transparent; color: {theme.MUTED}; font-size: 12px;
     font-weight: 700; padding: 7px 10px; }}
 QPushButton#lang:checked {{ background: #2b3440; color: #ffffff; }}
-QPushButton#tab {{ border: 0; border-radius: 0; background: transparent; color: {theme.MUTED}; padding: 7px 12px; }}
-QPushButton#tab:checked {{ color: #ffffff; border-bottom: 2px solid {theme.ACCENT}; }}
+QPushButton#tab {{ border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: {theme.MUTED}; padding: 10px 12px; }}
+QPushButton#tab:checked {{ color: #ffffff; border-bottom: 2px solid {theme.TARGET}; font-weight: 600; }}
 QPushButton[primary="true"]:disabled {{ background: #26344a; border-color: #26344a; color: #7d8696; }}
 QPlainTextEdit {{ background: #101215; border: 1px solid {theme.BORDER}; border-radius: 8px;
     font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 12px; }}
@@ -131,13 +132,16 @@ class OptionRow(QWidget):
     """One option as the page shows it: its label and flag, its control, its help (rowHTML + renderControl).
     ``card``: on a video card (the control alone)."""
 
-    def __init__(self, view: AnalysisView, d: str, card: bool = False):
+    def __init__(self, view: AnalysisView, d: str, card: bool = False, line: bool = True):
         super().__init__()
         self.view, self.d, self.card = view, d, card
         self.setObjectName("row")
+        if not card:  # (.row: padding 9px 0, a line above)
+            self.setAttribute(Qt.WA_StyledBackground, True)
+            self.setStyleSheet("QWidget#row { border-top:1px solid #272b32; }" if line else "")
         self.lay = QVBoxLayout(self)
-        self.lay.setContentsMargins(0, 0 if card else 6, 0, 0 if card else 6)
-        self.lay.setSpacing(4)
+        self.lay.setContentsMargins(0, 0 if card else 9, 0, 0 if card else 9)
+        self.lay.setSpacing(5)
         self.render()
 
     def render(self) -> None:
@@ -146,7 +150,9 @@ class OptionRow(QWidget):
         o, V = v.opts.opts[d], v.opts.V
         if not self.card:
             head = QHBoxLayout()
-            head.addWidget(QLabel(T(LABELS.get(d, d))))
+            name = QLabel(T(LABELS.get(d, d)))
+            name.setStyleSheet("font-size:13px; font-weight:500;")
+            head.addWidget(name)
             head.addStretch(1)
             if o.get("flag"):
                 head.addWidget(muted(o["flag"], "flag"))
@@ -204,10 +210,16 @@ class OptionRow(QWidget):
         self.set_off(not v.opts.is_active(d))
 
     def set_off(self, off: bool) -> None:
+        """An option that makes no sense now (.row.off: faded and not usable)."""
         if self.property("off") != off:
             self.setProperty("off", off)
-            self.style().unpolish(self)
-            self.style().polish(self)
+            if off:
+                fx = QGraphicsOpacityEffect(self)
+                fx.setOpacity(0.4)
+                self.setGraphicsEffect(fx)
+            else:
+                self.setGraphicsEffect(None)
+            self.setEnabled(not off)
 
     # --- controls
     def _combo(self, val) -> QComboBox:
@@ -234,6 +246,7 @@ class OptionRow(QWidget):
 
     def _text(self, val, hint: str, number: bool = False) -> QLineEdit:
         box = QLineEdit(str(val))
+        box.setCursorPosition(0)  # (the start of a long path is seen, as in the page)
         box.setPlaceholderText(hint)
         if number:
             box.setMaximumWidth(110)
@@ -261,9 +274,13 @@ class OptionRow(QWidget):
         add = QPushButton(T("+ Add file…"))
         add.setToolTip(v.opts.opts[d].get("help") or "")
         add.clicked.connect(lambda: v.choose(d))
-        if self.card:  # the button and a note next to it, then the files added
+        if self.card:  # the button, a note under it, then the files added
             line.addWidget(add)
-            line.addWidget(muted(v.card_note(d)), 1)
+            line.addStretch(1)
+            note = muted(v.card_note(d))
+            note.setStyleSheet(f"color:{theme.MUTED}; font-size:12px;")
+            note.setContentsMargins(0, 4, 0, 2)
+            self.lay.addWidget(note)
         for i, x in enumerate(val):
             path, lang, forced = split_sub(x)
             row = QHBoxLayout()
@@ -348,10 +365,10 @@ class VideoCard(QFrame):
         body.addWidget(self.info)
         for label, d in (("Audio", side + "_track"), ("Subtitles", "sub" if side == "source" else "target_sub")):
             line = QHBoxLayout()
+            line.setSpacing(8)  # (.track: the label, then the control)
             name = QLabel(T(label))
-            name.setStyleSheet("color:#c9ced6; font-size:12px;")
-            name.setFixedWidth(70)
-            line.addWidget(name, 0, Qt.AlignTop)
+            name.setStyleSheet("color:#c9ced6; font-size:12px;" + (" padding-top:6px;" if label == "Subtitles" else ""))
+            line.addWidget(name, 0, Qt.AlignTop if label == "Subtitles" else Qt.AlignVCenter)
             if d in view.opts.opts:
                 self.rows[d] = OptionRow(view, d, card=True)
                 line.addWidget(self.rows[d], 1)
@@ -364,23 +381,26 @@ class ExportCard(QFrame):
         super().__init__()
         self.view, self.d = view, e["d"]
         self.setObjectName("export")
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 10)
+        lay = QHBoxLayout(self)  # (.export-head: padding 12px, gap 12px, top aligned)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(12)
         self.box = QCheckBox()
+        self.box.setStyleSheet("margin-top:3px;")
         self.box.toggled.connect(lambda c: view.switched(self.d, c))
-        lay.addWidget(self.box)
+        lay.addWidget(self.box, 0, Qt.AlignTop)
         texts = QVBoxLayout()
         texts.setSpacing(2)
         self.title = QLabel(T(e["title"]))
-        self.title.setStyleSheet("font-weight:600;")
+        self.title.setStyleSheet("font-size:14px; font-weight:600;")
         self.title.setWordWrap(True)
         self.sum = muted("", "sum")
         texts.addWidget(self.title)
         texts.addWidget(self.sum)
         lay.addLayout(texts, 1)
         more = QPushButton(T("Options"))
+        more.setStyleSheet("font-size:12px; padding:3px 8px; min-height:0;")
         more.clicked.connect(lambda: view.options_window(self.d))
-        lay.addWidget(more)
+        lay.addWidget(more, 0, Qt.AlignTop)
         self.update_card()
 
     def mousePressEvent(self, e) -> None:  # a click on the card switches it
@@ -398,70 +418,114 @@ class ExportCard(QFrame):
             self.style().polish(self)
 
 
-class RowsDialog(QDialog):
-    """A window of option rows (the options of one output; the advanced settings)."""
+class RowsOverlay(Overlay):
+    """A window of option rows over the program window (the options of one output; the advanced settings)."""
 
-    def __init__(self, view: AnalysisView, title: str, width: int = 640):
-        super().__init__(view)
-        self.view = view
-        self.setWindowTitle(title)
-        self.resize(width, 620)
-        self.lay = QVBoxLayout(self)
-        self.lay.setContentsMargins(20, 16, 20, 16)
+    def __init__(self, view: AnalysisView, title: str, width: int = 900, drawer: bool = False, columns: int = 1):
+        super().__init__(view, title, width, drawer, 0.45 if drawer else 0.6, full_height=False)
+        self.view, self.columns = view, columns
         self.top = QVBoxLayout()
+        self.top.setContentsMargins(0, 0, 0, 0)
+        self.top.setSpacing(0)
         self.lay.addLayout(self.top)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        inner = QWidget()
-        self.body = QVBoxLayout(inner)
-        self.body.setContentsMargins(0, 0, 8, 0)
-        scroll.setWidget(inner)
-        self.lay.addWidget(scroll, 1)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        self.inner = QWidget()
+        self.body = QGridLayout(self.inner)
+        self.body.setContentsMargins(22, 6 if not drawer else 8, 22, 10 if not drawer else 22)
+        self.body.setHorizontalSpacing(28)
+        self.body.setVerticalSpacing(0)
+        self.scroll.setWidget(self.inner)
+        self.lay.addWidget(self.scroll, 1)
         self.rows = []
-
-    def keyPressEvent(self, e) -> None:
-        # Enter in a text field only confirms it (QDialog would also press a button, e.g. "…")
-        if e.key() in (Qt.Key_Return, Qt.Key_Enter):
-            return
-        super().keyPressEvent(e)
 
     def fill(self, ds: list, extra: QWidget | None = None) -> None:
         clear(self.body)
+        n = 0
         if extra is not None:
-            self.body.addWidget(extra)
-        self.rows = [OptionRow(self.view, d) for d in ds if d in self.view.opts.opts]
-        for r in self.rows:
-            self.body.addWidget(r)
-        self.body.addStretch(1)
+            self.body.addWidget(extra, 0, 0, 1, self.columns)
+            n = 1
+        cols = self.columns if self.panel_w >= 2 * 380 + 28 + 44 else 1
+        self.rows = []
+        for k, d in enumerate([d for d in ds if d in self.view.opts.opts]):
+            # (#options-body .row: a line above every row; in the drawer, not above the first one)
+            r = OptionRow(self.view, d, line=self.columns > 1 or k > 0)
+            self.rows.append(r)
+            self.body.addWidget(r, n + k // cols, k % cols, Qt.AlignTop)
+        self.body.setRowStretch(n + (len(self.rows) + cols - 1) // cols, 1)
+        if self.isVisible():
+            self.place()
+
+    def place(self) -> None:
+        if self.drawer:
+            super().place()
+            return
+        self.setGeometry(self.host.rect())
+        r = self.rect()
+        w = min(self.panel_w, r.width() - 48)
+        self.inner.setFixedWidth(w - 12)
+        need = 64 + self.top.sizeHint().height() + self.inner.sizeHint().height() + self.foot_h()
+        self.inner.setMinimumWidth(0)
+        self.inner.setMaximumWidth(16777215)
+        h = min(need, r.height() - 48)
+        self.panel.setGeometry((r.width() - w) // 2, (r.height() - h) // 2, w, h)
+
+    def foot_h(self) -> int:
+        return 0
 
 
-class OptionsDialog(RowsDialog):
+class OptionsDialog(RowsOverlay):
+    """The options of one output (#options-window): its rows in two columns, "Export this output" and Done."""
+
     def __init__(self, view: AnalysisView, e: dict):
-        super().__init__(view, T(e["title"]))
+        super().__init__(view, T(e["title"]), 900, columns=2)
         self.e = e
+        enable = QWidget()  # (#options-enable: under the title, a line below)
+        enable.setObjectName("enable")
+        enable.setAttribute(Qt.WA_StyledBackground, True)
+        enable.setStyleSheet(f"QWidget#enable {{ border-bottom:1px solid {theme.BORDER}; }}")
+        el = QHBoxLayout(enable)
+        el.setContentsMargins(22, 0, 22, 10)
         self.enable = QCheckBox(T("Export this output"))
+        self.enable.setStyleSheet("font-weight:500;")
         self.enable.setChecked(bool(view.opts.V[e["d"]]["on"]))
         self.enable.toggled.connect(lambda c: view.switched(e["d"], c))
-        self.top.addWidget(self.enable)
-        self.fill(e["opts"])
+        el.addWidget(self.enable)
+        self.top.addWidget(enable)
+        foot = QWidget()  # (.options-foot)
+        foot.setObjectName("foot")
+        foot.setAttribute(Qt.WA_StyledBackground, True)
+        foot.setStyleSheet(f"QWidget#foot {{ border-top:1px solid {theme.BORDER}; }}")
+        fl = QHBoxLayout(foot)
+        fl.setContentsMargins(22, 12, 22, 12)
+        fl.addStretch(1)
         done = QPushButton(T("Done"))
         done.setProperty("primary", True)
-        done.clicked.connect(self.close)
-        foot = QHBoxLayout()
-        foot.addStretch(1)
-        foot.addWidget(done)
-        self.lay.addLayout(foot)
+        done.setMinimumSize(120, 38)
+        done.clicked.connect(self.close_overlay)
+        fl.addWidget(done)
+        self.lay.addWidget(foot)
+        self.fill(e["opts"])
+
+    def foot_h(self) -> int:
+        return 62
 
 
-class AdvancedDialog(RowsDialog):
+class AdvancedDialog(RowsOverlay):
+    """The advanced settings (#drawer): a panel on the right with tabs."""
+
     def __init__(self, view: AnalysisView):
-        super().__init__(view, T("Advanced settings"), 700)
+        super().__init__(view, T("Advanced settings"), 560, drawer=True)
         self.tab = 0
-        self.tabs = QHBoxLayout()
-        self.tabs.setSpacing(0)
-        self.top.addLayout(self.tabs)
+        tabs = QWidget()  # (#tabs: a line below)
+        tabs.setObjectName("tabsrow")
+        tabs.setAttribute(Qt.WA_StyledBackground, True)
+        tabs.setStyleSheet(f"QWidget#tabsrow {{ border-bottom:1px solid {theme.BORDER}; }}")
+        self.tabs = FlowLayout(tabs, 2, 0)
+        self.tabs.setContentsMargins(22, 0, 22, 0)
+        self.top.addWidget(tabs)
         self.render()
 
     def render(self) -> None:
@@ -469,13 +533,12 @@ class AdvancedDialog(RowsDialog):
         o = self.view.opts
         for i, name in enumerate(o.tab_names()):
             dot = any(d in o.opts and o.is_used(d) for d in o.tab_options(i))
-            b = QPushButton(T(name) + (" ●" if dot else ""))
+            b = QPushButton(T(name) + ("  ●" if dot else ""))
             b.setObjectName("tab")
             b.setCheckable(True)
             b.setChecked(i == self.tab)
             b.clicked.connect(lambda _c=False, i=i: self.select(i))
             self.tabs.addWidget(b)
-        self.tabs.addStretch(1)
         names = o.tab_names()
         perf = self.tab < len(names) and names[self.tab] == "Performance"
         self.fill(o.tab_options(self.tab), self.system_box() if perf else None)
@@ -521,20 +584,21 @@ class AdvancedDialog(RowsDialog):
         self.render()
 
 
-class LogDialog(QDialog):
-    """The command (and, from the next step on, the log of the program)."""
+class LogDialog(Overlay):
+    """The command and the log of the program (#log-window)."""
 
     def __init__(self, view: AnalysisView):
-        super().__init__(view)
+        super().__init__(view, T("Log and command"), 900)
         self.view = view
-        self.setWindowTitle(T("Log and command"))
-        self.resize(900, 560)
-        lay = QVBoxLayout(self)
+        body = QVBoxLayout()
+        body.setContentsMargins(22, 0, 22, 20)
+        body.setSpacing(8)
         self.cmd = QPlainTextEdit()
         self.cmd.setReadOnly(True)
-        self.cmd.setFixedHeight(90)
-        lay.addWidget(self.cmd)
+        self.cmd.setFixedHeight(76)
+        body.addWidget(self.cmd)
         acts = QHBoxLayout()
+        acts.setSpacing(8)
         self.errors = muted("", "error")
         acts.addWidget(self.errors, 1)
         copy = QPushButton(T("Copy command"))
@@ -544,10 +608,17 @@ class LogDialog(QDialog):
         reset.setToolTip(T("Back to the default values"))
         reset.clicked.connect(view.reset_all)
         acts.addWidget(reset)
-        lay.addLayout(acts)
+        body.addLayout(acts)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
-        lay.addWidget(self.log, 1)
+        body.addWidget(self.log, 1)
+        self.lay.addLayout(body, 1)
+
+    def place(self) -> None:
+        self.setGeometry(self.host.rect())
+        r = self.rect()
+        w, h = min(self.panel_w, r.width() - 48), min(int(r.height() * 0.8), r.height() - 48)
+        self.panel.setGeometry((r.width() - w) // 2, (r.height() - h) // 2, w, h)
 
     def copy(self) -> None:
         QGuiApplication.clipboard().setText(self.cmd.toPlainText())
@@ -617,12 +688,7 @@ class AnalysisView(QMainWindow):
         self.review = ReviewPanel(self, self.model)
         main.addWidget(self.review, 1)
         body.addWidget(self._side())
-        self.toast_label = QLabel(self)
-        self.toast_label.setStyleSheet(f"background:#262626; border:1px solid #3a3a3a; border-radius:8px; padding:8px 14px; color:{theme.TEXT};")
-        self.toast_label.hide()
-        self.toast_timer = QTimer(self)
-        self.toast_timer.setSingleShot(True)
-        self.toast_timer.timeout.connect(self.toast_label.hide)
+        self.toast_label = Toast(self)
         self.save_timer = QTimer(self)
         self.save_timer.setSingleShot(True)
         self.save_timer.setInterval(400)
@@ -667,29 +733,39 @@ class AnalysisView(QMainWindow):
 
     def confirm(self, title: str, text: str, ok: str) -> bool:
         """A question in the program's own style: True with the confirm button, False otherwise."""
-        dlg = QDialog(self)
-        dlg.setWindowTitle(title)
-        lay = QVBoxLayout(dlg)
-        lay.setContentsMargins(20, 16, 20, 16)
-        head = QLabel(title)
-        head.setProperty("heading", True)
-        lay.addWidget(head)
+        from PySide6.QtCore import QEventLoop
+
+        dlg = Overlay(self, title, 480, closable=False)  # (#confirm-window)
         body = QLabel(text)
         body.setWordWrap(True)
-        body.setMinimumWidth(420)
-        lay.addWidget(body)
-        foot = QHBoxLayout()
-        foot.addStretch(1)
+        body.setStyleSheet(f"color:{theme.MUTED};")
+        body.setContentsMargins(22, 0, 22, 16)
+        dlg.lay.addWidget(body)
+        foot = QWidget()
+        foot.setObjectName("foot")
+        foot.setAttribute(Qt.WA_StyledBackground, True)
+        foot.setStyleSheet(f"QWidget#foot {{ border-top:1px solid {theme.BORDER}; }}")
+        fl = QHBoxLayout(foot)
+        fl.setContentsMargins(22, 12, 22, 12)
+        fl.setSpacing(8)
+        fl.addStretch(1)
+        result, loop = [False], QEventLoop()
         no = QPushButton(T("Cancel"))
-        no.clicked.connect(dlg.reject)
+        no.setMinimumSize(120, 38)
+        no.clicked.connect(dlg.close_overlay)
         yes = QPushButton(ok)
         yes.setProperty("primary", True)
-        yes.setDefault(True)
-        yes.clicked.connect(dlg.accept)
-        foot.addWidget(no)
-        foot.addWidget(yes)
-        lay.addLayout(foot)
-        return dlg.exec() == QDialog.Accepted
+        yes.setMinimumSize(120, 38)
+        yes.clicked.connect(lambda: (result.__setitem__(0, True), dlg.close_overlay()))
+        fl.addWidget(no)
+        fl.addWidget(yes)
+        dlg.lay.addWidget(foot)
+        dlg.closed.connect(loop.quit)
+        dlg.open()
+        yes.setFocus()
+        loop.exec()
+        dlg.deleteLater()
+        return result[0]
 
     def cuda_component(self, action: str) -> None:
         """Installs or removes the optional CUDA component (in the program's folder); the installation runs
@@ -732,41 +808,38 @@ class AnalysisView(QMainWindow):
 
     # --- layout
     def _top_bar(self) -> QWidget:
+        """(#top) the mark and name of the program, what is open; the language, the log and the settings."""
         bar = QFrame()
         bar.setObjectName("topbar")
         lay = QHBoxLayout(bar)
         lay.setContentsMargins(24, 12, 24, 12)
+        lay.setSpacing(12)
+        mark = QLabel()
+        mark.setPixmap(svg_pixmap(icons.BRAND, 26))
+        lay.addWidget(mark)
         brand = QLabel("ShotSync")
         brand.setObjectName("brand")
         lay.addWidget(brand)
-        self.subtitle = muted("", "info")
+        self.subtitle = QLabel()
+        self.subtitle.setStyleSheet(f"color:{theme.MUTED}; font-size:13px;")
         self.subtitle.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         lay.addWidget(self.subtitle, 1)
-        langs = QFrame()
-        langs.setStyleSheet("QFrame { border: 1px solid #363c47; border-radius: 8px; }")
-        ll = QHBoxLayout(langs)
-        ll.setContentsMargins(0, 0, 0, 0)
-        ll.setSpacing(0)
-        for code in ("en", "es"):
-            b = QPushButton(code.upper())
-            b.setObjectName("lang")
-            b.setCheckable(True)
-            b.setChecked(i18n.language() == code)
-            b.setToolTip("Language / Idioma")
-            b.clicked.connect(lambda _c=False, c=code: self.set_language(c))
-            ll.addWidget(b)
-        lay.addWidget(langs)
-        self.log_btn = QPushButton(T("Log"))
-        self.log_btn.setToolTip(T("Log and command"))
+        lay.addSpacing(4)
+        self.langs = Segmented([("en", "EN"), ("es", "ES")], i18n.language(), "lang")
+        self.langs.setToolTip("Language / Idioma")
+        self.langs.chosen.connect(self.set_language)
+        lay.addWidget(self.langs)
+        lay.setSpacing(10)
+        self.log_btn = IconButton(icons.LOG, T("Log and command"), theme.BAD)
         self.log_btn.clicked.connect(self.open_log)
         lay.addWidget(self.log_btn)
-        self.adv_btn = QPushButton(T("Settings"))
-        self.adv_btn.setToolTip(T("Advanced settings"))
+        self.adv_btn = IconButton(icons.SETTINGS, T("Advanced settings"), theme.WARN)
         self.adv_btn.clicked.connect(self.open_advanced)
         lay.addWidget(self.adv_btn)
         return bar
 
     def _side(self) -> QWidget:
+        """(aside#export) the pitch, the outputs and the buttons."""
         side = QFrame()
         side.setObjectName("side")
         side.setFixedWidth(340)
@@ -776,9 +849,14 @@ class AnalysisView(QMainWindow):
         head = QLabel(T("Export"))
         head.setProperty("heading", True)
         lay.addWidget(head)
-        lay.addWidget(muted(T("Pitch of the source audio"), "info"))
+        pitch = QVBoxLayout()  # (#pitch-row)
+        pitch.setSpacing(4)
+        lab = QLabel(T("Pitch of the source audio"))
+        lab.setStyleSheet("color:#c9ced6; font-size:12px;")
+        pitch.addWidget(lab)
         self.pitch = OptionRow(self, "pitch", card=True) if "pitch" in self.opts.opts else QWidget()
-        lay.addWidget(self.pitch)
+        pitch.addWidget(self.pitch)
+        lay.addLayout(pitch)
         self.export_cards = {e["d"]: ExportCard(self, e) for e in EXPORTS if e["d"] in self.opts.opts}
         for c in self.export_cards.values():
             lay.addWidget(c)
@@ -786,8 +864,10 @@ class AnalysisView(QMainWindow):
 
         def pair(a, b):
             row = QHBoxLayout()
-            row.addWidget(a)
-            row.addWidget(b)
+            row.setSpacing(10)
+            for w in (a, b):
+                w.setMinimumHeight(38)
+                row.addWidget(w)
             lay.addLayout(row)
 
         self.cancel_btn = QPushButton(T("Cancel"))
@@ -799,11 +879,14 @@ class AnalysisView(QMainWindow):
         pair(self.cancel_btn, self.analyse_btn)
         self.edit_btn = QPushButton(T("Edit"))
         self.edit_btn.setToolTip(T("Opens the editor: the analysis on a timeline down to single frames, with the source and target frames side by side"))
+        self.edit_btn.setMinimumHeight(38)
+        self.edit_btn.setStyleSheet("font-size:14px;")
         self.edit_btn.clicked.connect(self.open_editor)
         lay.addWidget(self.edit_btn)
         self.export_btn = QPushButton()
         self.export_btn.setProperty("primary", True)
-        self.export_btn.setMinimumHeight(40)
+        self.export_btn.setMinimumHeight(48)
+        self.export_btn.setStyleSheet("font-size:15px;")
         self.export_btn.clicked.connect(lambda: self.launch("export"))
         lay.addWidget(self.export_btn)
         return side
@@ -974,12 +1057,12 @@ class AnalysisView(QMainWindow):
             self.opts.info[side] = info
             v = info.get("video") or {}
             n_a, n_s = len(info.get("audio") or []), info.get("subs", 0)
-            text = (f"{v.get('codec') or '?'} · {v.get('width') or '?'}×{v.get('height') or '?'} · {v.get('fps') or '?'} fps · "
+            text = (f"<b>{v.get('codec') or '?'}</b> · {v.get('width') or '?'}×{v.get('height') or '?'} · {v.get('fps') or '?'} fps · "
                     f"{tc_plain(info.get('duration') or 0)} · {T('1 audio' if n_a == 1 else '{0} audio tracks', n_a)} · "
                     f"{T('1 subtitle' if n_s == 1 else '{0} subtitles', n_s)}")  # fmt: skip
             card.info.setStyleSheet("")
             card.info.setText(text)
-            card.info.setToolTip(text)
+            card.info.setToolTip(text.replace("<b>", "").replace("</b>", ""))
             if img:
                 pm = QPixmap.fromImage(QImage.fromData(img))
                 card.thumb.setPixmap(pm.scaled(card.thumb.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
@@ -1107,8 +1190,8 @@ class AnalysisView(QMainWindow):
         args, errors = exp if n else ana
         self.command = " ".join(q(x) for x in [self.python, self.program] + args)
         self.errors = " · ".join(errors)
-        self.log_btn.setText(T("Log") + (" ●" if self.errors else ""))
-        self.adv_btn.setText(T("Settings") + (" ●" if o.advanced_changed() else ""))
+        self.log_btn.set_dot(bool(self.errors))
+        self.adv_btn.set_dot(o.advanced_changed())
         if self.log_dlg is not None:
             self.log_dlg.cmd.setPlainText(self.command)
             self.log_dlg.errors.setText(self.errors)
@@ -1223,7 +1306,7 @@ class AnalysisView(QMainWindow):
 
     def show_frames(self, t: float) -> None:
         V = self.opts.V
-        FramesDialog(self, t, V.get("source") or "", V.get("target") or "", self.opts.analysis_path(), self.model).show()
+        FramesDialog(self, t, V.get("source") or "", V.get("target") or "", self.opts.analysis_path(), self.model).open()
 
     def listen(self, t: float) -> None:
         self.sync.bar.mark = t
@@ -1286,7 +1369,7 @@ class AnalysisView(QMainWindow):
             self.preview.close()  # one sound at a time
         for dlg in (self.options_dlg, self.advanced_dlg, self.log_dlg):
             if dlg is not None:
-                dlg.close()
+                dlg.close_overlay()
         w = EditorScreen(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")))
         w.saved.connect(self.check_analysis)
         w.back.connect(self.close_editor)
@@ -1307,17 +1390,17 @@ class AnalysisView(QMainWindow):
     def options_window(self, d: str) -> None:
         e = next(x for x in EXPORTS if x["d"] == d)
         if self.options_dlg is not None:
-            self.options_dlg.close()
+            self.options_dlg.close_overlay()
+            self.options_dlg.deleteLater()
         self.options_dlg = OptionsDialog(self, e)
-        self.options_dlg.show()
+        self.options_dlg.open()
 
     def open_advanced(self) -> None:
         if self.advanced_dlg is None:
             self.advanced_dlg = AdvancedDialog(self)
         else:
             self.advanced_dlg.render()
-        self.advanced_dlg.show()
-        self.advanced_dlg.raise_()
+        self.advanced_dlg.open()
 
     def open_log(self) -> None:
         if self.log_dlg is None:
@@ -1325,9 +1408,8 @@ class AnalysisView(QMainWindow):
         self.log_dlg.cmd.setPlainText(self.command)
         self.log_dlg.errors.setText(self.errors)
         self.log_dlg.log.setPlainText("\n".join(self.lines))
+        self.log_dlg.open()
         self.log_dlg.log.verticalScrollBar().setValue(self.log_dlg.log.verticalScrollBar().maximum())
-        self.log_dlg.show()
-        self.log_dlg.raise_()
 
     def set_language(self, code: str) -> None:
         """The language: the window is made again with the texts (and the help of the options) in it."""
@@ -1335,8 +1417,7 @@ class AnalysisView(QMainWindow):
             return
         if self.job is not None:  # the window is made again in the other language: not in the middle of a job
             self.toast(T("a process is already running"), 4000)
-            for b in self.findChildren(QPushButton, "lang"):
-                b.setChecked(b.text().lower() == i18n.language())
+            self.langs.choose(i18n.language())
             return
         self.save()
         self.settings.setValue("lang", code)
@@ -1350,13 +1431,7 @@ class AnalysisView(QMainWindow):
         self.close()
 
     def toast(self, text: str, ms: int = 2500) -> None:
-        t = self.toast_label
-        t.setText(text)
-        t.adjustSize()
-        t.move((self.width() - t.width()) // 2, self.height() - t.height() - 30)
-        t.show()
-        t.raise_()
-        self.toast_timer.start(ms)
+        self.toast_label.show_text(text, ms)
 
     def closeEvent(self, e) -> None:
         if self.editor is not None:  # the editor open: its changes not saved first
@@ -1371,7 +1446,7 @@ class AnalysisView(QMainWindow):
         self.save()
         for dlg in (self.options_dlg, self.advanced_dlg, self.log_dlg):
             if dlg is not None:
-                dlg.close()
+                dlg.close_overlay()
         super().closeEvent(e)
 
 

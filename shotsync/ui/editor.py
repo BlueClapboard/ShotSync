@@ -1,8 +1,8 @@
-"""The editor window in Qt (phase 2 of the migration): the player of both pictures and the timeline of a saved
-analysis in one window. So far: look (zoom, scroll), move the playhead and play (Space, J/K/L, arrows, a
-double click on the tracks); editing comes in the next steps.
+"""The editor of the program window (ui/analysis.py shows it in place of the analysis view): the two pictures
+compared, the controls of what is selected, the timeline with its tools, the level meters; the same layout and
+behaviour as the editor of the former web page.
 
-    python -m shotsync.ui.editor --target <video> [--source <video>] [--analysis <file>] [--lang es]
+    python -m shotsync.ui.editor --target <video> [--source <video>] [--analysis <file>] [--lang es]   (on its own, for testing)
 """
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QApplication,
-    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -26,17 +26,146 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,  # fmt: skip
     QPushButton,
-    QScrollArea,
     QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
-from . import i18n, theme
+from . import i18n, icons, theme
 from .editmodel import EditModel
 from .i18n import T
-from .timeline import LABEL, Timeline, ZoomBar, tc
+from .timeline import RULER, Timeline, ZoomBar, tc
+from .widgets import FlowLayout, Segmented, Toast, svg_icon
+
+# the controls of the selection (#ed-tools: small buttons, labels in grey)
+TOOLS_STYLE = f"""
+QWidget#tools QPushButton {{ padding:3px 9px; font-size:12px; min-height:0; }}
+QWidget#tools QPushButton:checked {{ background:{theme.ACCENT}; border-color:{theme.ACCENT}; color:#ffffff; }}
+QWidget#tools QLabel {{ font-size:12px; color:#c9ced6; }}
+QWidget#tools QLabel[muted="true"] {{ color:{theme.MUTED}; }}
+QWidget#tools QLineEdit {{ padding:3px 6px; font-size:12px; min-height:0; }}
+"""
+SWATCH = {"ok": theme.OK, "srcaudio": theme.SOURCE_AUDIO, "targetaudio": theme.TARGET_AUDIO, "unverified": theme.UNVERIFIED,
+          "diff": theme.DIFF, "edited": theme.SOURCE_AUDIO, "image": theme.IMAGE}  # fmt: skip
+
+
+def swatch(key: str, text: str) -> QWidget:
+    """A colour of the legend and its name (.legend > span: .sw + text)."""
+    w = QWidget()
+    lay = QHBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(6)
+    box = QLabel()
+    box.setFixedSize(10, 10)
+    extra = "border-top:3px solid #f2f2f2;" if key == "edited" else ""
+    box.setStyleSheet(f"background:{SWATCH.get(key, theme.OK)}; border-radius:3px; {extra}")
+    lab = QLabel(text)
+    lab.setStyleSheet("color:#c9ced6; font-size:12px;")
+    lay.addWidget(box)
+    lay.addWidget(lab)
+    return w
+
+
+def parse_tc(text: str, fps: float):
+    """A time typed in the corner (edParseTc): h:mm:ss:ff as the ruler counts it, or digits only (hhmmssff)."""
+    import re
+
+    text = str(text).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        p = text.rjust(8, "0")
+        parts = [p[:-6], p[-6:-4], p[-4:-2], p[-2:]]
+    else:
+        parts = re.split(r"[:;.,]", text)
+    try:
+        n = [float(x) for x in parts]
+    except ValueError:
+        return None
+    while len(n) < 4:
+        n.insert(0, 0.0)
+    h, m, sec, f = n[-4:]
+    nom = round(fps)
+    return (((h * 60 + m) * 60 + sec) * nom + f) / fps
+
+
+class Meters(QWidget):
+    """The level meters on the right of the timeline (edDrawMeters): one per channel of the audio being played,
+    from -60 to 0 dBFS, green / yellow from -12 / red from -3, the highest point of the last 1.5 s and a light
+    that stays on when it reached 0 dB (a click clears it)."""
+
+    W, GAP, SCALE, MIN = 14, 3, 26, -60
+
+    def __init__(self, timeline):
+        super().__init__()
+        self.tl = timeline
+        self.names, self.lv, self.hold, self.hold_t, self.clip, self.t = [], [], [], [], [], 0.0
+        self.font_small = QFont(self.font())
+        self.font_small.setPixelSize(10)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(T("Level of each channel of the audio being played (click: clear the clip lights)"))
+        self._resize()
+
+    def _resize(self) -> None:
+        n = len(self.names)
+        self.setFixedSize(n * (self.W + self.GAP) + self.SCALE if n else 0, max(1, self.tl.height()))
+
+    def update_levels(self, levels, names) -> None:
+        now = time.monotonic()
+        dt = now - self.t if self.t else 0.0
+        self.t = now
+        if list(names) != self.names:
+            self.names = list(names)
+            k = len(self.names)
+            self.lv, self.hold, self.hold_t, self.clip = [self.MIN] * k, [self.MIN] * k, [0.0] * k, [False] * k
+        for k in range(len(self.names)):
+            v = max(self.MIN, levels[k]) if levels else self.MIN
+            self.lv[k] = max(v, self.lv[k] - 30 * dt)  # it rises at once and falls at 30 dB per second
+            if v >= self.hold[k] or now - self.hold_t[k] > 1.5:
+                self.hold[k], self.hold_t[k] = v, now
+            if levels and levels[k] >= -0.1:
+                self.clip[k] = True
+        if self.height() != self.tl.height() or self.width() != (len(self.names) * (self.W + self.GAP) + self.SCALE if self.names else 0):
+            self._resize()
+        self.update()
+
+    def mousePressEvent(self, _e) -> None:
+        self.clip = [False] * len(self.names)
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        n = len(self.names)
+        if not n:
+            return
+        g = QPainter(self)
+        g.setFont(self.font_small)
+        H = self.height()
+        top, bottom = RULER + 12, H - 16
+
+        def y(db):
+            return bottom - (max(self.MIN, min(0, db)) - self.MIN) / -self.MIN * (bottom - top)
+
+        for k, name in enumerate(self.names):
+            x = k * (self.W + self.GAP)
+            g.fillRect(QRectF(x, RULER + 2, self.W, 6), QColor("#ef5a52" if self.clip[k] else "#2a2e35"))  # the clip light
+            g.fillRect(QRectF(x, top, self.W, bottom - top), QColor("#0e1013"))
+            lv = self.lv[k]
+            for a, b, col in ((self.MIN, -12, "#3fb56b"), (-12, -3, "#e8c93a"), (-3, 0, "#ef5a52")):
+                if lv <= a:
+                    break
+                g.fillRect(QRectF(x, y(min(lv, b)), self.W, y(a) - y(min(lv, b))), QColor(col))
+            h = self.hold[k]
+            if h > self.MIN:
+                g.fillRect(QRectF(x, round(y(h)) - 1, self.W, 2), QColor("#ef5a52" if h > -3 else "#e8c93a" if h > -12 else "#3fb56b"))
+            g.setPen(QColor("#9aa1ad"))
+            g.drawText(QRectF(x - 4, H - 14, self.W + 8, 14), Qt.AlignCenter, name)
+        sx = n * (self.W + self.GAP) + 1
+        g.setPen(QColor("#9aa1ad"))
+        for db in (0, -6, -12, -18, -24, -36, -48, -60):
+            g.drawText(QRectF(sx, y(db) - 7, self.SCALE, 14), Qt.AlignLeft | Qt.AlignVCenter, str(db))
+        g.drawText(QRectF(sx, H - 14, self.SCALE, 14), Qt.AlignLeft | Qt.AlignVCenter, "dB")
+
 
 MODES = (("side", "Side by side"), ("pip", "PIP"), ("wipe", "Wipe"), ("overlay", "Overlaid"), ("diff", "Difference"))
 
@@ -83,30 +212,51 @@ class EditorScreen(QWidget):
         self.source, self.target = data["source_path"], data["target_path"]
         self.mode, self.alpha = "side", 0.5
         self.rev_timer = None  # J: backwards, the picture every 100 ms
+        self.src_state = None  # (source time, inside a segment) of the frame shown
         self.loop = False  # playing from in to out again and again (Ctrl+Shift+Space)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
+        lay = QVBoxLayout(self)  # (#editor-screen: padding 14px 20px 16px, gap 10px)
+        lay.setContentsMargins(20, 14, 20, 16)
+        lay.setSpacing(10)
         lay.addLayout(self._top_bar())
+        lay.addLayout(self._view_bar())
+        stage = QFrame()  # (#ed-stage: the pictures)
+        stage.setObjectName("stage")
+        stage.setStyleSheet(f"QFrame#stage {{ background:#0c0e12; border:1px solid {theme.BORDER}; border-radius:8px; }}")
+        stage.setMinimumHeight(160)
+        sl = QVBoxLayout(stage)
+        sl.setContentsMargins(1, 1, 1, 1)
         self.viewer = Viewer()
-        lay.addWidget(self.viewer, 1)
-        lay.addLayout(self._transport())
-        self.tools_lay = QHBoxLayout()
-        self.tools_lay.setContentsMargins(12, 0, 12, 6)
-        self.tools_lay.setSpacing(6)
-        tools = QWidget()
-        tools.setLayout(self.tools_lay)
-        # in a strip that scrolls sideways: a long row (an audio clip has many buttons) never widens the window
-        strip = QScrollArea()
-        strip.setWidget(tools)
-        strip.setWidgetResizable(True)
-        strip.setFrameShape(QFrame.NoFrame)
-        strip.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        strip.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        strip.setFixedHeight(50)
-        strip.setFocusPolicy(Qt.NoFocus)
-        strip.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        lay.addWidget(strip)
+        sl.addWidget(self.viewer)
+        lay.addWidget(stage, 1)
+        self.note = QLabel()  # (.ed-note: there is no source picture here)
+        self.note.setStyleSheet("color:#e0b85a; font-size:12px;")
+        self.note.setMinimumHeight(16)
+        lay.addWidget(self.note)
+        bar = QHBoxLayout()  # (.ed-toolbar: the controls of the selection, the help, play)
+        bar.setSpacing(14)
+        self.tools_box = QWidget()
+        self.tools_box.setObjectName("tools")
+        self.tools_box.setStyleSheet(TOOLS_STYLE)
+        self.tools_lay = FlowLayout(self.tools_box, 14, 6)
+        pol = QSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        pol.setHeightForWidth(True)
+        self.tools_box.setSizePolicy(pol)
+        bar.addWidget(self.tools_box, 1)
+        helpq = QLabel("?")
+        helpq.setFixedSize(22, 22)
+        helpq.setAlignment(Qt.AlignCenter)
+        helpq.setStyleSheet(f"border:1px solid #363c47; border-radius:11px; color:{theme.MUTED}; font-size:12px;")
+        helpq.setToolTip(T(icons.HELP_TIP))
+        helpq.setCursor(Qt.WhatsThisCursor)
+        bar.addWidget(helpq, 0, Qt.AlignVCenter)
+        self.play_btn = QPushButton("▶")
+        self.play_btn.setProperty("primary", True)
+        self.play_btn.setMinimumWidth(56)
+        self.play_btn.setToolTip(T("Play / pause (space)"))
+        self.play_btn.setFocusPolicy(Qt.NoFocus)
+        self.play_btn.clicked.connect(self.toggle)
+        bar.addWidget(self.play_btn, 0, Qt.AlignVCenter)
+        lay.addLayout(bar)
         self.inputs = {}
         self.match = None  # the waveform check of the selected clip
         self._measure_timer = QTimer(self)
@@ -115,107 +265,202 @@ class EditorScreen(QWidget):
         self._measure_timer.timeout.connect(self._measure)
         self._match_ready.connect(self._tools, Qt.QueuedConnection)
         self.timeline = Timeline(self.model, self.source, self.target, data.get("audio_speed", 1.0))
-        lay.addWidget(self.timeline)
-        lay.addWidget(ZoomBar(self.timeline))
+        lay.addWidget(self._timeline_panel())
+        self.toast = Toast(self)
         self.timeline.seek.connect(self._seek)
         self.timeline.play_at.connect(self._play_at)
         self.timeline.tracks_changed.connect(self._tracks)
         self.timeline.edited.connect(self._edited)
         self.timeline.message.connect(self._message)
         self.timeline.selection_changed.connect(self._info)
-        self.timeline.tool_changed.connect(lambda _t: self._info())
+        self.timeline.tool_changed.connect(lambda _t: (self._info(), self._tool_state()))
         self.timeline.context.connect(self._menu)
         self.timeline.marker_edit.connect(lambda: (self._tools(), self._focus("marker")))
         self.rebuild = QTimer(self)  # the player plays the changes, a moment after the last one
         self.rebuild.setSingleShot(True)
         self.rebuild.setInterval(300)
         self.rebuild.timeout.connect(self._replay)
-        self.msg_timer = QTimer(self)
-        self.msg_timer.setSingleShot(True)
-        self.msg_timer.timeout.connect(lambda: self.msg.setText(""))
+        self.status_timer = QTimer(self)  # the times, the note and the level meters (20 a second playing, 4 paused)
+        self.status_timer.timeout.connect(self._status)
+        self.status_timer.start(250)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._advance)
         self._new_player(0.0)
         self._times()
+        self._info()  # (the hint of the toolbar, the buttons)
         self.timeline.setFocus()
 
     # --- layout --------------------------------------------------------------------------------------------
 
     def _top_bar(self):
+        """(.ed-bar) ← Back, the title, what is selected (on the right), undo, redo, Save."""
         bar = QHBoxLayout()
-        bar.setContentsMargins(12, 8, 12, 8)
+        bar.setSpacing(16)
         back = QPushButton(T("← Back"))
         back.setFocusPolicy(Qt.NoFocus)
         back.setToolTip("Esc")
         back.clicked.connect(self.go_back)
         bar.addWidget(back)
-        bar.addSpacing(8)
-        title = QLabel(T("Editor"))
-        title.setProperty("heading", True)
+        title = QLabel(f"<b style='font-size:15px'>{T('Editor')}</b>&nbsp;&nbsp;<span style='color:{theme.MUTED}; font-size:13px'>"
+                       f"{self.target.replace(chr(92), '/').split('/')[-1]}</span>")  # fmt: skip
+        title.setTextFormat(Qt.RichText)
         bar.addWidget(title)
-        name = QLabel(self.target.replace("\\", "/").split("/")[-1])
-        name.setProperty("muted", True)
-        bar.addWidget(name)
         self.dirty_label = QLabel(T("• Unsaved changes"))
-        self.dirty_label.setStyleSheet(f"color:{theme.WARN};")
+        self.dirty_label.setStyleSheet("color:#e0b85a; font-size:12.5px;")
         self.dirty_label.hide()
         bar.addWidget(self.dirty_label)
-        bar.addStretch(1)
-        for label, fn in (("↶", lambda: self._key_edit("undo")), ("↷", lambda: self._key_edit("redo"))):
-            b = QPushButton(label)
+        self.info = QLabel()  # (#ed-info)
+        self.info.setStyleSheet("color:#c9ced6; font-size:12.5px;")
+        self.info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.info.setMinimumWidth(40)  # a long text is cut, it never widens the window
+        self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        bar.addWidget(self.info, 1)
+        self.undo_btn, self.redo_btn = QPushButton("↶"), QPushButton("↷")
+        for b, tip, key in ((self.undo_btn, "Undo (Ctrl+Z)", "undo"), (self.redo_btn, "Redo (Ctrl+Y)", "redo")):
             b.setFocusPolicy(Qt.NoFocus)
-            b.setFixedWidth(36)
-            b.setToolTip(T("Undo") + " (Ctrl+Z)" if label == "↶" else T("Redo") + " (Ctrl+Y)")
-            b.clicked.connect(fn)
+            b.setStyleSheet("padding:4px 10px; font-size:15px;")
+            b.setToolTip(T(tip))
+            b.clicked.connect(lambda _c=False, k=key: self._key_edit(k))
             bar.addWidget(b)
         self.save_btn = QPushButton(T("Save"))
         self.save_btn.setProperty("primary", True)
         self.save_btn.setFocusPolicy(Qt.NoFocus)
-        self.save_btn.setToolTip("Ctrl+S")
+        self.save_btn.setToolTip(T("Saves the changes made in the editor to the analysis (a copy of the original is kept)"))
         self.save_btn.clicked.connect(self.save)
         bar.addWidget(self.save_btn)
-        bar.addSpacing(16)
-        self.mode_group = QButtonGroup(self)
-        for key, label in MODES:
-            b = QPushButton(T(label))
-            b.setCheckable(True)
-            b.setChecked(key == self.mode)
-            b.clicked.connect(lambda _c=False, k=key: self._set_mode(k))
-            self.mode_group.addButton(b)
-            bar.addWidget(b)
+        return bar
+
+    def _view_bar(self):
+        """(.ed-viewbar) how the two pictures are shown, and the time of each one."""
+        bar = QHBoxLayout()
+        bar.setSpacing(16)
+        self.modes = Segmented([(k, T(label)) for k, label in MODES], self.mode)
+        for k, tip in (("pip", "The target picture with the source in a corner: drag it to move it, drag its top left corner to resize it"),
+                       ("wipe", "Source on the left, target on the right: drag the line"),
+                       ("diff", "What changes between the two pictures is light; what matches is black")):  # fmt: skip
+            self.modes.buttons[k].setToolTip(T(tip))
+        self.modes.chosen.connect(self._set_mode)
+        bar.addWidget(self.modes)
+        self.alpha_box = QWidget()
+        al = QHBoxLayout(self.alpha_box)
+        al.setContentsMargins(0, 0, 0, 0)
+        al.setSpacing(8)
+        lab = QLabel(T("Source"))
+        lab.setStyleSheet(f"color:{theme.MUTED}; font-size:12.5px;")
+        al.addWidget(lab)
         self.alpha_slider = QSlider(Qt.Horizontal)
         self.alpha_slider.setRange(0, 100)
         self.alpha_slider.setValue(int(self.alpha * 100))
-        self.alpha_slider.setFixedWidth(120)
+        self.alpha_slider.setFixedWidth(140)
+        self.alpha_slider.setFocusPolicy(Qt.NoFocus)
         self.alpha_slider.valueChanged.connect(lambda v: self._set_alpha(v / 100))
-        self.alpha_slider.setVisible(False)
-        bar.addWidget(self.alpha_slider)
+        al.addWidget(self.alpha_slider)
+        self.alpha_box.setVisible(self.mode == "overlay")
+        bar.addWidget(self.alpha_box)
+        bar.addStretch(1)
+        self.times = QLabel()  # (.ed-times)
+        self.times.setTextFormat(Qt.RichText)
+        self.times.setStyleSheet(f"color:{theme.MUTED}; font-size:12.5px;")
+        bar.addWidget(self.times)
         return bar
 
-    def _transport(self):
-        bar = QHBoxLayout()
-        bar.setContentsMargins(12, 6, 12, 6)
-        self.tc = QLabel()
-        self.tc.setStyleSheet(f"color:{theme.EDITOR['playhead']}; font-size:16px; font-weight:600;")
-        self.tc.setFixedWidth(LABEL - 12)
-        bar.addWidget(self.tc)
-        self.play_btn = QPushButton("▶")
-        self.play_btn.setFixedWidth(44)
-        self.play_btn.setFocusPolicy(Qt.NoFocus)
-        self.play_btn.clicked.connect(self.toggle)
-        bar.addWidget(self.play_btn)
-        self.total = QLabel()
-        self.total.setProperty("muted", True)
-        bar.addWidget(self.total)
-        self.info = QLabel()
-        self.info.setStyleSheet("padding-left:16px;")
-        self.info.setMinimumWidth(40)  # a long text is cut, it never widens the window
-        self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        bar.addWidget(self.info, 1)
-        self.msg = QLabel()
-        self.msg.setStyleSheet(f"color:{theme.WARN};")
-        bar.addWidget(self.msg)
-        return bar
+    def _timeline_panel(self) -> QWidget:
+        """(#editor-view) the tool column, the timeline with its corner (the playhead time, snap), the zoom bar,
+        the level meters on the right and the legend."""
+        panel = QFrame()
+        panel.setObjectName("edview")
+        panel.setStyleSheet("QFrame#edview { background:#1b1b1b; border:1px solid #2a2a2a; border-radius:10px; }")
+        pl = QVBoxLayout(panel)
+        pl.setContentsMargins(10, 8, 10, 4)
+        pl.setSpacing(0)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        col = QVBoxLayout()  # (.ed-toolcol)
+        col.setContentsMargins(0, 2, 0, 0)
+        col.setSpacing(4)
+        self.tool_buttons = {}
+        for tool, tip, svg in icons.TOOLS:
+            b = QPushButton()
+            b.setCheckable(True)
+            b.setFixedSize(30, 28)
+            b.setFocusPolicy(Qt.NoFocus)
+            size = 19 if tool == "cut" else 16
+            b.setIcon(svg_icon(svg, size, "#cfcfcf", "#ffffff"))
+            b.setIconSize(QSize(size, size))
+            b.setToolTip(T(tip))
+            b.setStyleSheet("QPushButton { background:#262626; border:1px solid #333333; border-radius:5px; padding:0; }"
+                            "QPushButton:hover:!checked { background:#2e2e2e; }"
+                            "QPushButton:checked { background:#2d8ceb; border-color:#2d8ceb; }")  # fmt: skip
+            b.clicked.connect(lambda _c=False, t=tool: (self.timeline.set_tool(t), self.timeline.setFocus()))
+            col.addWidget(b)
+            self.tool_buttons[tool] = b
+        col.addStretch(1)
+        row.addLayout(col)
+        main = QVBoxLayout()
+        main.setSpacing(0)
+        main.addWidget(self.timeline)
+        zoom = ZoomBar(self.timeline)
+        main.addWidget(zoom)
+        row.addLayout(main, 1)
+        self.meters = Meters(self.timeline)
+        row.addWidget(self.meters, 0, Qt.AlignTop)
+        pl.addLayout(row)
+        # the corner of the timeline (.ed-corner): the time of the playhead (type a time + Enter) and snap
+        corner = QWidget(self.timeline)
+        corner.setGeometry(0, 0, 164, 26)
+        corner.setStyleSheet("background:#1d1d1d;")
+        cl = QHBoxLayout(corner)
+        cl.setContentsMargins(2, 0, 0, 0)
+        cl.setSpacing(6)
+        self.tc_box = QLineEdit()
+        self.tc_box.setFixedWidth(116)
+        self.tc_box.setToolTip(T("Playhead position: type a time and press Enter"))
+        self.tc_box.setStyleSheet("QLineEdit { background:transparent; border:1px solid transparent; border-radius:4px; color:#2d8ceb;"
+                                  " font-size:16px; font-weight:500; padding:1px 4px; min-height:0; }"
+                                  "QLineEdit:hover { border-color:#333333; }"
+                                  "QLineEdit:focus { background:#111111; border-color:#2d8ceb; }")  # fmt: skip
+        self.tc_box.returnPressed.connect(self._tc_typed)
+        cl.addWidget(self.tc_box)
+        self.snap_btn = QPushButton()
+        self.snap_btn.setCheckable(True)
+        self.snap_btn.setFixedSize(26, 22)
+        self.snap_btn.setFocusPolicy(Qt.NoFocus)
+        self.snap_btn.setIcon(svg_icon(icons.SNAP, 14, "#8a8a8a", "#2d8ceb"))
+        self.snap_btn.setIconSize(QSize(14, 14))
+        self.snap_btn.setToolTip(T(icons.SNAP_TIP))
+        self.snap_btn.setStyleSheet("QPushButton { background:transparent; border:1px solid #444444; border-radius:4px; padding:0; min-height:0; }"
+                                    "QPushButton:checked { border-color:#2d8ceb; }")  # fmt: skip
+        self.snap_btn.clicked.connect(self._toggle_snap)
+        cl.addWidget(self.snap_btn)
+        cl.addStretch(1)
+        legend = QHBoxLayout()  # (.ed-legend: padding 8px 0 6px 204px)
+        legend.setContentsMargins(204 - 10, 8, 0, 6)
+        legend.setSpacing(14)
+        for key, text in (("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("targetaudio", "Target audio"),
+                          ("unverified", "Range not confirmed"), ("diff", "Edit difference"), ("edited", "Edited")):  # fmt: skip
+            legend.addWidget(swatch(key, T(text)))
+        legend.addStretch(1)
+        pl.addLayout(legend)
+        self._tool_state()
+        return panel
+
+    def _tool_state(self) -> None:
+        """The tool column and the snap button as the timeline has them (also after a key: V, C, S…)."""
+        for t, b in self.tool_buttons.items():
+            b.setChecked(self.timeline.tool == t)
+        self.snap_btn.setChecked(self.timeline.snap)
+
+    def _toggle_snap(self) -> None:
+        self.timeline.snap = not self.timeline.snap
+        self._tool_state()
+        self.toast.show_text(T("Snap on" if self.timeline.snap else "Snap off"))
+        self.timeline.setFocus()
+
+    def _tc_typed(self) -> None:
+        t = parse_tc(self.tc_box.text(), self.model.fps)
+        if t is not None:
+            self.timeline._go(max(0.0, min(self.model.duration, t)))
+        self.timeline.setFocus()
 
     # --- the player ----------------------------------------------------------------------------------------
 
@@ -284,7 +529,7 @@ class EditorScreen(QWidget):
         self._pace()
 
     def _edited(self) -> None:
-        self.dirty_label.setVisible(self.model.dirty)
+        self._buttons()
         self._info()
         self.rebuild.start()
 
@@ -296,8 +541,8 @@ class EditorScreen(QWidget):
         self._new_player(t, playing)
 
     def _message(self, text: str) -> None:
-        self.msg.setText(text)
-        self.msg_timer.start(4000)
+        self.toast.show_text(text, 4000)
+        self._tool_state()  # (S: snap on / off comes as a message)
 
     def _info(self) -> None:
         """What is selected, in a line (as the web editor's information under the pictures)."""
@@ -312,29 +557,66 @@ class EditorScreen(QWidget):
         elif s.kind == "segment":
             i = m.model["segments"].index(s.obj)
             a, b, off = m.d["segments"][i]
-            text = f"{T('Segment')} {i + 1} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {off:+.3f} s"
+            seg = s.obj
+            of, shots, conf, frames = seg["offset_frames"], seg.get("shots") or 0, seg.get("confidence") or 0, seg["a1"] - seg["a0"] + 1
+            text = (f"{T('Segment')} {i + 1} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {off:+.3f} s ({of:+g} {T('fr')}) · "
+                    f"{T('{0} shots', shots)} · {T('{0} frames', frames)} · {T('confidence')} {float(conf):.2f}"
+                    + (f" · {T('edited')}" if m.d["segments_edited"][i] else ""))  # fmt: skip
         elif s.kind == "clip":
             i = m.group_index(s.obj)
-            a, b, _k, A = m.d["audio"][i]
+            a, b, kind, A = m.d["audio"][i]
+            how = {"waveform": "validated by the waveform", "image": "picture only", "unverified": "unverified"}.get(kind, kind)
+            G = m.groups[i]
+            not_validated = sum(x["end"] - x["start"] for x in G["frags"] if x.get("measured") != "waveform") if len(G["frags"]) > 1 else 0
+            info = self.data.get("audio_info") or []
+            conf = info[i][0] if i < len(info) and info[i] else 0
             gain = m.d["audio_gain"][i]
-            text = f"{T('Audio clip')} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {A * 1000:.2f} ms" + (f" · {T('gain')} {gain:+g} dB" if gain else "")
+            text = (f"{T('Audio clip')} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {A * 1000:.2f} ms · {T(how)}"
+                    + (f" ({T('{0} s not validated', f'{not_validated:.1f}')})" if not_validated else "")
+                    + (f" · {T('reliability')} {float(conf):.1f}" if conf else "")
+                    + (f" · {T('gain')} {gain:+g} dB" if gain else "")
+                    + (f" · {T('edited')}" if m.d["audio_edited"][i] else ""))  # fmt: skip
         elif s.kind == "gap":
             what = ("Silence here" if s.blank else "Target audio here") if s.track == "audio" else "No synced picture here"
-            text = f"{T(what)} · {tc(s.a, fps)} – {tc(s.b, fps)} · {s.b - s.a:.2f} s"
+            gg = m.gap_gain(s) if s.track == "audio" and not s.blank else 0
+            text = f"{T(what)} · {tc(s.a, fps)} – {tc(s.b, fps)} · {s.b - s.a:.2f} s" + (f" · {T('level over the automatic one')} {gg:+g} dB" if gg else "")
         elif s.kind == "xfade":
             b = m.xfade_of(s)
-            text = f"{T('Crossfade')} · {tc(b['t0'], fps)} · {b['ms']:g} ms" if b else ""
+            text = (f"{T('Crossfade')} · {tc(b['t0'], fps)} · {b['ms']:g} ms"
+                    + (f" · {T('automatic')}: {b['auto']} ms" if b.get("user") else f" ({T('automatic')})")) if b else ""  # fmt: skip
         elif s.kind == "marker":
             text = f"{T('Clip marker' if s.clip else 'Marker')} · {tc(m.marker_t(s), fps)}" + (f" · {s.obj['text']}" if s.obj.get("text") else "")
         else:
             text = ""
         self.info.setText(text)
+        self._buttons()
         self._measure_timer.start()
         self._tools()
 
     def _times(self) -> None:
-        self.tc.setText(tc(self.model.pos, self.model.fps))
-        self.total.setText(f"/ {tc(self.model.duration, self.model.fps)}")
+        if not self.tc_box.hasFocus():
+            self.tc_box.setText(tc(self.model.pos, self.model.fps))
+        st = self.src_state
+        src = tc(st[0], self.analysis["source"]["fps"]) if st and st[0] >= 0 else "–"
+        self.times.setText(f"<b style='color:{theme.TEXT}'>{T('SOURCE')}</b>&nbsp;&nbsp;{src}&nbsp;&nbsp;&nbsp;&nbsp;"
+                           f"<b style='color:{theme.TEXT}'>{T('TARGET')}</b>&nbsp;&nbsp;{tc(self.model.pos, self.model.fps)}")  # fmt: skip
+
+    def _status(self) -> None:
+        """Where the source picture is, the note under the pictures and the level meters (edPollOnce)."""
+        p = self.player
+        if p is None:
+            return
+        try:
+            st = p.status()
+        except Exception:  # noqa: BLE001 (the player is being made again)
+            return
+        self.src_state = (st.get("src_t", -1), st.get("inside"))
+        self.note.setText(T("There is no source picture in this part.") if st.get("inside") is False else "")
+        self.meters.update_levels(st.get("levels"), st.get("channels") or [])
+        self._times()
+        want = 50 if not p.paused or self.rev_timer else 250
+        if self.status_timer.interval() != want:
+            self.status_timer.setInterval(want)
 
     def _seek(self, t: float) -> None:
         self.stop_rev()
@@ -414,7 +696,8 @@ class EditorScreen(QWidget):
 
     def _set_mode(self, mode: str) -> None:
         self.mode = mode
-        self.alpha_slider.setVisible(mode == "overlay")
+        self.modes.choose(mode)
+        self.alpha_box.setVisible(mode == "overlay")
         if self.player:
             self.player.set_view(self.mode, self.alpha)
         self.timeline.setFocus()
@@ -515,7 +798,8 @@ class EditorScreen(QWidget):
     # --- the tools of the selection (under the pictures) ------------------------------------------------
 
     def _tools(self) -> None:
-        """The controls of what is selected, as the web editor's bar under the pictures."""
+        """The controls of what is selected (edTools): groups of a label and its buttons that wrap onto the next
+        line when they do not fit, and a hint in grey."""
         lay = self.tools_lay
         while lay.count():
             w = lay.takeAt(0).widget()
@@ -524,27 +808,51 @@ class EditorScreen(QWidget):
         self.inputs = {}
         m, s = self.model, self.model.sel
         items = m.sel_list()
+        cur = [None]
 
-        def btn(label, fn, tip=""):
-            b = QPushButton(T(label))
+        def group(tip=""):  # (.ed-group: gap 4px)
+            w = QWidget()
+            if tip:
+                w.setToolTip(T(tip))
+            g = QHBoxLayout(w)
+            g.setContentsMargins(0, 0, 0, 0)
+            g.setSpacing(4)
+            lay.addWidget(w)
+            cur[0] = g
+            return g
+
+        def add(w):
+            (cur[0] or group()).addWidget(w)
+
+        def btn(text, fn, tip="", sel=False):
+            b = QPushButton(text)
             b.setFocusPolicy(Qt.NoFocus)
             if tip:
                 b.setToolTip(T(tip))
+            if sel:
+                b.setCheckable(True)
+                b.setChecked(True)
             b.clicked.connect(lambda _c=False: (fn(), self._after()))
-            lay.addWidget(b)
+            add(b)
             return b
 
-        def label(text):
+        def label(text):  # (.ed-label)
+            lab = QLabel(text)
+            lab.setProperty("muted", True)
+            lab.setContentsMargins(0, 0, 4, 0)
+            add(lab)
+
+        def hint(text):  # (.ed-hint)
             lab = QLabel(T(text))
             lab.setProperty("muted", True)
             lay.addWidget(lab)
+            cur[0] = None
 
-        def number(key, value, lo, hi, step, on_set, empty=False):
-            box = QLineEdit("" if value is None else f"{value:g}")
-            box.setFixedWidth(70)
+        def number(key, value, width, lo, hi, on_set, empty=False):
+            box = QLineEdit("" if value is None or value == "" else f"{value:g}")
+            box.setFixedWidth(width)
             if empty:
                 box.setPlaceholderText("auto")
-            box.setValidator(None)
 
             def commit():
                 text = box.text().strip().replace(",", ".")
@@ -559,15 +867,16 @@ class EditorScreen(QWidget):
 
             box.editingFinished.connect(lambda: (commit(), self.timeline.setFocus(), self._after()))
             self.inputs[key] = box
-            lay.addWidget(box)
+            add(box)
             return box
 
-        def gain_controls(text, value):
-            label(text)
-            btn("−1 dB", lambda: self._op("gain", -1))
-            number("gain", value, -20, 20, 0.5, lambda v: self._op("gainset", v))
+        def gain_controls(text, value):  # (edGainControls)
+            group()
+            label(T(text))
+            btn("−1 dB", lambda: self._op("gain", -1), "Ctrl+−")
+            number("gain", value, 58, -20, 20, lambda v: self._op("gainset", v))
             label("dB")
-            btn("+1 dB", lambda: self._op("gain", 1))
+            btn("+1 dB", lambda: self._op("gain", 1), "Ctrl++")
             btn("0 dB", lambda: self._op("gainset", 0), "Back to the original level")
 
         if len(items) > 1:
@@ -575,60 +884,16 @@ class EditorScreen(QWidget):
             if clips:
                 gs = [float(m.group(q.obj)["frags"][0].get("gain_db") or 0) for q in clips]
                 gain_controls("Gain of the selected clips", gs[0] if all(g == gs[0] for g in gs) else None)
-                btn("Audio gain…", self.gain_dialog)
-            btn("Delete", lambda: self._op("remove"), "Removes everything selected (Delete)")
-            btn("Ripple delete", lambda: self._done(m.ripple_delete()), "Removes everything selected and closes the gaps (Shift+Delete)")
-        elif s is None:
-            pass
-        elif s.kind == "clip":
-            i = m.group_index(s.obj)
-            f = 1 / m.fps
-            label("Audio offset")
-            for text, sec, tip in ((f"−1 {T('fr')}", -f, "Alt+←"), ("−10 ms", -0.01, ""), ("−1 ms", -0.001, ""),
-                                   (f"−1 {T('smp')}", -1 / 48000, "One audio sample earlier (1/48000 s)"),
-                                   (f"+1 {T('smp')}", 1 / 48000, "One audio sample later (1/48000 s)"), ("+1 ms", 0.001, ""),
-                                   ("+10 ms", 0.01, ""), (f"+1 {T('fr')}", f, "Alt+→")):  # fmt: skip
-                btn(text, lambda v=sec: self._op("shift", v), tip)
-            gain_controls("Gain", m.d["audio_gain"][i])
-            btn("Audio gain…", self.gain_dialog)
-            G = m.group(s.obj)
-            fi, fo = G["frags"][0].get("fade_in"), G["frags"][-1].get("fade_out")
-            label("Fades")
-            label("in")
-            number("fade_in", fi, 0, 5000, 10, lambda v: self._done(m.op("fade", "in", v)), empty=True)
-            label("out")
-            number("fade_out", fo, 0, 5000, 10, lambda v: self._done(m.op("fade", "out", v)), empty=True)
-            label("ms")
-            btn("Split", lambda: self._op("split"), "Splits the clip at the playhead (Ctrl+K)")
-            btn("Delete", lambda: self._op("remove"), "Removes the clip: there, silence (Delete)")
-            btn("Use the target audio", lambda: self._op("cliptarget"), "Removes the clip: there, the target audio plays")
-            self._match_controls(lay, btn)
-        elif s.kind == "segment":
-            label("Source picture")
-            btn("−1 fr.", lambda: self._op("slip", -1), "Alt+←")
-            btn("+1 fr.", lambda: self._op("slip", 1), "Alt+→")
-            btn("Split", lambda: self._op("split"), "Splits the segment at the playhead (Ctrl+K)")
-            btn("Delete", lambda: self._op("remove"))
-        elif s.kind == "xfade":
-            b = m.xfade_of(s)
-            if b:
-                label("Crossfade")
-                number("xfade", b["ms"], 0, b["max"], 10, lambda v: self._op("xfset", v))
-                label("ms")
-                btn("Hard cut", lambda: self._op("xfset", 0), "No crossfade at this cut (Delete)")
-                btn(f"{T('Automatic')} ({b['auto']} ms)", lambda: self._op("xfauto"), "Back to the usual crossfade")
-        elif s.kind == "gap" and s.track == "audio" and s.blank:
-            btn("Use the target audio", lambda: self._op("target"), "The target audio plays in this range again")
-            btn("Use the source audio", lambda: self._op("fill"), "Fills this range with the source audio, at the offset of the nearest clip")
-        elif s.kind == "gap" and s.track == "audio":
-            gain_controls("Level over the automatic one", m.gap_gain(s))
-            btn("Use the source audio", lambda: self._op("fill"), "Fills this range with the source audio, at the offset of the nearest clip")
-            btn("Silence", lambda: self._op("remove"), "Leaves this range silent: no target audio (Delete)")
-        elif s.kind == "marker":
-            label("Clip marker" if s.clip else "Marker")
+            group()
+            btn(T("Delete"), lambda: self._op("remove"), "Removes everything selected (Delete)")
+            btn(T("Ripple delete"), lambda: self._done(m.ripple_delete()), "Removes everything selected and closes the gaps (Shift+Delete)")
+            hint("Shift or Ctrl + click adds or takes out an item. Ctrl+Shift+A: select nothing.")
+        elif s is not None and s.kind == "marker":
+            group()
+            label(f"{T('Clip marker' if s.clip else 'Marker')} {tc(m.marker_t(s), m.fps)}")
             box = QLineEdit(s.obj.get("text", ""))
             box.setPlaceholderText(T("Text of the marker"))
-            box.setFixedWidth(260)
+            box.setFixedWidth(220)
 
             def set_text():
                 mk, text = s.obj, box.text()
@@ -638,18 +903,83 @@ class EditorScreen(QWidget):
 
             box.editingFinished.connect(set_text)
             self.inputs["marker"] = box
-            lay.addWidget(box)
+            add(box)
             for col in theme.MARKER_COLORS:
                 sw = QPushButton()
-                sw.setFixedSize(22, 22)
+                sw.setFixedSize(18, 18)
                 sw.setFocusPolicy(Qt.NoFocus)
                 chosen = (s.obj.get("color") or theme.MARKER_COLORS[0]) == col
-                sw.setStyleSheet(f"background:{col}; border:{'2px solid #ffffff' if chosen else '1px solid #333'}; border-radius:4px; padding:0;")
+                sw.setStyleSheet(f"QPushButton {{ background:{col}; border:2px solid {'#ffffff' if chosen else 'transparent'}; border-radius:9px; padding:0; }}")
                 sw.setToolTip(T("Colour"))
                 sw.clicked.connect(lambda _c=False, c=col: (self._done(m.do(lambda: s.obj.__setitem__("color", c))), self._tools()))
-                lay.addWidget(sw)
-            btn("Delete", lambda: self._op("remove"), "Removes the marker (Delete)")
-        lay.addStretch(1)
+                add(sw)
+            group()
+            btn(T("Delete"), lambda: self._op("remove"), "Removes the marker (Delete)")
+        elif s is None:
+            hint("Click a segment, an audio clip or a gap to edit it; drag their edges to move them.")
+        elif s.kind == "segment":
+            group()
+            label(T("Picture offset"))
+            btn(f"−1 {T('fr')}", lambda: self._op("slip", -1), "The source picture one frame earlier (Alt+←)")
+            btn(f"+1 {T('fr')}", lambda: self._op("slip", 1), "The source picture one frame later (Alt+→)")
+            group()
+            btn(T("Split"), lambda: self._op("split"), "Splits the segment at the playhead (Ctrl+K)")
+            btn(T("Delete"), lambda: self._op("remove"), "Removes the segment: there, no source picture (Delete)")
+        elif s.kind == "clip":
+            i = m.group_index(s.obj)
+            f = 1 / m.fps
+            group()
+            label(T("Audio offset"))
+            for text, sec, tip in ((f"−1 {T('fr')}", -f, "Alt+←"), ("−10 ms", -0.01, ""), ("−1 ms", -0.001, ""),
+                                   (f"−1 {T('smp')}", -1 / 48000, "One audio sample earlier (1/48000 s)"),
+                                   (f"+1 {T('smp')}", 1 / 48000, "One audio sample later (1/48000 s)"), ("+1 ms", 0.001, ""),
+                                   ("+10 ms", 0.01, ""), (f"+1 {T('fr')}", f, "Alt+→")):  # fmt: skip
+                btn(text, lambda v=sec: self._op("shift", v), tip)
+            gain_controls("Gain", m.d["audio_gain"][i])
+            G = m.group(s.obj)
+            fi, fo = G["frags"][0].get("fade_in"), G["frags"][-1].get("fade_out")
+            group("Crossfade at the start and at the end of the clip, in ms; empty: the usual one")
+            label(T("Fades"))
+            label(T("in"))
+            number("fade_in", fi, 62, 0, 5000, lambda v: self._done(m.op("fade", "in", v)), empty=True)
+            label(T("out"))
+            number("fade_out", fo, 62, 0, 5000, lambda v: self._done(m.op("fade", "out", v)), empty=True)
+            label("ms")
+            btn(T("Fade in"), lambda: self._op("fadetoggle", 0),
+                "Removes the fade in" if fi else "A fade in of 500 ms (or drag the handle at the top left corner of the clip)", sel=bool(fi))  # fmt: skip
+            btn(T("Fade out"), lambda: self._op("fadetoggle", 1),
+                "Removes the fade out" if fo else "A fade out of 500 ms (or drag the handle at the top right corner of the clip)", sel=bool(fo))  # fmt: skip
+            group()
+            btn(T("Split"), lambda: self._op("split"), "Splits the clip at the playhead (Ctrl+K)")
+            btn(T("Delete"), lambda: self._op("remove"), "Removes the clip: there, silence (Delete)")
+            btn(T("Use the target audio"), lambda: self._op("cliptarget"), "Removes the clip: there, the target audio plays")
+            group()  # (.ed-match: gap 8px)
+            cur[0].setSpacing(8)
+            self._match_controls(add, btn)
+        elif s.kind == "xfade":
+            b = m.xfade_of(s)
+            if b:
+                group("Length of the crossfade at this cut, in ms (it starts at the cut)")
+                label(T("Crossfade"))
+                number("xfade", b["ms"], 62, 0, b["max"], lambda v: self._op("xfset", v))
+                label("ms")
+                group()
+                btn(T("Hard cut"), lambda: self._op("xfset", 0), "No crossfade at this cut (Delete)")
+                btn(f"{T('Automatic')} ({b['auto']} ms)", lambda: self._op("xfauto"), "Back to the usual crossfade")
+                hint("Drag the box to change its length.")
+        elif s.kind == "gap" and s.track == "audio" and s.blank:
+            group()
+            btn(T("Use the target audio"), lambda: self._op("target"), "The target audio plays in this range again")
+            btn(T("Use the source audio"), lambda: self._op("fill"), "Fills this range with the source audio, at the offset of the nearest clip")
+            hint("Silence: nothing plays here.")
+        elif s.kind == "gap" and s.track == "audio":
+            gain_controls("Level over the automatic one", m.gap_gain(s))
+            group()
+            btn(T("Use the source audio"), lambda: self._op("fill"), "Fills this range with the source audio, at the offset of the nearest clip")
+            btn(T("Silence"), lambda: self._op("remove"), "Leaves this range silent: no target audio (Delete)")
+        else:
+            hint("No source picture in this range.")
+        self.tools_box.updateGeometry()
 
     # --- the waveform check of an audio clip (editing.audio_match), as the web editor -----------------------
 
@@ -677,7 +1007,7 @@ class EditorScreen(QWidget):
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _match_controls(self, lay, btn) -> None:
+    def _match_controls(self, add, btn) -> None:
         mt, s = self.match, self.model.sel
         if not mt or not s or mt["obj"] is not s.obj:
             return
@@ -694,9 +1024,7 @@ class EditorScreen(QWidget):
                      res["windows"], res["measured"])  # fmt: skip
             if res["high"] - res["low"] > 0.02:
                 text += " · " + T("varies from {0} to {1} ms inside the clip", f"{res['low'] * 1000:+.0f}", f"{res['high'] * 1000:+.0f}")
-        lab = QLabel(text)
-        lab.setProperty("muted", True)
-        lay.addWidget(lab)
+        add(QLabel(text))
         if res.get("ok") and res.get("deviation") is not None and abs(res["deviation"] * 1000) >= 0.5:
             dv = res["deviation"]
             btn(T("Adjust ({0} ms)", f"{dv * 1000:+.1f}"), lambda: self._done(self.model.fit(mt["g"][2], dv)),
@@ -773,13 +1101,21 @@ class EditorScreen(QWidget):
             return False
         self.model.saved = self.model.snapshot()
         self.analysis = json.loads(Path(self.data["raw"]["path"]).read_text(encoding="utf-8"))
-        self.dirty_label.hide()
+        self._buttons()
         self._message(T("Saved in the analysis. The analysis as it was made is kept in {0}", r["original"]) if r.get("original")
                       else T("Saved in the analysis."))  # fmt: skip
         self.saved.emit()
         return True
 
     # --- keys ----------------------------------------------------------------------------------------------
+
+    def _buttons(self) -> None:
+        """(edButtons) Save only with changes, undo / redo only when there is something to undo / redo."""
+        m = self.model
+        self.save_btn.setEnabled(m.dirty)
+        self.undo_btn.setEnabled(bool(m.undo_stack))
+        self.redo_btn.setEnabled(bool(m.redo_stack))
+        self.dirty_label.setVisible(m.dirty)
 
     def _key_edit(self, what: str) -> None:
         (self.model.undo if what == "undo" else self.model.redo)()

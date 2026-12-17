@@ -10,8 +10,8 @@ import threading
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QDialog,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -25,13 +25,14 @@ from PySide6.QtWidgets import (
 from . import theme
 from .i18n import T
 from .syncmodel import SyncModel
+from .widgets import Overlay, Segmented
 
 COLORS = {"ok": theme.OK, "image": theme.IMAGE, "unverified": theme.UNVERIFIED, "targetaudio": theme.TARGET_AUDIO,
           "srcaudio": theme.SOURCE_AUDIO, "diff": theme.DIFF, "seg-a": "#5d6fa8", "seg-b": "#4a5a8c"}  # fmt: skip
 ON_TOP = ("diff", "targetaudio")  # (z-index 1 on the page)
 CHIP = {"diff": "#d9bf5f", "unverified": "#e58b8b", "image": "#8fbfa3", "audible": "#f0a35a", "ok": "#7fc79c", "found": "#7fb8e6"}
 LANE_H, LANE_GAP, LABEL_W = 28, 6, 74  # (the label column: 64 px + 10 px of gap)
-TOP, AXIS_H = 22, 16
+TOP, AXIS_H = 19, 16
 MIN_SPAN = 2.0  # seconds shown at most zoom
 
 
@@ -49,7 +50,7 @@ class SyncBar(QWidget):
         self.highlight = None  # (a, b) of the row of "To review" under the mouse
         self.click = self.drag = None
         self.setMouseTracking(True)
-        self.setFixedHeight(TOP + 2 * LANE_H + LANE_GAP + 4 + AXIS_H + 22)
+        self.setFixedHeight(TOP + 2 * LANE_H + LANE_GAP + 6 + AXIS_H)
         self.setCursor(Qt.CrossCursor)
         self.font_small = QFont(self.font())
         self.font_small.setPixelSize(11)
@@ -161,7 +162,7 @@ class SyncBar(QWidget):
                 g.setRenderHint(QPainter.Antialiasing, False)
             # the axis
             g.setPen(QColor("#7d8492"))
-            y = self.lane_rect(1).bottom() + 4
+            y = self.lane_rect(1).bottom() + 6
             w = self.lane_rect(0).width()
             for f in (0, 0.25, 0.5, 0.75, 1):
                 text = m.tc(a0 + f * (b0 - a0))
@@ -281,18 +282,44 @@ class SyncBar(QWidget):
         return None
 
 
+SMALL = "padding:2px 9px; font-size:12px; min-height:0;"  # (.zoom button, .player button: 2px 9px, 12px)
+
+
+def legend_item(sw: str, text: str) -> QWidget:
+    """A colour of the legend and its name (.legend > span)."""
+    w = QWidget()
+    lay = QHBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(6)
+    boxes = QHBoxLayout()
+    boxes.setSpacing(0)
+    for one in (("seg-a", "seg-b") if sw == "seg" else (sw,)):
+        box = QLabel()
+        box.setFixedSize(10, 10)
+        style = {"gap": "background:#262b33; border:1px solid #3a404a;",
+                 "box": "background:transparent; border:1.5px solid rgba(255,255,255,115);"}.get(one, f"background:{COLORS.get(one)};")  # fmt: skip
+        box.setStyleSheet(style + "border-radius:3px;")
+        boxes.addWidget(box)
+    lay.addLayout(boxes)
+    lab = QLabel(text)
+    lab.setStyleSheet("color:#c9ced6; font-size:12px;")
+    lay.addWidget(lab)
+    return w
+
+
 class SyncPanel(QFrame):
     """The panel "Sync": its head (status, summary, the three views, the zoom), the bar, the legend and the
-    preview buttons."""
+    preview buttons (as #sync of the page)."""
 
     def __init__(self, view, model: SyncModel):
         super().__init__()
         self.setObjectName("panel")
         self.v = view
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 12)
-        lay.setSpacing(8)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(0)
         head = QHBoxLayout()
+        head.setSpacing(12)
         title = QLabel(T("Sync"))
         title.setProperty("heading", True)
         head.addWidget(title)
@@ -300,83 +327,75 @@ class SyncPanel(QFrame):
         head.addWidget(self.status)
         head.addStretch(1)
         self.summary = QLabel()
-        self.summary.setObjectName("info")
+        self.summary.setStyleSheet(f"color:{theme.MUTED}; font-size:12px;")
         head.addWidget(self.summary)
-        self.modes = {}
-        for key, text in (("sync", "Sync"), ("segments", "Segments"), ("overlay", "Overlaid")):
-            b = QPushButton(T(text))
-            b.setCheckable(True)
-            b.setObjectName("seg")
-            b.clicked.connect(lambda _c=False, k=key: self.set_mode(k))
-            self.modes[key] = b
-            head.addWidget(b)
-        head.addSpacing(12)
+        self.modes = Segmented([("sync", T("Sync")), ("segments", T("Segments")), ("overlay", T("Overlaid"))], "sync", "view")
+        self.modes.chosen.connect(self.set_mode)
+        head.addWidget(self.modes)
+        zoom = QHBoxLayout()
+        zoom.setSpacing(4)
         zoom_tip = T("Zoom: mouse wheel over the bar or these buttons; drag the bar to move")
         for text, tip, fn in (("−", "Zoom out", lambda: self.zoom(2)), ("+", "Zoom in", lambda: self.zoom(0.5))):
             b = QPushButton(text)
-            b.setToolTip(T(tip) + " · " + zoom_tip)
-            b.setFixedWidth(34)
+            b.setToolTip(T(tip))
+            b.setStyleSheet(SMALL)
             b.clicked.connect(fn)
-            head.addWidget(b)
+            zoom.addWidget(b)
         self.whole = QPushButton(T("Whole film"))
+        self.whole.setStyleSheet(SMALL)
         self.whole.clicked.connect(self.whole_film)
-        head.addWidget(self.whole)
+        zoom.addWidget(self.whole)
+        zw = QWidget()
+        zw.setLayout(zoom)
+        zoom.setContentsMargins(0, 0, 0, 0)
+        zw.setToolTip(zoom_tip)
+        head.addWidget(zw)
         lay.addLayout(head)
         self.bar = SyncBar(model)
         lay.addWidget(self.bar)
-        foot = QHBoxLayout()
+        foot = QHBoxLayout()  # (.bar-foot)
+        foot.setSpacing(16)
         self.legend = QHBoxLayout()
         self.legend.setSpacing(14)
         foot.addLayout(self.legend, 1)
+        player = QHBoxLayout()  # (.player)
+        player.setSpacing(4)
         self.play = QPushButton("▶ " + T("Preview"))
-        self.play.setProperty("primary", True)
+        self.play.setStyleSheet(f"QPushButton {{ background:{theme.ACCENT}; border-color:{theme.ACCENT}; color:#ffffff; font-weight:600; padding:2px 12px; font-size:12px; min-height:0; }}"
+                                f"QPushButton:disabled {{ background:#26344a; border-color:#26344a; color:#7d8696; }}")  # fmt: skip
         self.play.setToolTip(T("Plays the synced film in the preview window from the original files (nothing is generated), from the marker. Click on the bar to place the marker."))
-        foot.addWidget(self.play)
+        player.addWidget(self.play)
         self.jumps = []
         for text, tip, delta in (("◀ 10 s", "Back 10 s", -10), ("10 s ▶", "Forward 10 s", 10), ("1 min ▶", "Forward 1 min", 60)):
             b = QPushButton(text)
             b.setToolTip(T(tip))
+            b.setStyleSheet(SMALL)
             b.setEnabled(False)
             b.clicked.connect(lambda _c=False, d=delta: view.play_jump(d))
             self.jumps.append(b)
-            foot.addWidget(b)
+            player.addWidget(b)
+        foot.addLayout(player)
+        foot.setAlignment(player, Qt.AlignTop)
+        lay.addSpacing(12)
         lay.addLayout(foot)
         self.mode = "sync"
         self.set_mode(str(view.settings.value("view_mode", "sync")))
 
     def set_mode(self, key: str) -> None:
-        if key not in self.modes:
+        if key not in ("sync", "segments", "overlay"):
             key = "sync"
         self.mode = self.bar.mode = key
         self.v.settings.setValue("view_mode", key)
-        for k, b in self.modes.items():
-            b.setChecked(k == key)
+        self.modes.choose(key)
         while self.legend.count():
             it = self.legend.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        items = {"sync": [("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("targetaudio", "Target audio"),
-                          ("unverified", "Range not confirmed"), ("diff", "Edit difference")],
-                 "segments": [("seg", "Segment (number)"), ("gap", "No segment")]}  # fmt: skip
-        items["overlay"] = items["sync"] + [("box", "Segment")]
+        sync = [("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("targetaudio", "Target audio"),
+                ("unverified", "Range not confirmed"), ("diff", "Edit difference")]  # fmt: skip
+        items = {"sync": sync, "overlay": sync + [("box", "Segment")], "segments": [("seg", "Segment (number)"), ("gap", "No segment")]}
         for sw, text in items[key]:
-            row = QHBoxLayout()
-            row.setSpacing(6)
-            box = QLabel()
-            box.setFixedSize(12 if sw != "seg" else 20, 12)
-            style = {"seg": "background: qlineargradient(x1:0, x2:1, stop:0 #5d6fa8, stop:0.5 #5d6fa8, stop:0.51 #4a5a8c, stop:1 #4a5a8c);",
-                     "gap": "background:#262b33; border:1px solid #3a404a;",
-                     "box": "background:transparent; border:1.5px solid rgba(255,255,255,.45);"}.get(sw, f"background:{COLORS.get(sw)};")  # fmt: skip
-            box.setStyleSheet(style + "border-radius:3px;")
-            lab = QLabel(T(text))
-            lab.setObjectName("info")
-            w = QWidget()
-            wl = QHBoxLayout(w)
-            wl.setContentsMargins(0, 0, 0, 0)
-            wl.setSpacing(6)
-            wl.addWidget(box)
-            wl.addWidget(lab)
-            self.legend.addWidget(w)
+            self.legend.addWidget(legend_item(sw, T(text)))
         self.legend.addStretch(1)
         self.bar.update()
 
@@ -390,7 +409,7 @@ class SyncPanel(QFrame):
         self.v.bar_changed()
 
     def set_status(self, text: str, kind: str = "") -> None:
-        color = {"running": theme.LINK, "ok": theme.GOOD, "bad": theme.BAD}.get(kind, theme.MUTED)
+        color = {"running": theme.WARN, "ok": theme.GOOD, "bad": theme.BAD}.get(kind, theme.MUTED)
         self.status.setStyleSheet(f"color:{color}; font-size:12px;")
         self.status.setText(text)
 
@@ -422,8 +441,10 @@ class ReviewRow(QFrame):
             b.setStyleSheet("padding:4px 10px; font-size:12px;")
             b.clicked.connect(fn)
             lay.addWidget(b)
-        if validated:
-            self.setStyleSheet("QFrame#reviewrow QLabel { color: #8a909a; }")
+        if validated:  # (.review-row.validated: opacity .6)
+            fx = QGraphicsOpacityEffect(self)
+            fx.setOpacity(0.6)
+            self.setGraphicsEffect(fx)
 
     def enterEvent(self, _e) -> None:
         self.setStyleSheet(self.styleSheet() + "QFrame#reviewrow { background:#252a33; }")
@@ -473,7 +494,7 @@ class ReviewPanel(QFrame):
         text = T("{0} points", len(items)) if items else ""
         if hidden:
             link = T("{0} validated ones shown · Hide" if self.show_all else "{0} validated ones hidden · Show", len(hidden))
-            text += f' · <a href="#" style="color:{theme.LINK};">{link}</a>'
+            text += f' · <a href="#" style="color:{theme.MUTED}; text-decoration:underline;">{link}</a>'
         self.count.setText(text)
         inner = QWidget()
         col = QVBoxLayout(inner)
@@ -495,36 +516,71 @@ class ReviewPanel(QFrame):
         self.scroll.setWidget(inner)
 
 
-class FramesDialog(QDialog):
-    """"See": the target frame and the source frame the analysis pairs with it, side by side (16:9 boxes)."""
+class FrameBox(QLabel):
+    """A box of 16:9 with a frame fitted inside it and centred (.frames .box)."""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.pm = None
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet(f"background:#000000; border-radius:6px; color:{theme.MUTED}; font-size:13px;")
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, w: int) -> int:
+        return int(w * 9 / 16)
+
+    def set_picture(self, pm) -> None:
+        self.pm = pm
+        self.setText("")
+        self.update()
+
+    def paintEvent(self, e) -> None:
+        super().paintEvent(e)
+        if self.pm is not None:
+            g = QPainter(self)
+            g.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            s = self.pm.size().scaled(self.size(), Qt.KeepAspectRatio)
+            g.drawPixmap(QRectF((self.width() - s.width()) / 2, (self.height() - s.height()) / 2, s.width(), s.height()),
+                         self.pm, QRectF(self.pm.rect()))  # fmt: skip
+
+
+class FramesDialog(Overlay):
+    """"See" (.frames-window): the target frame and the source frame the analysis pairs with it, in two boxes
+    of the same size side by side, source on the left, and a line for the note."""
 
     _ready = Signal(object)
 
     def __init__(self, parent, t: float, source: str, target: str, analysis: str, model: SyncModel):
-        super().__init__(parent)
+        super().__init__(parent, T("Frames at {0}", model.tc(t)), 1360)
         self.m = model
-        self.setWindowTitle(T("Frames at {0}", model.tc(t)))
-        self.resize(1100, 470)
-        lay = QVBoxLayout(self)
+        body = QVBoxLayout()
+        body.setContentsMargins(22, 0, 22, 22)
         row = QHBoxLayout()
+        row.setSpacing(14)
         self.boxes = {}
         for side, label in (("source", T("SOURCE")), ("target", T("TARGET"))):
             col = QVBoxLayout()
-            pic = QLabel(T("Loading…"))
-            pic.setAlignment(Qt.AlignCenter)
-            pic.setMinimumSize(480, 270)
-            pic.setStyleSheet("background:#0f1114; border-radius:6px; color:#9aa1ad;")
-            cap = QLabel(f"<b>{label}</b>")
-            col.addWidget(pic, 1)
+            col.setSpacing(6)
+            pic = FrameBox(T("Loading…"))
+            cap = QLabel(f"<b style='color:{theme.TEXT}'>{label}</b>")
+            cap.setStyleSheet(f"color:{theme.MUTED}; font-size:12px;")
+            col.addWidget(pic)
             col.addWidget(cap)
             row.addLayout(col)
             self.boxes[side] = (pic, cap, label)
-        lay.addLayout(row, 1)
+        body.addLayout(row)
         self.note = QLabel()
-        self.note.setObjectName("info")
+        self.note.setStyleSheet(f"color:{theme.MUTED}; font-size:12px;")
         self.note.setWordWrap(True)
-        lay.addWidget(self.note)
+        self.note.setMinimumHeight(36)
+        self.note.setContentsMargins(0, 10, 0, 0)
+        body.addWidget(self.note)
+        self.lay.addLayout(body)
         self._ready.connect(self._show)
+        self.closed.connect(self.deleteLater)
 
         def run():
             from ..launcher.backend import compare_frames
@@ -537,6 +593,14 @@ class FramesDialog(QDialog):
 
         threading.Thread(target=run, daemon=True).start()
 
+    def place(self) -> None:
+        self.setGeometry(self.host.rect())
+        r = self.rect()
+        w = min(self.panel_w, r.width() - 40)
+        box_w = (w - 44 - 14) / 2
+        h = min(int(64 + box_w * 9 / 16 + 6 + 20 + 46 + 22), r.height() - 40)
+        self.panel.setGeometry((r.width() - w) // 2, (r.height() - h) // 2, w, h)
+
     def _show(self, j: dict) -> None:
         if j.get("error"):
             for pic, _cap, _l in self.boxes.values():
@@ -548,11 +612,10 @@ class FramesDialog(QDialog):
         def put(side, data, when, empty):
             pic, cap, label = self.boxes[side]
             if data:
-                img = QImage.fromData(base64.b64decode(data.split(",", 1)[1]))
-                pic.setPixmap(QPixmap.fromImage(img).scaled(pic.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                pic.set_picture(QPixmap.fromImage(QImage.fromData(base64.b64decode(data.split(",", 1)[1]))))
             else:
                 pic.setText(empty)
-            cap.setText(f"<b>{label}</b>" + (f" · {when}" if when else ""))
+            cap.setText(f"<b style='color:{theme.TEXT}'>{label}</b>" + (f" · {when}" if when else ""))
 
         put("source", j.get("source"), tc(j["source_t"], self.m.source_fps) if j.get("source") else "", T("no source frame"))
         put("target", j.get("target"), self.m.tc(j["t"]), T("the target frame could not be read"))

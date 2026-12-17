@@ -1569,32 +1569,36 @@ class ZoomBar(QWidget):
     def __init__(self, timeline: Timeline, parent=None):
         super().__init__(parent)
         self.tl, self.drag = timeline, None
-        self.setFixedHeight(14)
+        self.setFixedHeight(19)  # (.ed-zoombar: 12 px high, margin 5px 8px 2px 168px)
+        self.setToolTip(T("The part of the film shown: drag it to move, drag its ends to zoom; double click: the whole film (\\)"))
         timeline.view_changed.connect(self.update)
 
     def _thumb(self):
         V, w = self.tl.view_max(), self.width() - LABEL - 8
         x0 = LABEL + self.tl.a / V * w
-        return x0, max(6.0, (self.tl.b - self.tl.a) / V * w)
+        return x0, max(16.0, (self.tl.b - self.tl.a) / V * w)
 
     def paintEvent(self, _e) -> None:
         g = QPainter(self)
         g.setRenderHint(QPainter.Antialiasing, True)
-        g.fillRect(self.rect(), QColor(theme.EDITOR["background"]))
+        g.setPen(Qt.NoPen)
+        track = QPainterPath()
+        track.addRoundedRect(QRectF(LABEL, 5, self.width() - LABEL - 8, 12), 6, 6)
+        g.fillPath(track, QColor("#262626"))
         x0, w = self._thumb()
         p = QPainterPath()
-        p.addRoundedRect(QRectF(x0, 3, w, 8), 4, 4)
-        g.fillPath(p, QColor("#4a4f58"))
-        for hx in (x0 + 4, x0 + w - 4):
-            g.setBrush(QColor("#c9ced6"))
-            g.setPen(Qt.NoPen)
-            g.drawEllipse(QPointF(hx, 7), 3, 3)
+        p.addRoundedRect(QRectF(x0, 5, w, 12), 6, 6)
+        g.fillPath(p, QColor("#4f4f4f"))
+        for hx in (x0, x0 + w - 8):  # (.zh: the two ends, to zoom)
+            h = QPainterPath()
+            h.addRoundedRect(QRectF(hx, 5, 8, 12), 6, 6)
+            g.fillPath(h, QColor("#8a8a8a"))
         g.end()
 
     def mousePressEvent(self, e) -> None:
         x = e.position().x()
         x0, w = self._thumb()
-        side = "l" if abs(x - (x0 + 4)) <= 6 else "r" if abs(x - (x0 + w - 4)) <= 6 else "m" if x0 <= x <= x0 + w else None
+        side = "l" if x0 <= x <= x0 + 8 else "r" if x0 + w - 8 <= x <= x0 + w else "m" if x0 <= x <= x0 + w else None
         if side is None:  # a click outside: the view goes there
             V = self.tl.view_max()
             t = (x - LABEL) / (self.width() - LABEL - 8) * V
