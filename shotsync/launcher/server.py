@@ -421,21 +421,41 @@ def waveform(path: str, target: str = "") -> tuple:
 
     from ..video.reader import cache_file
 
+    from ..video.reader import cache_write
+    from . import editcache
+
     p = Path(path)
-    cache = cache_file(p, ".measure_audio.npz", Path(target) if target else p)
+    tg = Path(target) if target else p
+    cache = cache_file(p, ".measure_audio.npz", tg)
     if not p.is_file() or not cache.is_file():
         return b"", 0.0
     key = (str(cache), cache.stat().st_mtime)
     if key not in PEAKS:
-        with np.load(cache) as d:
-            x, sr, speed = d["x"], int(d["sr"]), float(d["speed"])
-        n = max(1, sr // PEAKS_RATE)
-        m = len(x) // n
-        x = x[: m * n].reshape(m, n)
-        lo = np.clip(np.round(x.min(axis=1) * 127), -127, 127).astype(np.int8)
-        hi = np.clip(np.round(x.max(axis=1) * 127), -127, 127).astype(np.int8)
-        PEAKS.clear()  # one film at a time is enough (the two versions of the open analysis)
-        PEAKS[key] = (np.stack([lo, hi], axis=1).tobytes(), speed)
+        # kept in the work folder (small: 2 bytes per 10 ms), made again when the audio of the analysis changes
+        kept = cache_file(p, ".wave.npz", tg)
+        try:
+            with np.load(kept) as d:
+                if float(d["of"]) != key[1]:
+                    raise ValueError
+                PEAKS[key] = (d["mm"].tobytes(), float(d["speed"]))
+        except (OSError, ValueError, KeyError):
+            with editcache.HEAVY:  # (the editor's one-off jobs, one at a time)
+                with np.load(cache) as d:
+                    x, sr, speed = d["x"], int(d["sr"]), float(d["speed"])
+                n = max(1, sr // PEAKS_RATE)
+                m = len(x) // n
+                x = x[: m * n].reshape(m, n)
+                lo = np.clip(np.round(x.min(axis=1) * 127), -127, 127).astype(np.int8)
+                hi = np.clip(np.round(x.max(axis=1) * 127), -127, 127).astype(np.int8)
+                mm = np.stack([lo, hi], axis=1)
+            try:
+                with open(cache_write(p, ".wave.npz", tg), "wb") as f:
+                    np.savez(f, mm=mm, speed=speed, of=key[1])
+            except OSError:
+                pass
+            PEAKS[key] = (mm.tobytes(), speed)
+        if len(PEAKS) > 2:  # one film at a time is enough (the two versions of the open analysis)
+            PEAKS.pop(next(iter(PEAKS)))
     return PEAKS[key]
 
 

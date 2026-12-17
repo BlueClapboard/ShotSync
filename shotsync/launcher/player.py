@@ -169,13 +169,27 @@ def raised_peaks(d: dict, source: str, target: str) -> dict:
     track_s = min(int(options.get("source_track") or 0), len(info_s["audio"]) - 1)
     track_t = min(int(options.get("target_track") or 0), len(info_t["audio"]) - 1)
     gain = float(d.get("target_gain") or 1.0)
+    from . import editcache
+
+    # the peaks found before, kept in the target's work folder for both videos as they are
+    kept = editcache.read(target, ".peaks.json", target, also=source) or {}
+    before = len(kept)
     out = {}
-    for a, b, A, g_db, _fi, _fo in _blocks(d, total):
-        vol = 10 ** (g_db / 20)
-        if A is None and track_t >= 0 and gain * vol > 1.0:
-            out[(a, b)] = _peak(target, info_t["audio"][track_t][0], a, b - a)
-        elif A is not None and track_s >= 0 and vol > 1.0:
-            out[(a, b)] = _peak(source, info_s["audio"][track_s][0], (a - A) / speed, (b - a) / speed)
+    with editcache.HEAVY:  # (the editor's one-off jobs, one at a time)
+        for a, b, A, g_db, _fi, _fo in _blocks(d, total):
+            vol = 10 ** (g_db / 20)
+            if A is None and track_t >= 0 and gain * vol > 1.0:
+                job = (target, info_t["audio"][track_t][0], a, b - a)
+            elif A is not None and track_s >= 0 and vol > 1.0:
+                job = (source, info_s["audio"][track_s][0], (a - A) / speed, (b - a) / speed)
+            else:
+                continue
+            k = f"{'t' if job[0] == target else 's'}|{job[1]}|{job[2]:.3f}|{job[3]:.3f}"
+            if k not in kept:
+                kept[k] = _peak(*job)
+            out[(a, b)] = kept[k]
+    if len(kept) > before:
+        editcache.write(target, ".peaks.json", target, kept, also=source)
     return out
 
 

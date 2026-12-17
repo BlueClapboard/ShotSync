@@ -18,6 +18,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from . import editcache
 from .qtplayer import HIDDEN, Player
 
 MODES = ("side", "pip", "wipe", "overlay", "diff")
@@ -63,11 +64,21 @@ def _pieces(d: dict, t: float, total: float):
         a = b
 
 
-def active_area(path: str) -> tuple:
+def active_area(path: str, target: str | None = None) -> tuple:
     """Part of the picture (fractions x0, y0, x1, y1, with square pixels) that is not black bars, from nine
-    frames spread over the film: a row or column is picture when some frame lights more than a few % of it."""
+    frames spread over the film: a row or column is picture when some frame lights more than a few % of it.
+    Kept in the target's work folder (editcache)."""
     if path in ACTIVE:
         return ACTIVE[path]
+    if target:
+        kept = editcache.read(path, ".active.json", target)
+        if kept:
+            ACTIVE[path] = tuple(kept)
+            return ACTIVE[path]
+        with editcache.HEAVY:
+            box = active_area(path)
+        editcache.write(path, ".active.json", target, list(box))
+        return box
     w, h, peak = 192, 108, None
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
                        capture_output=True, text=True, creationflags=HIDDEN, check=False)  # fmt: skip
@@ -395,20 +406,27 @@ class EditorPlayer(Player):
 
     def _measure(self) -> None:
         w, h = self._frame_size()
-        sx0, sy0, sx1, sy1 = active_area(self.source)
-        tx0, ty0, tx1, ty1 = active_area(self.target)
+        sx0, sy0, sx1, sy1 = active_area(self.source, self.target)
+        tx0, ty0, tx1, ty1 = active_area(self.target, self.target)
         crop = (f"scale='trunc(iw*sar/2)*2':ih,crop=trunc(iw*{sx1 - sx0:.4f}/2)*2:trunc(ih*{sy1 - sy0:.4f}/2)*2:"
                 f"trunc(iw*{sx0:.4f}):trunc(ih*{sy0:.4f})")  # fmt: skip
         crop_aspect = ((sx1 - sx0) * self._aspect(self.source)) / max(1e-6, sy1 - sy0)
         key = (self.source, self.target)
+        if key not in FRAMING:  # kept in the target's work folder for both videos as they are
+            kept = editcache.read(self.source, ".framing.json", self.target, also=self.target)
+            if kept is not None:
+                FRAMING[key] = tuple(kept["framed"]) if kept["framed"] else None
         if key in FRAMING:
             framed = FRAMING[key]
         else:
             try:
-                framed = self._framing(crop, crop_aspect)
+                with editcache.HEAVY:
+                    framed = self._framing(crop, crop_aspect)
             except Exception:  # noqa: BLE001 - only a better fit; without it, the bars rule below
                 framed = None
             FRAMING[key] = framed
+            framed_list = [float(v) for v in framed] if framed else None
+            editcache.write(self.source, ".framing.json", self.target, {"framed": framed_list}, also=self.target)
         if framed is not None:
             x, y, fw, fh = framed
             fw, fh = max(2, int(round(fw / 2)) * 2), max(2, int(round(fh / 2)) * 2)
