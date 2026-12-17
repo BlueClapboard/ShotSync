@@ -1,5 +1,13 @@
 // Spanish texts of the page (key: the English text used in app.js)
 const ES={
+ "{0} items selected": "{0} elementos seleccionados",
+ "{0} segments": "{0} segmentos",
+ "{0} audio clips": "{0} clips de audio",
+ "Gain of the selected clips": "Ganancia de los clips seleccionados",
+ "Removes everything selected (Delete)": "Quita todo lo seleccionado (Supr)",
+ "Ripple delete": "Eliminar y cerrar huecos",
+ "Removes everything selected and closes the gaps (Shift+Delete)": "Quita todo lo seleccionado y cierra los huecos (Mayús+Supr)",
+ "Shift or Ctrl + click adds or takes out an item. Ctrl+Shift+A: select nothing.": "Mayús o Ctrl + clic añade o quita un elemento. Ctrl+Mayús+A: no seleccionar nada.",
  "The playhead is not inside a clip of the active tracks.": "El cabezal no está dentro de un clip de las pistas activas.",
  "No track is active: click V2 or A1 to activate it.": "No hay ninguna pista activa: pulsa V2 o A1 para activarla.",
  "Silence": "Silencio",
