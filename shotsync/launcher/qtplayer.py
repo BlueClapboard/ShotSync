@@ -345,7 +345,8 @@ class Player(QWidget):
         w, h = self._frame_size()
         video = subprocess.Popen(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{t:.3f}", "-i", self.target, "-map", "0:v:0",
-             "-vf", native(self.target) + f"scale={w}:{h},format=rgb24", "-f", "rawvideo", "pipe:1"],
+             "-vf", native(self.target) + f"scale={w}:{h},format=rgb24",
+             "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],  # each frame once (no repeated frames)
             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
         )  # fmt: skip
         sound = subprocess.Popen(
