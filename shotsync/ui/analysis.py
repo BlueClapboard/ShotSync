@@ -1362,7 +1362,11 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     theme.apply(app)
-    lang = a.lang or str(QSettings("ShotSync", "ShotSync").value("lang", "en"))
+    from PySide6.QtCore import QLocale
+
+    # the language chosen last time; the first time, the one of the system (Spanish or English)
+    first = "es" if QLocale.system().language() == QLocale.Spanish else "en"
+    lang = a.lang or str(QSettings("ShotSync", "ShotSync").value("lang", first))
     i18n.set_language(lang)
     from ..launcher.server import PACKAGE_DIR, console_python
 
