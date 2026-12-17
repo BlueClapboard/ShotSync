@@ -1,0 +1,1056 @@
+"""The analysis view in Qt (phase 3 of the move to Qt): the two videos with their audio and subtitle tracks,
+the outputs to export with their options, the advanced settings and the command; the same as the web page
+(static/app.js), with the same option logic (ui/options.py).
+
+Run on its own for testing:  python -m shotsync.ui.analysis --lang es"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import QSettings, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QImage, QPixmap
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import i18n, theme
+from .i18n import T
+from .options import (
+    AUDIO_EXT,
+    CHOICE_NAMES,
+    DIALOGS,
+    EXPORT_MAIN,
+    EXPORTS,
+    LABELS,
+    NAME_HINTS,
+    ON_CARDS,
+    SUB_LISTS,
+    TRACKS,
+    Options,
+    file_name,
+    join_sub,
+    kind_of,
+    q,
+    split_sub,
+)
+
+EXTRA_STYLE = f"""
+QFrame#card {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 10px; }}
+QFrame#card[side="source"] {{ border-top: 3px solid {theme.SOURCE}; }}
+QFrame#card[side="target"] {{ border-top: 3px solid {theme.TARGET}; }}
+QFrame#export {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 10px; }}
+QFrame#export[on="true"] {{ border-color: {theme.ACCENT}; }}
+QFrame#topbar {{ border-bottom: 1px solid #262a31; }}
+QFrame#side {{ border-left: 1px solid #262a31; }}
+QLabel#tag[side="source"] {{ color: {theme.SOURCE}; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
+QLabel#tag[side="target"] {{ color: #5aa6ee; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
+QLabel#brand {{ font-size: 18px; font-weight: 700; }}
+QLabel#info, QLabel#note, QLabel#help, QLabel#sum {{ color: {theme.MUTED}; font-size: 12px; }}
+QLabel#flag {{ color: {theme.MUTED}; font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 11px; }}
+QLabel#modified {{ color: {theme.WARN}; }}
+QLabel#error {{ color: {theme.BAD}; font-size: 12px; }}
+QWidget#row[off="true"] QLabel, QWidget#row[off="true"] QLineEdit, QWidget#row[off="true"] QComboBox {{ color: #5b616b; }}
+QPushButton#lang {{ border: 0; border-radius: 0; background: transparent; color: {theme.MUTED}; font-size: 12px;
+    font-weight: 700; padding: 7px 10px; }}
+QPushButton#lang:checked {{ background: #2b3440; color: #ffffff; }}
+QPushButton#tab {{ border: 0; border-radius: 0; background: transparent; color: {theme.MUTED}; padding: 7px 12px; }}
+QPushButton#tab:checked {{ color: #ffffff; border-bottom: 2px solid {theme.ACCENT}; }}
+QPlainTextEdit {{ background: #101215; border: 1px solid {theme.BORDER}; border-radius: 8px;
+    font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 12px; }}
+"""
+
+
+def muted(text: str, name: str = "note") -> QLabel:
+    lab = QLabel(text)
+    lab.setObjectName(name)
+    lab.setWordWrap(name in ("help", "note"))
+    return lab
+
+
+def clear(lay) -> None:
+    while lay.count():
+        it = lay.takeAt(0)
+        if it.widget() is not None:
+            it.widget().deleteLater()
+        elif it.layout() is not None:
+            clear(it.layout())
+
+
+def read_options(language: str) -> list:
+    """The program's options (server.program_options), keeping the modules already loaded: that function
+    unloads the program's modules to read the newest version, which would also unload this interface."""
+    from ..launcher.server import program_options
+
+    keep = {k: m for k, m in sys.modules.items() if k.startswith("shotsync.")}
+    try:
+        return program_options(language)
+    finally:
+        sys.modules.update(keep)
+
+
+def combo() -> QComboBox:
+    """A choice that never widens the window: a long entry is cut in the box (the list shows it whole)."""
+    box = QComboBox()
+    box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    box.setMinimumContentsLength(8)
+    box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    return box
+
+
+def tc_plain(s: float) -> str:
+    s = max(0.0, s or 0.0)
+    return f"{int(s // 3600)}:{int(s // 60) % 60:02d}:{int(s % 60):02d}"
+
+
+class OptionRow(QWidget):
+    """One option as the page shows it: its label and flag, its control, its help (rowHTML + renderControl).
+    ``card``: on a video card (the control alone)."""
+
+    def __init__(self, view: AnalysisView, d: str, card: bool = False):
+        super().__init__()
+        self.view, self.d, self.card = view, d, card
+        self.setObjectName("row")
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(0, 0 if card else 6, 0, 0 if card else 6)
+        self.lay.setSpacing(4)
+        self.render()
+
+    def render(self) -> None:
+        clear(self.lay)
+        v, d = self.view, self.d
+        o, V = v.opts.opts[d], v.opts.V
+        if not self.card:
+            head = QHBoxLayout()
+            head.addWidget(QLabel(T(LABELS.get(d, d))))
+            head.addStretch(1)
+            if o.get("flag"):
+                head.addWidget(muted(o["flag"], "flag"))
+            self.lay.addLayout(head)
+        line = QHBoxLayout()
+        line.setSpacing(6)
+        self.lay.addLayout(line)
+        c, val = kind_of(o), V[d]
+        if d in SUB_LISTS:
+            self._sub_list(SUB_LISTS[d])
+        elif d == "pitch":  # under the Export title: the choice alone
+            line.addWidget(self._combo(val), 1)
+            self.setToolTip(o.get("help") or "")
+        elif c == "pos":
+            line.addWidget(self._text(val, T("video path")), 1)
+            line.addWidget(self._pick())
+        elif c == "bool":
+            box = QCheckBox(T("enable"))
+            box.setChecked(bool(val))
+            box.toggled.connect(lambda on: v.changed(d, on, render=True))
+            line.addWidget(box)
+            line.addStretch(1)
+        elif c == "value":
+            if d in TRACKS:
+                line.addWidget(self._tracks(val), 1)
+            elif o.get("choices"):
+                line.addWidget(self._combo(val), 1)
+            else:
+                line.addWidget(self._text(val, "", number=o.get("type") in ("int", "float")), 1)
+            if v.opts.changed(d):
+                line.addWidget(muted("●", "modified"))
+                back = QPushButton(f"↺ {o.get('default')}")
+                back.setToolTip(T("Back to the default value"))
+                back.clicked.connect(lambda: v.reset(d))
+                line.addWidget(back)
+        elif c == "toggle":
+            line.addWidget(self._on(val["on"]))
+            if o.get("choices"):
+                line.addWidget(self._combo(val["val"]), 1)
+            else:
+                hint = T("path") if o.get("type") == "path" else T("value")
+                line.addWidget(self._text(val["val"], "" if o.get("type") in ("int", "float") else hint), 1)
+                if d in DIALOGS and o.get("type") not in ("int", "float"):
+                    line.addWidget(self._pick())
+        elif c == "named":
+            if d not in EXPORT_MAIN:
+                line.addWidget(self._on(val["on"]))
+            line.addWidget(self._text(val["val"], T(NAME_HINTS.get(d, "empty = automatic name next to the target"))), 1)
+            if d in DIALOGS:
+                line.addWidget(self._pick())
+        elif c == "list":
+            self._list(line, val)
+        if not self.card and d not in ON_CARDS and o.get("help"):
+            self.lay.addWidget(muted(o["help"], "help"))
+        self.set_off(not v.opts.is_active(d))
+
+    def set_off(self, off: bool) -> None:
+        if self.property("off") != off:
+            self.setProperty("off", off)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+    # --- controls
+    def _combo(self, val) -> QComboBox:
+        d, o = self.d, self.view.opts.opts[self.d]
+        box = combo()
+        names = CHOICE_NAMES.get(d, {})
+        for x in o["choices"]:
+            box.addItem(T(names.get(x, x)), x)
+        box.setCurrentIndex(max(0, box.findData(str(val))))
+        box.activated.connect(lambda _i: self.view.changed(d, box.currentData(), render=True))
+        return box
+
+    def _tracks(self, val) -> QWidget:
+        info = self.view.opts.info.get(TRACKS[self.d]) or {}
+        if not info.get("audio"):
+            return self._text(val, "", number=True)
+        box = combo()
+        for a in info["audio"]:
+            text = f"{a['n']} · {a.get('language')} · {a.get('codec')} {a.get('channels') or ''}ch" + (f" · {a['title']}" if a.get("title") else "")
+            box.addItem(text, str(a["n"]))
+        box.setCurrentIndex(max(0, box.findData(str(val))))
+        box.activated.connect(lambda _i: self.view.changed(self.d, box.currentData(), render=True))
+        return box
+
+    def _text(self, val, hint: str, number: bool = False) -> QLineEdit:
+        box = QLineEdit(str(val))
+        box.setPlaceholderText(hint)
+        if number:
+            box.setMaximumWidth(110)
+        # (a text field of the page has one line: a pasted line break is dropped, as the browser does)
+        box.textEdited.connect(lambda t: self.view.changed(self.d, t.replace("\r", "").replace("\n", ""), render=False))
+        box.editingFinished.connect(lambda: self.view.finished(self.d))
+        return box
+
+    def _on(self, on: bool) -> QCheckBox:
+        box = QCheckBox()
+        box.setChecked(bool(on))
+        box.setToolTip(T("enable"))
+        box.toggled.connect(lambda c: self.view.switched(self.d, c))
+        return box
+
+    def _pick(self) -> QPushButton:
+        b = QPushButton("…")
+        b.setToolTip(T("Choose"))
+        b.setFixedWidth(36)
+        b.clicked.connect(lambda: self.view.choose(self.d))
+        return b
+
+    def _list(self, line, val) -> None:
+        v, d = self.view, self.d
+        add = QPushButton(T("+ Add file…"))
+        add.setToolTip(v.opts.opts[d].get("help") or "")
+        add.clicked.connect(lambda: v.choose(d))
+        if self.card:  # the button and a note next to it, then the files added
+            line.addWidget(add)
+            line.addWidget(muted(v.card_note(d)), 1)
+        for i, x in enumerate(val):
+            path, lang, forced = split_sub(x)
+            row = QHBoxLayout()
+            if self.card:
+                name = QLabel(file_name(path))
+                name.setToolTip(path)
+                name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                row.addWidget(name, 1)
+            else:
+                box = QLineEdit(path)
+                box.editingFinished.connect(lambda i=i, b=box: v.sub_part(d, i, "path", b.text().strip()))
+                row.addWidget(box, 1)
+            lg = QLineEdit(lang)
+            lg.setPlaceholderText(T("language"))
+            lg.setMaxLength(3)
+            lg.setFixedWidth(64)
+            lg.editingFinished.connect(lambda i=i, b=lg: v.sub_part(d, i, "lang", b.text().strip()))
+            row.addWidget(lg)
+            fc = QCheckBox(T("forced"))
+            fc.setChecked(forced)
+            fc.toggled.connect(lambda c, i=i: v.sub_part(d, i, "forced", c))
+            row.addWidget(fc)
+            rm = QPushButton("✕")
+            rm.setToolTip(T("Remove"))
+            rm.setFixedWidth(32)
+            rm.clicked.connect(lambda _c=False, i=i: v.remove_item(d, i))
+            row.addWidget(rm)
+            self.lay.addLayout(row)
+        if not self.card:
+            line.addWidget(add)
+            line.addStretch(1)
+
+    def _sub_list(self, which: str) -> None:
+        v = self.view
+        items, off = v.opts.sub_items(), v.opts.V["subs_off"].get(which) or []
+        if not items:
+            self.lay.addWidget(muted(T("The source has no subtitles and none have been added.")))
+            return
+        for it in items:
+            if it["text"]:
+                box = QCheckBox(it["label"])
+                box.setChecked(it["key"] not in off)
+                box.toggled.connect(lambda c, k=it["key"]: v.sub_ticked(which, k, c))
+                self.lay.addWidget(box)
+            else:
+                box = QCheckBox(f"{it['label']}  ({T('picture: cannot be synced')})")
+                box.setEnabled(False)
+                box.setToolTip(T("Convert them to SRT with OCR first (e.g. Subtitle Edit)."))
+                self.lay.addWidget(box)
+        text = "The target's own subtitles always stay in the MKV." if which == "mkv" else "Saved as separate SRT/ASS files."
+        self.lay.addWidget(muted(T(text), "help"))
+
+
+class VideoCard(QFrame):
+    """One of the two videos: its frame, its path, what it has, its audio track and its subtitles."""
+
+    def __init__(self, view: AnalysisView, side: str):
+        super().__init__()
+        self.view, self.side = view, side
+        self.setObjectName("card")
+        self.setProperty("side", side)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(14)
+        self.thumb = QLabel()
+        self.thumb.setFixedSize(150, 84)
+        self.thumb.setStyleSheet("background:#22262d; border-radius:6px;")
+        lay.addWidget(self.thumb, 0, Qt.AlignTop)
+        body = QVBoxLayout()
+        body.setSpacing(6)
+        lay.addLayout(body, 1)
+        tag = QLabel(T("SOURCE" if side == "source" else "TARGET"))
+        tag.setObjectName("tag")
+        tag.setProperty("side", side)
+        body.addWidget(tag)
+        self.rows = {}
+        self.rows[side] = OptionRow(view, side, card=True)
+        body.addWidget(self.rows[side])
+        self.info = muted("", "info")
+        self.info.setWordWrap(False)
+        self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        body.addWidget(self.info)
+        for label, d in (("Audio", side + "_track"), ("Subtitles", "sub" if side == "source" else "target_sub")):
+            line = QHBoxLayout()
+            name = QLabel(T(label))
+            name.setStyleSheet("color:#c9ced6; font-size:12px;")
+            name.setFixedWidth(70)
+            line.addWidget(name, 0, Qt.AlignTop)
+            if d in view.opts.opts:
+                self.rows[d] = OptionRow(view, d, card=True)
+                line.addWidget(self.rows[d], 1)
+            body.addLayout(line)
+        body.addStretch(1)
+
+
+class ExportCard(QFrame):
+    def __init__(self, view: AnalysisView, e: dict):
+        super().__init__()
+        self.view, self.d = view, e["d"]
+        self.setObjectName("export")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        self.box = QCheckBox()
+        self.box.toggled.connect(lambda c: view.switched(self.d, c))
+        lay.addWidget(self.box)
+        texts = QVBoxLayout()
+        texts.setSpacing(2)
+        self.title = QLabel(T(e["title"]))
+        self.title.setStyleSheet("font-weight:600;")
+        self.title.setWordWrap(True)
+        self.sum = muted("", "sum")
+        texts.addWidget(self.title)
+        texts.addWidget(self.sum)
+        lay.addLayout(texts, 1)
+        more = QPushButton(T("Options"))
+        more.clicked.connect(lambda: view.options_window(self.d))
+        lay.addWidget(more)
+        self.update_card()
+
+    def mousePressEvent(self, e) -> None:  # a click on the card switches it
+        self.box.toggle()
+
+    def update_card(self) -> None:
+        on = bool(self.view.opts.V[self.d]["on"])
+        self.box.blockSignals(True)
+        self.box.setChecked(on)
+        self.box.blockSignals(False)
+        self.sum.setText(self.view.opts.export_summary(self.d))
+        if self.property("on") != on:
+            self.setProperty("on", on)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+
+class RowsDialog(QDialog):
+    """A window of option rows (the options of one output; the advanced settings)."""
+
+    def __init__(self, view: AnalysisView, title: str, width: int = 640):
+        super().__init__(view)
+        self.view = view
+        self.setWindowTitle(title)
+        self.resize(width, 620)
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(20, 16, 20, 16)
+        self.top = QVBoxLayout()
+        self.lay.addLayout(self.top)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        inner = QWidget()
+        self.body = QVBoxLayout(inner)
+        self.body.setContentsMargins(0, 0, 8, 0)
+        scroll.setWidget(inner)
+        self.lay.addWidget(scroll, 1)
+        self.rows = []
+
+    def fill(self, ds: list) -> None:
+        clear(self.body)
+        self.rows = [OptionRow(self.view, d) for d in ds if d in self.view.opts.opts]
+        for r in self.rows:
+            self.body.addWidget(r)
+        self.body.addStretch(1)
+
+
+class OptionsDialog(RowsDialog):
+    def __init__(self, view: AnalysisView, e: dict):
+        super().__init__(view, T(e["title"]))
+        self.e = e
+        self.enable = QCheckBox(T("Export this output"))
+        self.enable.setChecked(bool(view.opts.V[e["d"]]["on"]))
+        self.enable.toggled.connect(lambda c: view.switched(e["d"], c))
+        self.top.addWidget(self.enable)
+        self.fill(e["opts"])
+        done = QPushButton(T("Done"))
+        done.setProperty("primary", True)
+        done.clicked.connect(self.close)
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        foot.addWidget(done)
+        self.lay.addLayout(foot)
+
+
+class AdvancedDialog(RowsDialog):
+    def __init__(self, view: AnalysisView):
+        super().__init__(view, T("Advanced settings"), 700)
+        self.tab = 0
+        self.tabs = QHBoxLayout()
+        self.tabs.setSpacing(0)
+        self.top.addLayout(self.tabs)
+        self.render()
+
+    def render(self) -> None:
+        clear(self.tabs)
+        o = self.view.opts
+        for i, name in enumerate(o.tab_names()):
+            dot = any(d in o.opts and o.is_used(d) for d in o.tab_options(i))
+            b = QPushButton(T(name) + (" ●" if dot else ""))
+            b.setObjectName("tab")
+            b.setCheckable(True)
+            b.setChecked(i == self.tab)
+            b.clicked.connect(lambda _c=False, i=i: self.select(i))
+            self.tabs.addWidget(b)
+        self.tabs.addStretch(1)
+        self.fill(o.tab_options(self.tab))
+
+    def select(self, i: int) -> None:
+        self.tab = i
+        self.render()
+
+
+class LogDialog(QDialog):
+    """The command (and, from the next step on, the log of the program)."""
+
+    def __init__(self, view: AnalysisView):
+        super().__init__(view)
+        self.view = view
+        self.setWindowTitle(T("Log and command"))
+        self.resize(900, 560)
+        lay = QVBoxLayout(self)
+        self.cmd = QPlainTextEdit()
+        self.cmd.setReadOnly(True)
+        self.cmd.setFixedHeight(90)
+        lay.addWidget(self.cmd)
+        acts = QHBoxLayout()
+        self.errors = muted("", "error")
+        acts.addWidget(self.errors, 1)
+        copy = QPushButton(T("Copy command"))
+        copy.clicked.connect(self.copy)
+        acts.addWidget(copy)
+        reset = QPushButton(T("Reset"))
+        reset.setToolTip(T("Back to the default values"))
+        reset.clicked.connect(view.reset_all)
+        acts.addWidget(reset)
+        lay.addLayout(acts)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        lay.addWidget(self.log, 1)
+
+    def copy(self) -> None:
+        QGuiApplication.clipboard().setText(self.cmd.toPlainText())
+        self.view.toast(T("Command copied"))
+
+
+class AnalysisView(QMainWindow):
+    """The main window: videos, sync bar and review (next step), outputs, settings."""
+
+    _probed = Signal(str, object, object)  # side, info (or error text), thumbnail bytes
+
+    def __init__(self, options: list, program: str, python: str):
+        super().__init__()
+        self.opts = Options(options)
+        self.program, self.python = program, python
+        self.settings = QSettings("ShotSync", "ShotSync")
+        try:
+            self.opts.load(json.loads(self.settings.value("options", "null") or "null"))
+        except ValueError:
+            self.opts.load(None)
+        for side in ("source", "target"):
+            self.opts.V[side] = str(self.opts.V.get(side) or "").replace("\r", "").replace("\n", "")
+        self.analysis_info = None
+        self.editor = None
+        self.options_dlg = self.advanced_dlg = self.log_dlg = None
+        self.previous = {s: (self.opts.V.get(s) or "").strip() for s in ("source", "target")}
+        self._probed.connect(self._show_probe)
+        self.setWindowTitle("ShotSync")
+        self.setStyleSheet(EXTRA_STYLE)
+        page = QWidget()
+        page.setObjectName("page")
+        self.setCentralWidget(page)
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._top_bar())
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        root.addLayout(body, 1)
+        main = QVBoxLayout()
+        main.setContentsMargins(24, 16, 24, 16)
+        main.setSpacing(14)
+        body.addLayout(main, 1)
+        videos = QGridLayout()
+        videos.setSpacing(16)
+        self.cards = {s: VideoCard(self, s) for s in ("source", "target")}
+        videos.addWidget(self.cards["source"], 0, 0)
+        videos.addWidget(self.cards["target"], 0, 1)
+        videos.setColumnStretch(0, 1)
+        videos.setColumnStretch(1, 1)
+        main.addLayout(videos)
+        for title, text in (("Sync", "The sync bar comes in the next step."), ("To review", "The points to review come in the next step.")):
+            panel = QFrame()
+            panel.setObjectName("panel")
+            pl = QVBoxLayout(panel)
+            pl.setContentsMargins(16, 16, 16, 16)
+            head = QLabel(T(title))
+            head.setProperty("heading", True)
+            pl.addWidget(head)
+            pl.addWidget(muted(T(text)))
+            main.addWidget(panel)
+        main.addStretch(1)
+        body.addWidget(self._side())
+        self.toast_label = QLabel(self)
+        self.toast_label.setStyleSheet(f"background:#262626; border:1px solid #3a3a3a; border-radius:8px; padding:8px 14px; color:{theme.TEXT};")
+        self.toast_label.hide()
+        self.toast_timer = QTimer(self)
+        self.toast_timer.setSingleShot(True)
+        self.toast_timer.timeout.connect(self.toast_label.hide)
+        self.save_timer = QTimer(self)
+        self.save_timer.setSingleShot(True)
+        self.save_timer.setInterval(400)
+        self.save_timer.timeout.connect(self.save)
+        self.opts.update_project_path()
+        for s in ("source", "target"):
+            if self.opts.V.get(s):
+                self.probe(s)
+        self.check_analysis()
+        self.refresh()
+
+    # --- layout
+    def _top_bar(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("topbar")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(24, 12, 24, 12)
+        brand = QLabel("ShotSync")
+        brand.setObjectName("brand")
+        lay.addWidget(brand)
+        self.subtitle = muted("", "info")
+        self.subtitle.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        lay.addWidget(self.subtitle, 1)
+        langs = QFrame()
+        langs.setStyleSheet("QFrame { border: 1px solid #363c47; border-radius: 8px; }")
+        ll = QHBoxLayout(langs)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(0)
+        for code in ("en", "es"):
+            b = QPushButton(code.upper())
+            b.setObjectName("lang")
+            b.setCheckable(True)
+            b.setChecked(i18n.language() == code)
+            b.setToolTip("Language / Idioma")
+            b.clicked.connect(lambda _c=False, c=code: self.set_language(c))
+            ll.addWidget(b)
+        lay.addWidget(langs)
+        self.log_btn = QPushButton(T("Log"))
+        self.log_btn.setToolTip(T("Log and command"))
+        self.log_btn.clicked.connect(self.open_log)
+        lay.addWidget(self.log_btn)
+        self.adv_btn = QPushButton(T("Settings"))
+        self.adv_btn.setToolTip(T("Advanced settings"))
+        self.adv_btn.clicked.connect(self.open_advanced)
+        lay.addWidget(self.adv_btn)
+        return bar
+
+    def _side(self) -> QWidget:
+        side = QFrame()
+        side.setObjectName("side")
+        side.setFixedWidth(340)
+        lay = QVBoxLayout(side)
+        lay.setContentsMargins(20, 16, 20, 20)
+        lay.setSpacing(12)
+        head = QLabel(T("Export"))
+        head.setProperty("heading", True)
+        lay.addWidget(head)
+        lay.addWidget(muted(T("Pitch of the source audio"), "info"))
+        self.pitch = OptionRow(self, "pitch", card=True) if "pitch" in self.opts.opts else QWidget()
+        lay.addWidget(self.pitch)
+        self.export_cards = {e["d"]: ExportCard(self, e) for e in EXPORTS if e["d"] in self.opts.opts}
+        for c in self.export_cards.values():
+            lay.addWidget(c)
+        lay.addStretch(1)
+
+        def pair(a, b):
+            row = QHBoxLayout()
+            row.addWidget(a)
+            row.addWidget(b)
+            lay.addLayout(row)
+
+        self.cancel_btn = QPushButton(T("Cancel"))
+        self.cancel_btn.setProperty("danger", True)
+        self.cancel_btn.setEnabled(False)
+        self.analyse_btn = QPushButton()
+        self.analyse_btn.clicked.connect(lambda: self.launch("analyse"))
+        pair(self.cancel_btn, self.analyse_btn)
+        self.edit_btn = QPushButton(T("Edit"))
+        self.edit_btn.setToolTip(T("Opens the editor: the analysis on a timeline down to single frames, with the source and target frames side by side"))
+        self.edit_btn.clicked.connect(self.open_editor)
+        lay.addWidget(self.edit_btn)
+        self.export_btn = QPushButton()
+        self.export_btn.setProperty("primary", True)
+        self.export_btn.setMinimumHeight(40)
+        self.export_btn.clicked.connect(lambda: self.launch("export"))
+        lay.addWidget(self.export_btn)
+        return side
+
+    # --- changes (the page's input / change / click handlers)
+    def all_rows(self) -> list:
+        rows = [r for c in self.cards.values() for r in c.rows.values()]
+        if isinstance(self.pitch, OptionRow):
+            rows.append(self.pitch)
+        for dlg in (self.options_dlg, self.advanced_dlg):
+            if dlg is not None and dlg.isVisible():
+                rows += dlg.rows
+        return rows
+
+    def render(self, d: str) -> None:
+        for r in self.all_rows():
+            if r.d == d:
+                r.render()
+
+    def changed(self, d: str, value, render: bool) -> None:
+        o = self.opts
+        if kind_of(o.opts[d]) == "bool":
+            o.V[d] = bool(value)
+        else:
+            o.set_value(d, value)
+        if render:
+            self.render(d)
+            if d == "project_format":
+                self._project_path()
+            if any(d in e["opts"] for e in EXPORTS):
+                self.update_exports()
+            if self.advanced_dlg is not None and self.advanced_dlg.isVisible():
+                self.advanced_dlg.render()
+        self.refresh()
+
+    def finished(self, d: str) -> None:
+        """A text field left (change): the row drawn again; a new video is read."""
+        if d in ("source", "target"):
+            self.render(d)
+            self.probe(d)
+            self.video_changed(d)
+            if d == "target":
+                self._project_path()
+            return
+        self.render(d)
+        self.update_exports()
+        if d == "analysis":
+            self.check_analysis()
+        self.refresh()
+
+    def switched(self, d: str, on: bool) -> None:
+        self.opts.V[d]["on"] = on
+        if d in EXPORT_MAIN:
+            if d == "project":
+                self._project_path()
+            self.update_exports()
+            if self.options_dlg is not None and self.options_dlg.e["d"] == d:
+                self.options_dlg.enable.blockSignals(True)
+                self.options_dlg.enable.setChecked(on)
+                self.options_dlg.enable.blockSignals(False)
+        else:
+            self.render(d)
+        if d == "analysis":
+            self.check_analysis()
+        self.refresh()
+
+    def reset(self, d: str) -> None:
+        self.opts.reset(d)
+        self.render(d)
+        if d == "project_format":
+            self._project_path()
+        self.update_exports()
+        self.refresh()
+
+    def reset_all(self) -> None:
+        self.opts.reset_all()
+        self.render_all()
+
+    def sub_part(self, d: str, i: int, key: str, value) -> None:
+        lst = self.opts.V[d]
+        if i >= len(lst):
+            return
+        path, lang, forced = split_sub(lst[i])
+        n = {"path": path, "lang": lang, "forced": forced}
+        n[key] = value
+        lst[i] = join_sub(n["path"], n["lang"], n["forced"])
+        self.update_exports()
+        self.refresh()
+
+    def remove_item(self, d: str, i: int) -> None:
+        del self.opts.V[d][i]
+        self.render(d)
+        self.update_exports()
+        self.refresh()
+
+    def sub_ticked(self, which: str, key: str, on: bool) -> None:
+        self.opts.toggle_sub(which, key, on)
+        self.update_exports()
+        self.refresh()
+
+    def card_note(self, d: str) -> str:
+        if d == "sub":  # the embedded subtitles: which ones go into each output is chosen in its options
+            info = self.opts.info.get("source")
+            n = info and info.get("text_subs")
+            if info and not n:
+                return T("no embedded text subtitles")
+            return T("{0} embedded (text) · chosen in each output", n) if n else T("embedded ones · chosen in each output")
+        return T("already synced with the target")
+
+    def _project_path(self) -> None:
+        if self.opts.update_project_path():
+            self.render("project")
+
+    def update_exports(self) -> None:
+        for c in self.export_cards.values():
+            c.update_card()
+        if self.options_dlg is not None and self.options_dlg.isVisible():
+            for r in self.options_dlg.rows:
+                r.set_off(not self.opts.is_active(r.d))
+                if r.d in SUB_LISTS:
+                    r.render()
+
+    def render_all(self) -> None:
+        for r in self.all_rows():
+            r.render()
+        self.update_exports()
+        if self.advanced_dlg is not None and self.advanced_dlg.isVisible():
+            self.advanced_dlg.render()
+        self.refresh()
+
+    # --- the videos
+    def probe(self, side: str) -> None:
+        """What the video has and a frame of it, read in the background (videoInfo)."""
+        path = (self.opts.V.get(side) or "").strip()
+        self.opts.info[side] = None
+        card = self.cards[side]
+        if not path:
+            card.info.setText("")
+            card.thumb.clear()
+            self._probe_done(side)
+            return
+        card.info.setText("…")
+        lang = i18n.language()
+
+        def run():
+            from ..launcher.server import probe, thumbnail
+
+            try:
+                info = probe(Path(path), lang)
+            except Exception as e:  # noqa: BLE001 (shown on the card)
+                self._probed.emit(side, str(e), None)
+                return
+            try:
+                img = thumbnail(path)
+            except Exception:  # noqa: BLE001
+                img = None
+            self._probed.emit(side, info, img)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _show_probe(self, side: str, info, img) -> None:
+        card = self.cards[side]
+        if isinstance(info, str):
+            card.info.setText(T("Cannot read: {0}", info))
+            card.info.setStyleSheet(f"color:{theme.BAD};")
+            card.thumb.clear()
+        else:
+            self.opts.info[side] = info
+            v = info.get("video") or {}
+            n_a, n_s = len(info.get("audio") or []), info.get("subs", 0)
+            text = (f"{v.get('codec') or '?'} · {v.get('width') or '?'}×{v.get('height') or '?'} · {v.get('fps') or '?'} fps · "
+                    f"{tc_plain(info.get('duration') or 0)} · {T('1 audio' if n_a == 1 else '{0} audio tracks', n_a)} · "
+                    f"{T('1 subtitle' if n_s == 1 else '{0} subtitles', n_s)}")  # fmt: skip
+            card.info.setStyleSheet("")
+            card.info.setText(text)
+            card.info.setToolTip(text)
+            if img:
+                pm = QPixmap.fromImage(QImage.fromData(img))
+                card.thumb.setPixmap(pm.scaled(card.thumb.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
+        self._probe_done(side)
+
+    def _probe_done(self, side: str) -> None:
+        self.render(side + "_track")
+        if side == "source":
+            self.render("sub")
+            self.update_exports()
+        self.refresh()
+
+    def video_changed(self, side: str) -> None:
+        value = (self.opts.V.get(side) or "").strip()
+        if value == self.previous.get(side):
+            return
+        self.previous[side] = value
+        for k in self.opts.video_changed(side):
+            self.render(k)
+            self.toast(T("{0}: back to the default value", T(LABELS.get(k, k))))
+        self.check_analysis()
+
+    def choose(self, d: str) -> None:
+        """The dialog of a path option (choose): a video, a saved analysis, a file to save, a folder…"""
+        o, V = self.opts, self.opts.V
+        kind = DIALOGS.get(d, "any")
+        if d == "audio":
+            kind = "save:" + AUDIO_EXT.get(V.get("codec"), ".wav")
+        cur = V[d] if isinstance(V[d], str) else (V[d].get("val") if isinstance(V[d], dict) else "") or ""
+        initial = cur or V.get("target") or V.get("source") or ""
+        if kind.startswith("save") and not cur and V.get("target"):
+            t = V["target"]
+            initial = t[: t.rfind(".")] if "." in file_name(t) else t
+            initial += ".synced" + kind.split(":")[1]
+        from ..launcher.server import SUBTITLE_PATTERNS, VIDEO_PATTERNS
+
+        start = initial if Path(initial).is_dir() else str(Path(initial).parent) if initial else ""
+        if kind.startswith("save"):
+            ext = kind.split(":")[1]
+            path, _ = QFileDialog.getSaveFileName(self, T("Save as"), initial, f"*{ext} (*{ext});;{T('All files')} (*)")
+        elif kind == "folder":
+            path = QFileDialog.getExistingDirectory(self, T("Choose folder"), start)
+        else:
+            filters = {"video": (T("Choose video"), f"{T('Video')} ({VIDEO_PATTERNS})"),
+                       "sub": (T("Choose subtitles"), f"{T('Subtitles')} ({SUBTITLE_PATTERNS})"),
+                       "analysis": (T("Choose a saved analysis"), f"{T('Saved analysis')} (*.json)"),
+                       "exe": (T("Choose program"), f"{T('Program')} (*.exe)" if sys.platform == "win32" else "")}  # fmt: skip
+            title, flt = filters.get(kind, (T("Choose file"), ""))
+            path, _ = QFileDialog.getOpenFileName(self, title, start, (flt + ";;" if flt else "") + f"{T('All files')} (*)")
+        if not path:
+            return
+        path = str(Path(path))  # with the separators of this system
+        if kind_of(o.opts[d]) == "list":
+            V[d].append(path)
+            self.update_exports()
+        else:
+            o.set_value(d, path)
+        self.render(d)
+        if d in ("source", "target"):
+            self.probe(d)
+            self.video_changed(d)
+        if d == "target":
+            self._project_path()
+        if d == "analysis":
+            V["analysis"]["on"] = True
+            self.render(d)
+            self.check_analysis()
+        self.refresh()
+
+    # --- the saved analysis
+    def check_analysis(self) -> None:
+        from ..launcher.server import find_analysis
+
+        V, o = self.opts.V, self.opts
+        o.has_analysis, self.analysis_info = False, None
+        if V.get("target"):
+            try:
+                j = find_analysis(o.analysis_path(), V.get("target") or "", V.get("source") or "")
+                o.has_analysis, self.analysis_info = bool(j.get("ok")), j
+            except Exception:  # noqa: BLE001
+                pass
+        name = file_name(V.get("target") or "")
+        a = self.analysis_info or {}
+        if not V.get("target"):
+            text = T("Choose the two versions")
+        elif o.has_analysis:
+            text = (T("{0} · analysis saved {1} (source: {2})", name, a.get("date"), a.get("source")) if a.get("source")
+                    else T("{0} · analysis saved {1}", name, a.get("date")))  # fmt: skip
+        else:
+            text = T("{0} · not analysed yet", name)
+        self.subtitle.setText(text)
+        self.refresh()
+
+    # --- buttons, command, saving
+    def refresh(self) -> None:
+        o = self.opts
+        for r in self.all_rows():
+            r.set_off(not o.is_active(r.d))
+        exp, ana = o.build("export"), o.build("analyse")
+        n = len(o.selected_exports())
+        if n == 0:
+            text = T("Choose what to export")
+        elif o.has_analysis:
+            text = T("Export 1 item" if n == 1 else "Export {0} items", n)
+        else:
+            text = T("Analyse and export 1 item" if n == 1 else "Analyse and export {0} items", n)
+        self.export_btn.setText(text)
+        self.export_btn.setEnabled(not exp[1])
+        self.analyse_btn.setText(T("Analyse again" if o.has_analysis else "Analyse"))
+        self.analyse_btn.setEnabled(not ana[1])
+        self.edit_btn.setEnabled(o.has_analysis)
+        args, errors = exp if n else ana
+        self.command = " ".join(q(x) for x in [self.python, self.program] + args)
+        self.errors = " · ".join(errors)
+        self.log_btn.setText(T("Log") + (" ●" if self.errors else ""))
+        self.adv_btn.setText(T("Settings") + (" ●" if o.advanced_changed() else ""))
+        if self.log_dlg is not None:
+            self.log_dlg.cmd.setPlainText(self.command)
+            self.log_dlg.errors.setText(self.errors)
+        self.save_timer.start()
+
+    def save(self) -> None:
+        self.settings.setValue("options", json.dumps(self.opts.V))
+
+    def launch(self, mode: str) -> None:
+        args, errors = self.opts.build(mode)
+        if errors:
+            self.toast(" · ".join(errors), 5000)
+            return
+        self.toast(T("Running the program comes in the next step: the command is in the log."), 5000)
+        self.open_log()
+
+    def open_editor(self) -> None:
+        from ..launcher.server import analysis_model
+        from .editor import EditorWindow
+
+        if self.editor is not None and self.editor.isVisible():
+            self.editor.raise_()
+            self.editor.activateWindow()
+            return
+        V = self.opts.V
+        data = analysis_model(self.opts.analysis_path(), V.get("target") or "", V.get("source") or "")
+        if not data.get("ok"):
+            self.toast(T("There is no analysis for these videos yet."), 5000)
+            return
+        w = EditorWindow(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")))
+        w.setAttribute(Qt.WA_DeleteOnClose)
+        w.saved.connect(self.check_analysis)
+        w.destroyed.connect(lambda *_: setattr(self, "editor", None))
+        self.editor = w
+        w.show()
+
+    def options_window(self, d: str) -> None:
+        e = next(x for x in EXPORTS if x["d"] == d)
+        if self.options_dlg is not None:
+            self.options_dlg.close()
+        self.options_dlg = OptionsDialog(self, e)
+        self.options_dlg.show()
+
+    def open_advanced(self) -> None:
+        if self.advanced_dlg is None:
+            self.advanced_dlg = AdvancedDialog(self)
+        else:
+            self.advanced_dlg.render()
+        self.advanced_dlg.show()
+        self.advanced_dlg.raise_()
+
+    def open_log(self) -> None:
+        if self.log_dlg is None:
+            self.log_dlg = LogDialog(self)
+        self.log_dlg.cmd.setPlainText(self.command)
+        self.log_dlg.errors.setText(self.errors)
+        self.log_dlg.show()
+        self.log_dlg.raise_()
+
+    def set_language(self, code: str) -> None:
+        """The language: the window is made again with the texts (and the help of the options) in it."""
+        if code == i18n.language():
+            return
+        self.save()
+        self.settings.setValue("lang", code)
+        i18n.set_language(code)
+        w = AnalysisView(read_options(code), self.program, self.python)
+        w.setGeometry(self.geometry())
+        if self.isMaximized():
+            w.showMaximized()
+        else:
+            w.show()
+        self.close()
+
+    def toast(self, text: str, ms: int = 2500) -> None:
+        t = self.toast_label
+        t.setText(text)
+        t.adjustSize()
+        t.move((self.width() - t.width()) // 2, self.height() - t.height() - 30)
+        t.show()
+        t.raise_()
+        self.toast_timer.start(ms)
+
+    def closeEvent(self, e) -> None:
+        self.save()
+        for dlg in (self.options_dlg, self.advanced_dlg, self.log_dlg):
+            if dlg is not None:
+                dlg.close()
+        super().closeEvent(e)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m shotsync.ui.analysis")
+    ap.add_argument("--lang", default="")
+    a = ap.parse_args(argv)
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    theme.apply(app)
+    lang = a.lang or str(QSettings("ShotSync", "ShotSync").value("lang", "en"))
+    i18n.set_language(lang)
+    from ..launcher.server import PACKAGE_DIR, console_python
+
+    w = AnalysisView(read_options(lang), str(PACKAGE_DIR), console_python())
+    screen = app.primaryScreen().availableGeometry()
+    w.resize(min(1500, screen.width() - 40), min(950, screen.height() - 40))
+    w.move(screen.center() - w.rect().center())
+    w.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

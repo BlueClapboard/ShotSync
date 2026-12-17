@@ -507,5 +507,10 @@
  "▶ Run": "▶ Ejecutar",
  "Edit (new)": "Editar (nuevo)",
  "Opens the new editor, made in Qt, in a window of its own (test version: the other editor stays)": "Abre el editor nuevo, hecho en Qt, en su propia ventana (versión de prueba: el otro editor sigue)",
- "The changes of the other editor are not saved: the new editor opens the saved analysis.": "Los cambios del otro editor no están guardados: el editor nuevo abre el análisis guardado."
+ "The changes of the other editor are not saved: the new editor opens the saved analysis.": "Los cambios del otro editor no están guardados: el editor nuevo abre el análisis guardado.",
+ "Log": "Registro",
+ "Settings": "Ajustes",
+ "Running the program comes in the next step: the command is in the log.": "Ejecutar el programa llega en el siguiente paso: el comando está en el registro.",
+ "The sync bar comes in the next step.": "La barra de sincronía llega en el siguiente paso.",
+ "The points to review come in the next step.": "Los puntos a revisar llegan en el siguiente paso."
 }
