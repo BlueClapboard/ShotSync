@@ -31,7 +31,7 @@ class EditorPlayback:
         """The analysis as the player plays it, with the edits of the model ."""
         M = self.model.model
         return {**self.analysis, "segments": M["segments"], "audio": M["audio"], "gap_gains": M["gap_gains"],
-                "blank_ranges": M["blanks"]}  # fmt: skip
+                "blank_ranges": M["blanks"], "target_levels": self.target_levels() if hasattr(self, "levels") else []}  # fmt: skip
 
     def _new_player(self, t: float, playing: bool = False) -> None:
         from ...playback.viewer import EditorPlayer
@@ -92,6 +92,7 @@ class EditorPlayback:
         self._pace()
 
     def _edited(self) -> None:
+        self._levels_schedule()
         self._buttons()
         self._info()
         self.rebuild.start()

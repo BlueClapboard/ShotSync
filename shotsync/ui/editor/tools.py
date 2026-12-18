@@ -89,7 +89,7 @@ class EditorTools:
                 elif it.track == "audio":
                     add("Put the source audio here", "", lambda: self._op("fill"), not locked)
                     add("Leave in silence", "Supr", lambda: self._op("remove"), not locked)
-                    add("Gain…", "G", lambda: self._focus("gain"), not locked)
+                    add("Audio gain…", "G", self.gain_dialog, not locked)
                     menu.addSeparator()
                 add("Close the gap", "Mayús+Supr", lambda: self._done(m.ripple_delete()), not locked)
                 add("Zoom to the gap", "F", tl.zoom_to_selection)
@@ -143,7 +143,11 @@ class EditorTools:
         elif s.kind == "gap":
             what = ("Silence here" if s.blank else "Target audio here") if s.track == "audio" else "No synced picture here"
             gg = m.gap_gain(s) if s.track == "audio" and not s.blank else 0
-            text = f"{T(what)} · {tc(s.a, fps)} – {tc(s.b, fps)} · {s.b - s.a:.2f} s" + (f" · {T('level over the automatic one')} {gg:+g} dB" if gg else "")
+            text = f"{T(what)} · {tc(s.a, fps)} – {tc(s.b, fps)} · {s.b - s.a:.2f} s"
+            if s.track == "audio" and not s.blank and self.level_ref:
+                text += " · " + self._level_text(s)
+            elif gg:
+                text += f" · {T('level over the automatic one')} {gg:+g} dB"
         elif s.kind == "xfade":
             b = m.xfade_of(s)
             text = (f"{T('Crossfade')} · {tc(b['t0'], fps)} · {b['ms']:g} ms"
@@ -334,6 +338,8 @@ class EditorTools:
             hint("Silence: nothing plays here.")
         elif s.kind == "gap" and s.track == "audio":
             gain_controls("Level over the automatic one", m.gap_gain(s))
+            if self.level_ref:
+                label(self._level_text(s))
             group()
             btn(T("Use the source audio"), lambda: self._op("fill"), "Fills this range with the source audio, at the offset of the nearest clip")
             btn(T("Silence"), lambda: self._op("remove"), "Leaves this range silent: no target audio (Delete)")
@@ -394,6 +400,49 @@ class EditorTools:
             box.setFocus()
             box.selectAll()
 
+    def _level_text(self, s) -> str:
+        """The level of a target audio range: the automatic one, the one set here and the total."""
+        lv = self.level_of(s.a, s.b)
+        if lv is None:
+            return T("level: calculating…")
+        auto = lv["total"] - lv["user"]
+        return T("automatic {0} dB · set here {1} dB · total {2} dB", f"{auto:+.1f}", f"{lv['user']:+.1f}", f"{lv['total']:+.1f}")
+
+    def _gap_gain_dialog(self, gap) -> None:
+        """The Audio gain window for a target audio range: its whole level (the automatic one and the one set
+        here); what is changed goes to the one set here."""
+        from ...playback.preview import GainDialog
+
+        m = self.model
+        if not self.level_ref:  # (an analysis from before the levels were measured: only the level set here)
+            self._focus("gain")
+            return
+        lv = self.level_of(gap.a, gap.b)
+        if lv is None:
+            self._message(T("The level of this range is still being calculated: try again in a moment."))
+            return
+        auto = lv["total"] - lv["user"]
+        text = {"title": T("Audio gain"), "set": T("Set gain to:"), "adjust": T("Adjust gain by:"),
+                "max": T("Normalize max peak to:"), "all": T("Normalize all peaks to:"), "peak": T("Peak amplitude:"),
+                "calc": T("Calculating…"), "ok": T("OK"), "cancel": T("Cancel"), "silence": T("silence"),
+                "nopeak": T("could not be measured"), "comma": i18n.language() == "es"}  # fmt: skip
+        a, b = gap.a, gap.b
+
+        def done(r):
+            if r.get("cancel") or not r.get("gains"):
+                return
+            s = m.sel
+            if not s or s.kind != "gap" or abs(s.a - a) > 1e-6 or abs(s.b - b) > 1e-6:
+                self._message(T("The clips changed meanwhile: nothing was done."))
+                return
+            self._done(m.op("gainset", float(r["gains"][0]) - auto))
+
+        dlg = GainDialog(self, {"id": 1, "gains": [lv["total"]], "ranges": [[a, b]], "owner": [0], "source": self.target,
+                                "target": self.target, "text": text}, done)  # fmt: skip
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.exec()
+        self._after()
+
     def gain_dialog(self) -> None:
         """The Audio gain window (as in Premiere) for the selected source clips."""
         from ...playback.preview import GainDialog
@@ -405,7 +454,7 @@ class EditorTools:
         clips = [q for q in m.sel_list() if q.kind == "clip"]
         if not clips:
             if m.sel and m.sel.kind == "gap" and m.sel.track == "audio" and not m.sel.blank:
-                self._focus("gain")
+                self._gap_gain_dialog(m.sel)
             return
         firsts = [q.obj for q in clips]
         groups = [m.group(f) for f in firsts]

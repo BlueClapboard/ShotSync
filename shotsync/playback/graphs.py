@@ -12,6 +12,7 @@ to the quietest point, crossfades): it is for checking the sync, not the final s
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -124,9 +125,15 @@ def _blocks(d: dict, total: float) -> list:
             if x[1] - p > 1e-6:
                 split.append([p, x[1], None, 0.0, None, None, None, None, False])
         out = split
+    levels = d.get("target_levels") or []  # (the editor: the whole level of a range, as the export's)
+    base = 20 * math.log10(max(float(d.get("target_gain") or 1.0), 1e-6))
     for x in out:  # the editor's corrections of the target audio ranges
         if x[2] is None and not x[8]:
-            x[3] = sum(float(e["gain_db"]) for e in d.get("gap_gains", []) if x[0] <= float(e["t"]) < x[1])
+            lv = next((v for a, b, v in levels if abs(a - x[0]) < 1e-3 and abs(b - x[1]) < 1e-3), None)
+            if lv is not None:  # (over target_gain, which the player applies to all the target audio)
+                x[3] = float(lv) - base
+            else:
+                x[3] = sum(float(e["gain_db"]) for e in d.get("gap_gains", []) if x[0] <= float(e["t"]) < x[1])
     return out
 
 

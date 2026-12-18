@@ -1,0 +1,88 @@
+"""The editor's level of the target audio where it fills a range without source audio: the same calculation as
+the export (audio/target_level), in the background, so that what is shown and played is what is exported."""
+
+from __future__ import annotations
+
+import threading
+
+from PySide6.QtCore import QTimer
+
+
+class EditorLevels:
+    def _levels_setup(self) -> None:
+        self.level_ref = self.analysis.get("loudness") or None  # (None: an analysis from before it)
+        self.levels = {}  # what the level of a range depends on -> its parts (target_level.range_level)
+        self._level_reader = None
+        self._level_gen = 0
+        self._level_timer = QTimer(self)
+        self._level_timer.setSingleShot(True)
+        self._level_timer.setInterval(400)
+        self._level_timer.timeout.connect(self._levels_run)
+        self._levels_ready.connect(self._levels_done)
+        if self.level_ref:
+            self._level_timer.start()
+
+    def _levels_schedule(self) -> None:
+        if self.level_ref:
+            self._level_timer.start()
+
+    @staticmethod
+    def _level_key(r) -> tuple:
+        a, b, left, right, user, edge = r
+        rnd = (lambda c: tuple(round(float(v), 6) for v in c) if c else None)  # noqa: E731
+        return (round(a, 6), round(b, 6), rnd(left), rnd(right), round(user, 3), bool(edge))
+
+    def _levels_run(self) -> None:
+        """The ranges whose level is not known yet, measured one after the other in the background."""
+        todo = [r for r in self.model.target_ranges() if self._level_key(r) not in self.levels]
+        if not todo:
+            return
+        pos, s = self.model.pos, self.model.sel  # (first the one selected, then the nearest to the playhead)
+        todo.sort(key=lambda r: (not (s and s.kind == "gap" and abs(s.a - r[0]) < 1e-6), min(abs(r[0] - pos), abs(r[1] - pos))))
+        self._level_gen += 1
+        gen, ref = self._level_gen, self.level_ref
+        options = self.analysis.get("options", {})
+        speed = float(self.analysis.get("audio_speed") or self.analysis.get("speed") or 1.0)
+
+        def run():
+            from ...audio.target_level import Reader, range_level
+
+            try:
+                if self._level_reader is None:
+                    self._level_reader = Reader(self.source, options.get("source_track") or 0, self.target,
+                                                options.get("target_track") or 0, speed, self.keep_pitch)  # fmt: skip
+                rd = self._level_reader
+                for n, r in enumerate(todo):
+                    if gen != self._level_gen:
+                        return
+                    a, b, left, right, user, edge = r
+                    self.levels[self._level_key(r)] = range_level(rd, a, b, left, right, ref, user, edge)
+                    if n % 4 == 3:
+                        self._levels_ready.emit()
+            except Exception:  # noqa: BLE001 (not measured: shown as before)
+                pass
+            self._levels_ready.emit()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _levels_done(self) -> None:
+        self._info()
+        if hasattr(self, "rebuild"):
+            self.rebuild.start()  # (the player plays the levels found)
+
+    def level_of(self, a: float, b: float):
+        """The level of the target audio range [a, b) as it is now: its parts, or None (not known yet, or an
+        analysis from before the levels were measured)."""
+        for r in self.model.target_ranges():
+            if abs(r[0] - a) < 1e-6 and abs(r[1] - b) < 1e-6:
+                return self.levels.get(self._level_key(r))
+        return None
+
+    def target_levels(self) -> list:
+        """[start, end, total dB] of each range whose level is known (for the player)."""
+        out = []
+        for r in self.model.target_ranges():
+            lv = self.levels.get(self._level_key(r))
+            if lv:
+                out.append([r[0], r[1], lv["total"]])
+        return out

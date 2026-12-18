@@ -468,6 +468,17 @@ def run() -> None:
             differences=events.differences_payload(diffs, target.fps),
         )
         events.emit("audio", final=True, ranges=events.audio_payload(segs))
+        state.run.loudness = None
+        if analyse_audio:  # the overall reference of the level of the target audio (export and editor use it)
+            from .audio.target_level import measure_reference
+
+            try:
+                state.run.loudness = measure_reference(segs, args, audio_speed)
+            except (subprocess.CalledProcessError, OSError, ValueError) as e:
+                log.info(_t("  the loudness of the audio could not be measured ({0})").format(e))
+            if state.run.loudness:
+                log.info(_t("  target audio level: {0:+.1f} dB so that its overall loudness matches the source audio")
+                         .format(state.run.loudness["gain_db"]))  # fmt: skip
         saved = save_analysis(
             args,
             source,
@@ -860,6 +871,8 @@ def run() -> None:
                     )
                 )
             g_project = target_gain
+            if state.run.target_gain_db is None and state.run.loudness:  # (measured in the analysis)
+                state.run.target_gain_db = float(state.run.loudness["gain_db"])
             total_seconds = len(target) / target.fps
             has_unmatched = sum(g.end - g.start for g in segs) < total_seconds - 0.05
             if state.run.target_gain_db is None and has_unmatched and not args.silent_gaps and analyse_audio:

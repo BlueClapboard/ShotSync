@@ -550,5 +550,8 @@
  "Audio with no picture": "Audio sin imagen",
  "Source audio with no matching picture, placed here because its waveform matches the target's ({0}). Listen to it": "Audio del origen sin imagen correspondiente, colocado aquí porque su forma de onda coincide con la del destino ({0}). Escúchalo",
  "Pitch of the source audio when its speed is changed (the same option as in the main window and the export)": "Tono del audio del origen cuando se cambia su velocidad (la misma opción que en la ventana principal y en la exportación)",
- "By default the saved analysis of this pair of videos is used. Choose another file here to use a different one (for example, if you replaced the source video with another copy)": "Por defecto se usa el análisis guardado de esta pareja de vídeos. Elige aquí otro fichero para usar uno distinto (por ejemplo, si cambiaste el vídeo de origen por otra copia)"
+ "By default the saved analysis of this pair of videos is used. Choose another file here to use a different one (for example, if you replaced the source video with another copy)": "Por defecto se usa el análisis guardado de esta pareja de vídeos. Elige aquí otro fichero para usar uno distinto (por ejemplo, si cambiaste el vídeo de origen por otra copia)",
+ "level: calculating…": "nivel: calculando…",
+ "automatic {0} dB · set here {1} dB · total {2} dB": "automático {0} dB · ajuste aquí {1} dB · total {2} dB",
+ "The level of this range is still being calculated: try again in a moment.": "El nivel de este tramo todavía se está calculando: vuelve a probar en un momento."
 }

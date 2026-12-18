@@ -151,6 +151,7 @@ def save_analysis(
         audio_speed=audio_speed,
         ratio=ratio,
         target_gain=target_gain,
+        loudness=state.run.loudness,
         audio_analysed=bool(analyse_audio),
         segments=[
             dict(
@@ -290,6 +291,7 @@ def load_analysis(path: Path, args: argparse.Namespace):
         for x in d.get("audio", []) for m in x.get("markers", [])
     ]  # fmt: skip
     state.run.gap_gains[:] = d.get("gap_gains", [])
+    state.run.loudness = d.get("loudness") or None
     state.run.blank_ranges[:] = [[float(a), float(b)] for a, b in d.get("blank_ranges", [])]
     log.info(
         _t("  source {0:.3f} fps, target {1:.3f} fps; {2} video segments, {3} audio clips").format(

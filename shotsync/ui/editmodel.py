@@ -616,6 +616,26 @@ class EditModel:
 
     # --- levels and fades --------------------------------------------------------------------------------
 
+    def target_ranges(self) -> list:
+        """The ranges where the target audio plays (not left silent), with what their level depends on, as the
+        export takes it (audio/target_level.range_level): (a, b, left clip, right clip, level set here, at the
+        start or end of the film). A clip: (start, end, A, gain dB) of the piece of source audio right next to
+        the range, or None."""
+        frags = self.model["audio"]
+
+        def side(g):
+            return (g["start"], g["end"], g["A"], float(g.get("gain_db") or 0.0)) if g else None
+
+        out = []
+        for a, b, blank in self.d["a1gaps"]:
+            if blank:
+                continue
+            left = next((g for g in frags if abs(g["end"] - a) < 1e-6), None)
+            right = next((g for g in frags if abs(g["start"] - b) < 1e-6), None)
+            user = sum(float(e["gain_db"]) for e in self.model["gap_gains"] if a <= e["t"] < b)
+            out.append((a, b, side(left), side(right), user, a <= 1e-6 or b >= self.duration - 1e-6))
+        return out
+
     def gap_gain(self, gap: Item) -> float:
         return sum(float(e["gain_db"]) for e in self.model["gap_gains"] if gap.a <= e["t"] < gap.b)
 

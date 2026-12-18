@@ -422,7 +422,11 @@ def build_audio(
         # above the source audio.
         g_overall = 20 * np.log10(max(target_gain, 1e-6))
         ceiling = None
-        if cover_gaps:
+        ref = state.run.loudness  # (measured in the analysis: the level of each range is target_level's)
+        if cover_gaps and ref:
+            g_overall = float(ref["gain_db"])
+            state.run.target_gain_db = g_overall
+        if cover_gaps and not ref:  # (an analysis from before: measured here, as then)
             l_src_t, l_dst_t, short_t = [], [], []
             n_common = sum(b[1] - b[0] for b in blocks if b[2] is not None)
             done = 0
@@ -480,11 +484,31 @@ def build_audio(
         report_rows = []
         n_gaps = sum(1 for i, b in enumerate(blocks) if b[2] is None and not blank[i])
         done_list = 0
+        reader = None
+        if cover_gaps and ref and n_gaps:
+            from .target_level import Reader, range_level
+
+            reader = Reader(args.source, args.source_track, args.target, args.target_track, speed_factor,
+                            args.pitch == "keep")  # fmt: skip
         for i, (start, end, A) in enumerate(blocks):
             if A is not None or not cover_gaps or blank[i]:
                 continue
             progress_bar(_t("matching the loudness of the target audio"), done_list, n_gaps)
             done_list += 1
+            if reader is not None:  # (the same calculation as the editor's)
+
+                def side(j):
+                    if not 0 <= j < len(blocks) or blocks[j][2] is None:
+                        return None
+                    c = clip_of[j]
+                    return (blocks[j][0] / sr, blocks[j][1] / sr, blocks[j][2],
+                            float(getattr(c, "gain_db", 0.0) or 0.0) if c is not None else 0.0)  # fmt: skip
+
+                lv = range_level(reader, start / sr, end / sr, side(i - 1), side(i + 1), ref,
+                                 gap_override(start, end), i == 0 or i == len(blocks) - 1)  # fmt: skip
+                settings[i] = 10 ** (lv["total"] / 20)
+                report_rows.append((start / sr, end / sr, lv["total"], lv["ceiling"] < 0 or lv["clip"] < 0))
+                continue
             src_mc, dst_mc = [], []
             for j, side in ((i - 1, "left"), (i + 1, "right")):
                 if not 0 <= j < len(blocks) or blocks[j][2] is None:
@@ -543,7 +567,7 @@ def build_audio(
         lowered = []
         for i, (start, end, A) in enumerate(blocks):
             g = settings.get(i, 1.0) if A is None else gains[i]
-            if g <= 1.0 or blank[i]:
+            if g <= 1.0 or blank[i] or (A is None and reader is not None):  # (target_level already did it)
                 continue
             peak = 0.0
             for t0 in range(start, end, 60 * sr):

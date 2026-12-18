@@ -23,12 +23,13 @@ from ..i18n import T
 from ..timeline import Timeline
 from ..widgets import FlowLayout, Toast
 from .layout import EditorLayout
+from .levels import EditorLevels
 from .playing import EditorPlayback
 from .tools import EditorTools
 from .widgets import MODES, TOOLS_STYLE, Viewer
 
 
-class EditorScreen(EditorLayout, EditorPlayback, EditorTools, QWidget):
+class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWidget):
     """The editor as a screen of the program window: the analysis view shows it in place of itself and comes
     back with "← Back" or Esc."""
 
@@ -36,6 +37,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, QWidget):
     back = Signal()  # "← Back" / Esc, once the changes not saved were saved or discarded
     pitch_changed = Signal(bool)  # the pitch changed in its list: the main window keeps the choice
     _match_ready = Signal()
+    _levels_ready = Signal()  # (from the background: more levels of the target audio known)
 
     def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False):
         super().__init__()
@@ -123,6 +125,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, QWidget):
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)  # (a normal timer of Windows wakes every ~15.6 ms: uneven frames)
         self.timer.timeout.connect(self._advance)
+        self._levels_setup()
         self._new_player(0.0)
         self._times()
         self._info()  # (the hint of the toolbar, the buttons)
