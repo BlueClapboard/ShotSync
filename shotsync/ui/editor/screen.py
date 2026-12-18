@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import icons, theme
+from .. import icons, prefs, theme
 from ..editmodel import EditModel
 from ..i18n import T
 from ..timeline import Timeline
@@ -25,7 +25,7 @@ from ..widgets import FlowLayout, Toast
 from .layout import EditorLayout
 from .playing import EditorPlayback
 from .tools import EditorTools
-from .widgets import TOOLS_STYLE, Viewer
+from .widgets import MODES, TOOLS_STYLE, Viewer
 
 
 class EditorScreen(EditorLayout, EditorPlayback, EditorTools, QWidget):
@@ -44,7 +44,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, QWidget):
         self.analysis = json.loads(Path(data["raw"]["path"]).read_text(encoding="utf-8"))
         self.model = EditModel(data["raw"], data["fps"], data["duration"])
         self.source, self.target = data["source_path"], data["target_path"]
-        self.mode, self.alpha = "side", 0.5
+        self.mode, self.alpha = self._saved_view()
         self.rev_timer = None  # J: backwards, the picture every 100 ms
         self.src_state = None  # (source time, inside a segment) of the frame shown
         self.loop = False  # playing from in to out again and again (Ctrl+Shift+Space)
@@ -172,6 +172,18 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, QWidget):
 
 
     # --- saving ------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _saved_view() -> tuple:
+        """How the pictures were shown the last time (picture in picture the first time), and the opacity of
+        Overlaid."""
+        st = prefs.settings()
+        mode = str(st.value("editor/mode", "pip"))
+        try:
+            alpha = min(1.0, max(0.0, float(st.value("editor/alpha", 0.5))))
+        except (TypeError, ValueError):
+            alpha = 0.5
+        return (mode if mode in dict(MODES) else "pip"), alpha
 
     def save(self) -> bool:
         from ..editing import save_edits

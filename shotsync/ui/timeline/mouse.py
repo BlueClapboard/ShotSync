@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 
 from ..editmodel import Item
 from ..i18n import T
@@ -119,7 +119,7 @@ class TimelineMouse:
             def clamp(v):
                 return max(-s0, min(m.duration - s1, v))
 
-            dt = clamp(m.snap_move(clamp(self.t(x) - self.t(d["x"])), spans, idx, self.snap, self.px_per_s()))
+            dt = clamp(m.snap_move(clamp(self.t(x) - d["tx"]), spans, idx, self.snap, self.px_per_s()))
             m.move(idx, dt)
             moved = (m.span(rows[0], idx[rows[0]][0])[0] - spans[0][0]) if rows else 0
             d["label"] = self._delta_text("picture" if "picture" in rows else "source", moved)
@@ -134,7 +134,7 @@ class TimelineMouse:
             d["label"] = kind + self._delta_text(row, now - d["t0"])
 
         def slip():
-            moved = m.slip(d["row"], d["i"], self.t(x) - self.t(d["x"]))
+            moved = m.slip(d["row"], d["i"], self.t(x) - d["tx"])
             d["label"] = self._delta_text(d["row"], moved, "Slip")
 
         def fade():
@@ -167,6 +167,11 @@ class TimelineMouse:
         return (T(what) + " " if what else "") + sign + v
 
     def mousePressEvent(self, e) -> None:
+        self._press(e)
+        if self.drag is not None and "tx" not in self.drag:  # (where it started, in time: the view may move)
+            self.drag["tx"] = self.t(self.drag["x"])
+
+    def _press(self, e) -> None:
         x, y = e.position().x(), e.position().y()
         if e.button() != Qt.LeftButton:
             return
@@ -218,11 +223,68 @@ class TimelineMouse:
         else:
             self.drag = {"x": x, "a": self.a, "moved": False}
 
+    # --- the view moves by itself while something is dragged to the left or right edge (as in Premiere): the
+    # further the mouse goes past the edge, the faster; it stops when the mouse comes back or lets go
+
+    EDGE = 16  # px from the edge of the tracks where it starts
+    EDGE_TICK = 30  # ms between two steps
+
+    def _edge_dragging(self) -> bool:
+        """Something whose place follows the mouse is being dragged (the playhead, a clip or an edge, a fade, a
+        marker, the selection box): not the hand or zoom tools, which move the view themselves."""
+        if self._scrub:
+            return True
+        d = self.drag
+        return bool(d and d.get("moved") and (d.get("kind") or d.get("box") or d.get("marker") is not None
+                                              or d.get("cmark") is not None))  # fmt: skip
+
+    def _edge_overshoot(self, x: float) -> float:
+        """How far past the edge zone the mouse is: negative on the left, positive on the right, 0 inside."""
+        left, right = LABEL + self.EDGE, LABEL + self.track_width() - self.EDGE
+        return x - left if x < left else x - right if x > right else 0.0
+
+    def _edge_check(self, x: float) -> None:
+        timer = getattr(self, "_edge_timer", None)
+        if self._edge_dragging() and self._edge_overshoot(x):
+            if timer is None:
+                timer = self._edge_timer = QTimer(self)
+                timer.setInterval(self.EDGE_TICK)
+                timer.timeout.connect(self._edge_step)
+            if not timer.isActive():
+                timer.start()
+        elif timer is not None:
+            timer.stop()
+
+    def _edge_step(self) -> None:
+        if not self._edge_dragging() or self.mouse is None:
+            self._edge_timer.stop()
+            return
+        x, y = self.mouse
+        over = self._edge_overshoot(x)
+        if not over:
+            self._edge_timer.stop()
+            return
+        px = math.copysign(min(40.0, 2.0 + abs(over) * 0.3), over)  # (pixels of the view per step)
+        dt = px / self.track_width() * (self.b - self.a)
+        # not past the start or the end of the film (there is nothing to drag to there)
+        dt = min(dt, self.m.duration - self.b) if dt > 0 else max(dt, -self.a)
+        if abs(dt) < 1e-9:
+            return
+        self.pan(dt)
+        self._follow_mouse(x, y, self._edge_mods)
+
     def mouseMoveEvent(self, e) -> None:
         x, y = e.position().x(), e.position().y()
         self.mouse = (x, y)
-        if self._scrub:
-            self._seek_to(x, throttle=True)
+        self._edge_mods = e.modifiers()
+        self._follow_mouse(x, y, e.modifiers())
+        self._edge_check(x)
+
+    def _follow_mouse(self, x: float, y: float, mods) -> None:
+        """What the mouse at (x, y) does: the playhead or what is dragged follows it, or the hover (the view may
+        have moved under the mouse: _edge_step calls it again with the same place)."""
+        if self._scrub:  # (the playhead stays on the visible tracks: the view moves at the edges)
+            self._seek_to(min(max(x, LABEL), LABEL + self.track_width()), throttle=True)
             return
         d = self.drag
         if d:
@@ -243,7 +305,7 @@ class TimelineMouse:
             elif d.get("box"):
                 if d["moved"]:
                     d["x1"], d["y1"] = x, y
-                    got = self._box_items(d["x"], d["y"], x, y)
+                    got = self._box_items(self.x(d["tx"]), d["y"], x, y)
                     items = list(d["start"]) if d["add"] else []
                     for it in got:
                         if not any(q.same(it) for q in items):
@@ -252,7 +314,7 @@ class TimelineMouse:
                     self.selection_changed.emit()
             elif d.get("kind"):
                 if d["moved"]:
-                    self._drag_to(d, x, bool(e.modifiers() & Qt.ControlModifier))
+                    self._drag_to(d, x, bool(mods & Qt.ControlModifier))
             elif d["moved"]:  # an empty place with the other tools: the view moves
                 span = self.b - self.a
                 self.a = self.view_a(d["a"] - (x - d["x"]) / self.track_width() * span, span)
@@ -281,6 +343,8 @@ class TimelineMouse:
 
     def mouseReleaseEvent(self, e) -> None:
         x, y = e.position().x(), e.position().y()
+        if getattr(self, "_edge_timer", None) is not None:
+            self._edge_timer.stop()
         if self._scrub:
             self._scrub = False
             self.seek.emit(self.m.pos)  # the exact picture where the mouse let go

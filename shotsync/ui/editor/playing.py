@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QTimer
 
-from .. import i18n, theme
+from .. import i18n, prefs, theme
 from ..i18n import T
 from ..timeline import tc
 
@@ -211,6 +211,7 @@ class EditorPlayback:
 
     def _set_mode(self, mode: str) -> None:
         self.mode = mode
+        prefs.settings().setValue("editor/mode", mode)  # (the next time the editor opens, this view)
         self.modes.choose(mode)
         self.alpha_box.setVisible(mode == "overlay")
         if self.player:
@@ -219,5 +220,6 @@ class EditorPlayback:
 
     def _set_alpha(self, a: float) -> None:
         self.alpha = a
+        prefs.settings().setValue("editor/alpha", a)
         if self.player:
             self.player.set_view(self.mode, self.alpha)

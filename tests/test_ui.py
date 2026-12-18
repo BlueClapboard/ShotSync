@@ -169,6 +169,7 @@ def editor(window):
 
 def test_editor_shows_both_videos(editor):
     pic = editor.player.picture
+    assert editor.mode == "pip" and pic.mode == "pip"  # (the view of the pictures the first time)
     wait_for(lambda: pic.source is not None, what="the source frame")
     assert pic.target.width() == 1280 and not pic.target.isNull()
 
@@ -190,6 +191,39 @@ def test_dragging_the_playhead_moves_the_pictures(editor):
     assert x0 > LABEL
     assert editor.model.pos == pytest.approx(8.0, abs=0.2)
     wait_for(lambda: pic.target.cacheKey() != first, what="a new frame after dragging")
+
+
+def test_dragging_past_the_edge_moves_the_view(editor):
+    """Dragging the playhead past the right edge: the view moves by itself and the playhead stays at the edge;
+    back inside, it stops."""
+    from shotsync.ui.timeline import LABEL, RULER
+
+    tl = editor.timeline
+    tl.zoom(0.2, 1.0)  # (a short part of the film shown)
+    a0, b0 = tl.a, tl.b
+    y, right = RULER - 8, LABEL + tl.track_width()
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(round(tl.x((a0 + b0) / 2)), y))
+    QTest.mouseMove(tl, QPoint(round(right + 60), y))
+    QTest.qWait(600)
+    assert tl.a > a0 + 0.5 and editor.model.pos > b0  # (the view went on, the playhead past where it ended)
+    assert abs(tl.x(editor.model.pos) - right) < 0.05 * tl.track_width()  # (at the edge)
+    QTest.mouseMove(tl, QPoint(round(LABEL + tl.track_width() / 2), y))
+    a1 = tl.a
+    QTest.qWait(300)
+    assert tl.a == a1  # (inside again: it stopped)
+    QTest.mouseMove(tl, QPoint(round(right + 200), y))  # far past the edge, long enough to reach the end
+    wait_for(lambda: tl.b >= editor.model.duration - 1e-6, what="the end of the film")
+    QTest.qWait(200)
+    assert tl.b <= editor.model.duration + 1e-6  # (it stops at the end of the film)
+    assert tl.a <= editor.model.pos <= tl.b  # (and the playhead is seen)
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(round(LABEL + tl.track_width() / 2), y))
+    tl.fit()
+
+
+def test_the_view_of_the_pictures_is_remembered(editor):
+    editor._set_mode("wipe")
+    assert editor._saved_view()[0] == "wipe" and editor.player.picture.mode == "wipe"
+    editor._set_mode("pip")
 
 
 def test_edit_undo_and_save_in_the_analysis(editor, pair):

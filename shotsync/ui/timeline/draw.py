@@ -166,8 +166,9 @@ class TimelineDrawing:
             g.drawLine(QPointF(x, RULER), QPointF(x, rows["height"] - GAP))
             g.fillRect(QRectF(x - 1, r["y"] - 3, 2, r["h"] + 6), QColor("#ffffff"))
         if d and d.get("box") and d.get("moved") and d.get("x1") is not None:
-            x0, y0 = max(LABEL, min(d["x"], d["x1"])), min(d["y"], d["y1"])
-            w, h = abs(d["x1"] - d["x"]), abs(d["y1"] - d["y"])
+            xs = self.x(d["tx"]) if "tx" in d else d["x"]  # (where it started: the view may have moved)
+            x0, y0 = max(LABEL, min(xs, d["x1"])), min(d["y"], d["y1"])
+            w, h = abs(d["x1"] - xs), abs(d["y1"] - d["y"])
             g.fillRect(QRectF(x0, y0, w, h), rgba("rgba(45,140,235,.15)"))
             g.setPen(QPen(rgba("rgba(120,180,255,.9)"), 1))
             g.setBrush(Qt.NoBrush)
