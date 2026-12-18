@@ -288,13 +288,9 @@ class EditorTools:
         elif not res.get("ok"):
             text = T("Too short to measure the waveform" if res.get("error") == "short" else "The waveform cannot be measured (analyse again to keep the audio)")
         elif res.get("deviation") is None:
-            text = T("The waveform does not match clearly here ({0} of {1} windows above the noise)", res.get("windows"), res.get("measured"))
+            text = T("The waveform does not match clearly here")
         else:
-            dv = res["deviation"] * 1000
-            text = T("Waveform: deviation {0} ms · reliability {1} · {2} of {3} windows", f"{dv:+.1f}", f"{res['reliability']:.1f}",
-                     res["windows"], res["measured"])  # fmt: skip
-            if res["high"] - res["low"] > 0.02:
-                text += " · " + T("varies from {0} to {1} ms inside the clip", f"{res['low'] * 1000:+.0f}", f"{res['high'] * 1000:+.0f}")
+            text = T("Waveform: deviation {0} ms · reliability {1}", f"{res['deviation'] * 1000:+.1f}", f"{res['reliability']:.1f}")
         lab.setText(text)
         lab.show()
 

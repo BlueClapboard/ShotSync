@@ -366,7 +366,6 @@
  "The target's own subtitles always stay in the MKV.": "Los subtítulos del propio destino siempre se quedan en el MKV.",
  "The track is locked.": "La pista está bloqueada.",
  "The waveform cannot be measured (analyse again to keep the audio)": "No se puede medir la forma de onda (vuelve a analizar para guardar el audio)",
- "The waveform does not match clearly here ({0} of {1} windows above the noise)": "Aquí la forma de onda no coincide con claridad ({0} de {1} ventanas por encima del ruido)",
  "There is no analysis for these videos yet.": "Todavía no hay un análisis de estos vídeos.",
  "There is no source audio clip to take the offset from.": "No hay ningún clip de audio del origen del que tomar el desfase.",
  "There is no source picture in this part.": "En este tramo no hay imagen del origen.",
@@ -389,12 +388,10 @@
  "validated by the waveform": "validado por forma de onda",
  "Validated by the waveform": "Validado por forma de onda",
  "value": "valor",
- "varies from {0} to {1} ms inside the clip": "varía de {0} a {1} ms dentro del clip",
  "Video": "Vídeo",
  "Video not found: {0}": "No se encuentra el vídeo: {0}",
  "video path": "ruta del vídeo",
  "Videos and tracks": "Vídeos y pistas",
- "Waveform: deviation {0} ms · reliability {1} · {2} of {3} windows": "Forma de onda: desvío {0} ms · fiabilidad {1} · {2} de {3} ventanas",
  "WebM (VP8/VP9/AV1 only)": "WebM (solo VP8/VP9/AV1)",
  "What changes between the two pictures is light; what matches is black": "Lo que cambia entre las dos imágenes sale claro; lo que coincide sale negro",
  "Wheel: zoom · Shift+wheel: scroll · \\: show all · click the ruler: move the playhead": "Rueda: zoom · Mayús+rueda: desplazar · \\: ver todo · clic en la regla: mover el cabezal",
@@ -518,5 +515,7 @@
  "1 segment": "1 segmento",
  "1 audio clip": "1 clip de audio",
  "1 range with the target audio": "1 tramo con audio del destino",
- "Space: play / pause · ←/→: 1 frame · Shift+←/→: 1 s · ↑/↓: previous / next cut · Home/End · +/−: zoom · \\: show all · Ctrl+K: split at the playhead · V: selection · A: track select forward · B: ripple edit · C: razor · Y: slip · H: hand · Z: zoom · S: snap · Delete: delete · Alt+←/→: offset of the selection · M: marker · , / .: previous / next marker · 1–5: views · F: zoom to the selection · Tab: next item · J / K / L: back / stop / play (K+J, K+L: 1 frame) · I / O: in / out (Shift: go there; Ctrl+Shift+X: clear; Ctrl+Shift+Space: play them in a loop) · Q / W: ripple trim to the playhead · Shift+Delete: delete and close the gap · G: gain · Ctrl++ / Ctrl+−: gain ±1 dB · Shift or Ctrl + click: add to or take out of the selection · Ctrl+A: select all · Ctrl+Shift+A: select nothing · right button: menu · Ctrl+Z / Ctrl+Y: undo / redo · Ctrl+S: save · Esc: back": "Espacio: reproducir / parar · ←/→: 1 fotograma · Mayús+←/→: 1 s · ↑/↓: corte anterior / siguiente · Inicio/Fin · +/−: zoom · \\: ver todo · Ctrl+K: dividir en el cabezal · V: selección · A: selección de pista hacia delante · B: edición de rizo · C: cuchilla · Y: deslizar · H: mano · Z: zoom · S: ajustar · Supr: borrar · Alt+←/→: desfase de la selección · M: marcador · , / .: marcador anterior / siguiente · 1–5: vistas · F: zoom a la selección · Tab: tramo siguiente · J / K / L: atrás / parar / reproducir (K+J, K+L: 1 fotograma) · I / O: entrada / salida (Mayús: ir allí; Ctrl+Mayús+X: borrarlas; Ctrl+Mayús+Espacio: reproducirlas en bucle) · Q / W: recortar hasta el cabezal y correr · Mayús+Supr: borrar y cerrar el hueco · G: ganancia · Ctrl++ / Ctrl+−: ganancia ±1 dB · Mayús o Ctrl + clic: añadir a la selección o quitar de ella · Ctrl+A: seleccionar todo · Ctrl+Shift+A: no seleccionar nada · botón derecho: menú · Ctrl+Z / Ctrl+Y: deshacer / rehacer · Ctrl+S: guardar · Esc: volver"
+ "Space: play / pause · ←/→: 1 frame · Shift+←/→: 1 s · ↑/↓: previous / next cut · Home/End · +/−: zoom · \\: show all · Ctrl+K: split at the playhead · V: selection · A: track select forward · B: ripple edit · C: razor · Y: slip · H: hand · Z: zoom · S: snap · Delete: delete · Alt+←/→: offset of the selection · M: marker · , / .: previous / next marker · 1–5: views · F: zoom to the selection · Tab: next item · J / K / L: back / stop / play (K+J, K+L: 1 frame) · I / O: in / out (Shift: go there; Ctrl+Shift+X: clear; Ctrl+Shift+Space: play them in a loop) · Q / W: ripple trim to the playhead · Shift+Delete: delete and close the gap · G: gain · Ctrl++ / Ctrl+−: gain ±1 dB · Shift or Ctrl + click: add to or take out of the selection · Ctrl+A: select all · Ctrl+Shift+A: select nothing · right button: menu · Ctrl+Z / Ctrl+Y: undo / redo · Ctrl+S: save · Esc: back": "Espacio: reproducir / parar · ←/→: 1 fotograma · Mayús+←/→: 1 s · ↑/↓: corte anterior / siguiente · Inicio/Fin · +/−: zoom · \\: ver todo · Ctrl+K: dividir en el cabezal · V: selección · A: selección de pista hacia delante · B: edición de rizo · C: cuchilla · Y: deslizar · H: mano · Z: zoom · S: ajustar · Supr: borrar · Alt+←/→: desfase de la selección · M: marcador · , / .: marcador anterior / siguiente · 1–5: vistas · F: zoom a la selección · Tab: tramo siguiente · J / K / L: atrás / parar / reproducir (K+J, K+L: 1 fotograma) · I / O: entrada / salida (Mayús: ir allí; Ctrl+Mayús+X: borrarlas; Ctrl+Mayús+Espacio: reproducirlas en bucle) · Q / W: recortar hasta el cabezal y correr · Mayús+Supr: borrar y cerrar el hueco · G: ganancia · Ctrl++ / Ctrl+−: ganancia ±1 dB · Mayús o Ctrl + clic: añadir a la selección o quitar de ella · Ctrl+A: seleccionar todo · Ctrl+Shift+A: no seleccionar nada · botón derecho: menú · Ctrl+Z / Ctrl+Y: deshacer / rehacer · Ctrl+S: guardar · Esc: volver",
+ "The waveform does not match clearly here": "La forma de onda no coincide con claridad aquí",
+ "Waveform: deviation {0} ms · reliability {1}": "Forma de onda: desvío {0} ms · fiabilidad {1}"
 }
