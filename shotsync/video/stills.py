@@ -11,9 +11,10 @@ of starting an ffmpeg process for every picture:
   at once, and goes on from the frame shown while paused). (Decoding only
   the key frame was slower there, and gave a later frame: its key frames are not where the index says.)
 
-PyAV is optional (pip install av; Python 3.12 or later): without it, or if a video cannot be opened with it,
-reader() gives None and the editor reads its frames with an ffmpeg process as before. The Performance setting
-"hardware decoding" (resources.hw_decode) turns the graphics card off here too."""
+PyAV (the av package, Python 3.12 or later) is a dependency of the program: the windows refuse to open without
+it and say how to install it (missing()). If one video cannot be read with it (an unusual format), reader() gives
+None for that video and the editor reads its frames with an ffmpeg process. The Performance setting "hardware
+decoding" (resources.hw_decode) turns the graphics card off here too."""
 
 from __future__ import annotations
 
@@ -36,6 +37,17 @@ def available() -> bool:
     except Exception:  # noqa: BLE001 - not installed, or its libraries cannot load
         return False
     return True
+
+
+def missing() -> str | None:
+    """The command that installs PyAV in this Python if it is not there (for the message of the windows), or None.
+    (pythonw has no console: the command names the python next to it.)"""
+    if available():
+        return None
+    exe = sys.executable
+    if exe.lower().endswith("pythonw.exe"):
+        exe = exe[: -len("pythonw.exe")] + "python.exe"
+    return f'"{exe}" -m pip install av' if " " in exe else f"{exe} -m pip install av"
 
 
 def _device() -> str | None:

@@ -1248,6 +1248,10 @@ def main(argv=None) -> int:
     data = analysis_model(a.analysis, a.target, a.source)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     theme.apply(app)
+    from .analysis import pyav_ready
+
+    if not pyav_ready():
+        return 1
     if not data.get("ok"):
         print("There is no analysis for these videos yet.", file=sys.stderr)
         return 1

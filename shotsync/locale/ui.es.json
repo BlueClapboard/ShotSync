@@ -512,5 +512,7 @@
  "Settings": "Ajustes",
  "Running the program comes in the next step: the command is in the log.": "Ejecutar el programa llega en el siguiente paso: el comando está en el registro.",
  "The sync bar comes in the next step.": "La barra de sincronía llega en el siguiente paso.",
- "The points to review come in the next step.": "Los puntos a revisar llegan en el siguiente paso."
+ "The points to review come in the next step.": "Los puntos a revisar llegan en el siguiente paso.",
+ "ShotSync needs PyAV (the av package) to show and play the videos, and it is not installed in this Python.\n\nInstall it with:\n{0}\n\nand open ShotSync again.": "ShotSync necesita PyAV (el paquete av) para mostrar y reproducir los vídeos, y no está instalado en este Python.\n\nInstálalo con:\n{0}\n\ny vuelve a abrir ShotSync.",
+ "ShotSync needs PyAV (the av package), which needs Python 3.12 or later; this Python is {1}.\n\nInstall Python 3.12 or later, then: pip install -r requirements.txt": "ShotSync necesita PyAV (el paquete av), que necesita Python 3.12 o posterior; este Python es el {1}.\n\nInstala Python 3.12 o posterior y luego: pip install -r requirements.txt"
 }

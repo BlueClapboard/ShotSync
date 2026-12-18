@@ -75,14 +75,15 @@ The analysis is saved as `<target>.analysis.json`, so outputs can be generated l
 
 The portable versions need nothing else. To run the code directly instead:
 
-- Python 3.9 or later
+- Python 3.12 or later
 - ffmpeg and ffprobe in the `PATH`
 - MKVToolNix (`mkvmerge`) for the MKV output
 - Python packages: `pip install -r requirements.txt` (numpy, scipy, OpenCV and PySide6, the Qt library of
   the program window; on Linux, Qt needs the usual desktop libraries, already there in any desktop system)
-- PyAV (`av`, in `requirements.txt` for Python 3.12 or later): the editor keeps one decoder open per video,
-  on the graphics card when it can (Windows, macOS), so the pictures follow the playhead while it is dragged.
-  Without it, the editor reads each picture with an ffmpeg process (slower, more work for the processor).
+- PyAV (`av`, in `requirements.txt`): the editor and the preview keep one decoder open per video, on the
+  graphics card when it can (Windows, macOS), so playing starts at once and the pictures follow the playhead
+  while it is dragged. The program does not open without it, and says how to install it. A video PyAV cannot
+  read (an unusual format) is read with ffmpeg instead.
 
 If a folder `tools/` exists next to `shotsync/` (as in the portable versions), the programs inside it are
 used before the ones in the `PATH`.

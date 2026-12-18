@@ -1537,6 +1537,25 @@ class AnalysisView(QMainWindow):
         super().closeEvent(e)
 
 
+def pyav_ready() -> bool:
+    """PyAV is there (the pictures of the editor and of the preview); if not, a window says how to install it."""
+    from ..video import stills
+
+    command = stills.missing()
+    if command is None:
+        return True
+    from PySide6.QtWidgets import QMessageBox
+
+    if sys.version_info < (3, 12):
+        text = T("ShotSync needs PyAV (the av package), which needs Python 3.12 or later; this Python is {1}.\n\nInstall Python 3.12 or later, then: pip install -r requirements.txt", command, f"{sys.version_info.major}.{sys.version_info.minor}")
+    else:
+        text = T("ShotSync needs PyAV (the av package) to show and play the videos, and it is not installed in this Python.\n\nInstall it with:\n{0}\n\nand open ShotSync again.", command)
+    box = QMessageBox(QMessageBox.Critical, "ShotSync", text)
+    box.setTextInteractionFlags(Qt.TextSelectableByMouse)  # (the command can be copied)
+    box.exec()
+    return False
+
+
 def main(argv=None) -> int:
     """The ShotSync window (python -m shotsync.launcher, ShotSync.bat / .command / .sh). Returns the exit code."""
     import os
@@ -1570,6 +1589,8 @@ def main(argv=None) -> int:
     first = "es" if QLocale.system().language() == QLocale.Spanish else "en"
     lang = a.lang or str(QSettings("ShotSync", "ShotSync").value("lang", first))
     i18n.set_language(lang)
+    if not pyav_ready():
+        return 1
     from ..launcher.backend import PACKAGE_DIR, console_python
 
     w = AnalysisView(read_options(lang), str(PACKAGE_DIR), console_python())
