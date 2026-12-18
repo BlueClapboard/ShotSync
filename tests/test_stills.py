@@ -1,5 +1,5 @@
 """The editor's open decoders (shotsync.video.stills) give the same frames as 'ffmpeg -ss t': at any time, going
-on forward without seeking, going back, and the key frame alone for the playhead being dragged."""
+on forward without seeking, and going back."""
 
 import os
 import shutil
@@ -66,15 +66,6 @@ def test_forward_steps_do_not_seek(video, reader, monkeypatch):
         t = (n - 0.5) / FPS
         assert close(gray(reader.exact(t)), ffmpeg_gray(video, t)), n
     assert not seeks
-
-
-def test_quick_gives_the_key_frame_before(video, reader):
-    for n in (10, 50, 130):
-        t = (n - 0.5) / FPS
-        key = (n // GOP) * GOP  # the key frame at or before frame n
-        assert close(gray(reader.quick(t)), ffmpeg_gray(video, (key - 0.5) / FPS if key else 0.0)), n
-    t = (90 - 0.5) / FPS  # an exact frame after a quick one (the decoder seeks again)
-    assert close(gray(reader.exact(t)), ffmpeg_gray(video, t))
 
 
 def test_no_pyav_no_reader(monkeypatch):

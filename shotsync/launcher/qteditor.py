@@ -531,8 +531,8 @@ class EditorPlayer(Player):
         self._still_async(t)
 
     def scrub(self, t: float) -> None:
-        """The playhead being dragged: a quick picture (like Premiere while scrubbing); the exact frame comes
-        with show_still when the mouse lets go."""
+        """The playhead being dragged (like Premiere while scrubbing): the pictures follow the mouse, at most ~25 a
+        second (exact frames with PyAV; key frames with ffmpeg processes, the exact one when the mouse lets go)."""
         self._still_async(t, fast=True)
 
     def _still_async(self, t: float, fast: bool = False) -> None:
@@ -567,9 +567,9 @@ class EditorPlayer(Player):
                     rest -= 0.02
 
     def _grab_still(self, req: int, t: float, fast: bool = False) -> None:
-        """The frames of both videos at target time t, with the open decoders (video/stills) or, without PyAV,
-        an ffmpeg process each. fast (dragging): on the graphics card, the exact frames all the same; on the
-        processor, the key frame near t alone."""
+        """The frames of both videos at target time t, with the open decoders (video/stills): the exact frames,
+        also while the playhead is dragged. Without PyAV, an ffmpeg process each; then, dragging (fast), only the
+        key frame near t is decoded (one picture instead of all those from the key frame on)."""
         w, h = self._frame_size()
         n = int(t * self.fps + 1e-6)  # the frame that starts at or before t (half a frame earlier: see compare_frames)
         tgt_t = max(0.0, (n - 0.5) / self.fps)
@@ -586,13 +586,13 @@ class EditorPlayer(Player):
             pass
 
     @staticmethod
-    def _decoded(path: str, t: float, fast: bool):
-        """The frame of the open decoder of path at t (None: PyAV cannot read it, ffmpeg does)."""
+    def _decoded(path: str, t: float):
+        """The frame of the open decoder of path at t (None: PyAV cannot read it, ffmpeg does; False: past the end)."""
         r = stills.reader(path)
         if r is None:
             return None
         try:
-            frame = r.quick(t) if fast and not r.hw else r.exact(t)
+            frame = r.exact(t)
             return frame if frame is not None else False
         except Exception:  # noqa: BLE001 - PyAV failed on this video: ffmpeg reads it from now on
             if not r.closed:  # (closed meanwhile, the editor going away: not the video's fault)
@@ -606,7 +606,7 @@ class EditorPlayer(Player):
         return QImage(arr.data, w, h, w * 3, QImage.Format_RGB888).copy()
 
     def _still_target(self, t: float, w: int, h: int, fast: bool):
-        frame = self._decoded(self.target, t, fast)
+        frame = self._decoded(self.target, t)
         if frame is False:
             return None
         if frame is not None:
@@ -618,7 +618,7 @@ class EditorPlayer(Player):
 
     def _still_source(self, t: float, fast: bool):
         """The source frame at t, cut to its picture (src_crop) and sized as src_size, like src_filter."""
-        frame = self._decoded(self.source, t, fast)
+        frame = self._decoded(self.source, t)
         if frame is False:
             return None
         if frame is not None:

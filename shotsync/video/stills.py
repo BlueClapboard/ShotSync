@@ -5,7 +5,9 @@ of starting an ffmpeg process for every picture:
 
 - exact: the first frame at or after a time, as 'ffmpeg -ss t' gives it. A time a little after the last frame
   read is reached by decoding on from there, without seeking (stepping frame by frame, dragging forward).
-- quick: the key frame at or before a time, alone (one picture to decode), for the playhead being dragged.
+  Measured on a 1080p Blu-ray (H.264): 45-95 ms for a frame anywhere on the graphics card (the processor stays
+  free), 1-2 ms for the next frame; fast enough for exact frames while the playhead is dragged. (Decoding only
+  the key frame was slower there, and gave a later frame: its key frames are not where the index says.)
 
 PyAV is optional (pip install av; Python 3.12 or later): without it, or if a video cannot be opened with it,
 reader() gives None and the editor reads its frames with an ffmpeg process as before. The Performance setting
@@ -125,7 +127,7 @@ class StillReader:
         self.pending = []  # frames decoded and not handed out yet
         self.last = None  # the last frame handed out, and the one before it (its time tells which frame comes next)
         self.prev_time = None
-        self.flowing = False  # the decoder can go on from the last frame (False after a key-frame-only read)
+        self.flowing = False  # the decoder can go on from the last frame (after a seek)
 
     def close(self) -> None:
         with self.lock:
@@ -184,23 +186,3 @@ class StillReader:
             frame = self._next()
             if frame is None or frame.time >= want - 1e-6:
                 return frame
-
-    def quick(self, t: float):
-        """The key frame at or before video time t, decoded alone (the playhead being dragged)."""
-        want = self.start + t
-        with self.lock:
-            ctx = self.stream.codec_context
-            self._seek(want)
-            try:
-                ctx.skip_frame = "NONKEY"  # (the frames after the key frame are not decoded)
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                frame = self._next()
-            finally:
-                try:
-                    ctx.skip_frame = "DEFAULT"
-                except Exception:  # noqa: BLE001
-                    pass
-                self.flowing = False  # (the next exact frame seeks: the decoder skipped what it would need)
-            return frame
