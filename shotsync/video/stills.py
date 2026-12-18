@@ -1,12 +1,14 @@
-"""Single frames of a video, at any moment, quickly: the editor's pictures while paused and while the playhead is
-dragged (as a professional editor does it). Each video keeps one decoder open (PyAV, the ffmpeg libraries in
+"""The frames of a video, at any moment, quickly: the editor's pictures while paused, while the playhead is
+dragged and while it plays (as a professional editor does it). Each video keeps one decoder open (PyAV, the ffmpeg libraries in
 Python), on the graphics card's video decoder when it can (Windows: Direct3D 11; macOS: VideoToolbox), instead
 of starting an ffmpeg process for every picture:
 
 - exact: the first frame at or after a time, as 'ffmpeg -ss t' gives it. A time a little after the last frame
   read is reached by decoding on from there, without seeking (stepping frame by frame, dragging forward).
   Measured on a 1080p Blu-ray (H.264): 45-95 ms for a frame anywhere on the graphics card (the processor stays
-  free), 1-2 ms for the next frame; fast enough for exact frames while the playhead is dragged. (Decoding only
+  free), 1-2 ms for the next frame; fast enough for exact frames while the playhead is dragged.
+- play_from / next_frame: the frames in order from a time, for playback (the same open decoder: playing starts
+  at once, and goes on from the frame shown while paused). (Decoding only
   the key frame was slower there, and gave a later frame: its key frames are not where the index says.)
 
 PyAV is optional (pip install av; Python 3.12 or later): without it, or if a video cannot be opened with it,
@@ -128,6 +130,7 @@ class StillReader:
         self.last = None  # the last frame handed out, and the one before it (its time tells which frame comes next)
         self.prev_time = None
         self.flowing = False  # the decoder can go on from the last frame (after a seek)
+        self.owner = None  # the playback reading the frames in order (play_from); any other read ends it
 
     def close(self) -> None:
         with self.lock:
@@ -166,20 +169,37 @@ class StillReader:
 
     def exact(self, t: float):
         """The first frame at or after video time t (s from 0, like 'ffmpeg -ss t'), or None past the end."""
-        want = self.start + t
         with self.lock:
-            last = self.last
-            if self.flowing and last is not None:
-                if last.time >= want - 1e-6 and (self.prev_time is None or self.prev_time < want - 1e-6):
-                    return last  # (the same frame again)
-                if last.time < want <= last.time + FORWARD:
-                    return self._decode_to(want)
-            self._seek(want)
+            self.owner = None
+            return self._exact(t)
+
+    def play_from(self, t: float):
+        """Playback: the first frame at or after t, and a token for next_frame (the frames that follow, in order).
+        Another read (another playback, a frame while paused) takes the decoder: next_frame then gives None."""
+        with self.lock:
+            token = self.owner = object()
+            return token, self._exact(t)
+
+    def next_frame(self, token):
+        """The next frame of the playback of token, or None (the end of the video, or the decoder was taken)."""
+        with self.lock:
+            return self._next() if token is self.owner else None
+
+    def _exact(self, t: float):
+        """(with the lock held)"""
+        want = self.start + t
+        last = self.last
+        if self.flowing and last is not None:
+            if last.time >= want - 1e-6 and (self.prev_time is None or self.prev_time < want - 1e-6):
+                return last  # (the same frame again)
+            if last.time < want <= last.time + FORWARD:
+                return self._decode_to(want)
+        self._seek(want)
+        frame = self._decode_to(want)
+        if frame is not None and self.prev_time is None and frame.time > want + 1.0 / self.fps:
+            self._seek(want - 5.0)  # (the key frame found was after t: the index of the file is coarse)
             frame = self._decode_to(want)
-            if frame is not None and self.prev_time is None and frame.time > want + 1.0 / self.fps:
-                self._seek(want - 5.0)  # (the key frame found was after t: the index of the file is coarse)
-                frame = self._decode_to(want)
-            return frame
+        return frame
 
     def _decode_to(self, want: float):
         while True:

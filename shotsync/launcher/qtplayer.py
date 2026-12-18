@@ -33,6 +33,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
 
+from ..video import stills
 from ..video.hwdec import hw, native
 from . import player as graphs
 
@@ -343,21 +344,18 @@ class Player(QWidget):
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(";\n".join(lines).replace("[out1]", "[out0]"))
         w, h = self._frame_size()
-        video = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{t:.3f}", "-i", self.target, "-map", "0:v:0",
-             "-vf", native(self.target) + f"scale={w}:{h},format=rgb24",
-             "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],  # each frame once (no repeated frames)
-            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
-        )  # fmt: skip
         sound = subprocess.Popen(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-graph_file", gpath, "-i", "preview",
              "-f", "s16le", "-ar", str(SR), "pipe:1"],
             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             cwd=tempfile.gettempdir(), creationflags=HIDDEN,
         )  # fmt: skip
-        self.procs = [video, sound]
-        threading.Thread(target=self._read_video, args=(video, w, h, gen), daemon=True).start()
+        self.procs = [sound]
         threading.Thread(target=self._read_audio, args=(sound, gen, gpath), daemon=True).start()
+        if stills.reader(self.target) is not None:  # the open decoder of the paused pictures goes on playing
+            threading.Thread(target=self._decode_video, args=(t, w, h, gen), daemon=True).start()
+        else:
+            self._video_process(t, w, h, gen, 0)
         self._start_extra(t, gen)
         self.sink = QAudioSink(QMediaDevices.defaultAudioOutput(), self.fmt)
         self.sink.setBufferSize(BYTES_PER_SECOND // 5)
@@ -366,19 +364,52 @@ class Player(QWidget):
     def _start_extra(self, t: float, gen: int) -> None:
         """More to play from t (the editor's viewer: the source picture)."""
 
-    def _read_video(self, p, w, h, gen):
-        n, k = w * h * 3, 0
+    def _video_process(self, t0: float, w: int, h: int, gen: int, k: int) -> None:
+        """The target picture from frame k after t0, by an ffmpeg process (without PyAV, or if it failed)."""
+        t = t0 + k / self.fps
+        video = subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{t:.3f}", "-i", self.target, "-map", "0:v:0",
+             "-vf", native(self.target) + f"scale={w}:{h},format=rgb24",
+             "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],  # each frame once (no repeated frames)
+            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
+        )  # fmt: skip
+        if gen != self.gen:  # (stopped meanwhile)
+            video.kill()
+            return
+        self.procs.append(video)
+        threading.Thread(target=self._read_video, args=(video, w, h, gen, k), daemon=True).start()
+
+    def _put(self, q, item, gen: int) -> None:
+        while gen == self.gen:
+            try:
+                q.put(item, timeout=0.2)
+                return
+            except queue.Full:
+                continue
+
+    def _decode_video(self, t0: float, w: int, h: int, gen: int) -> None:
+        """The target picture from t0 with the open decoder (video/stills), each frame once."""
+        r, k = stills.reader(self.target), 0
+        try:
+            token, frame = r.play_from(t0)
+            while gen == self.gen and frame is not None:
+                arr = np.ascontiguousarray(frame.to_ndarray(format="rgb24", width=w, height=h))
+                self._put(self.frames, (gen, k / self.fps, QImage(arr.data, w, h, w * 3, QImage.Format_RGB888).copy()), gen)
+                k += 1
+                frame = r.next_frame(token)
+        except Exception:  # noqa: BLE001 - PyAV failed on this video: ffmpeg plays on from here
+            if r.closed or gen != self.gen:
+                return
+            stills.broken(self.target)
+            self._video_process(t0, w, h, gen, k)
+
+    def _read_video(self, p, w, h, gen, k=0):
+        n = w * h * 3
         while gen == self.gen:
             data = p.stdout.read(n)
             if len(data) < n:
                 break
-            img = QImage(data, w, h, w * 3, QImage.Format_RGB888).copy()
-            while gen == self.gen:
-                try:
-                    self.frames.put((gen, k / self.fps, img), timeout=0.2)
-                    break
-                except queue.Full:
-                    continue
+            self._put(self.frames, (gen, k / self.fps, QImage(data, w, h, w * 3, QImage.Format_RGB888).copy()), gen)
             k += 1
 
     def _read_audio(self, p, gen, gpath):

@@ -9,6 +9,7 @@ stay with the timeline.
 from __future__ import annotations
 
 import math
+import os
 import queue
 import subprocess
 import threading
@@ -478,10 +479,14 @@ class EditorPlayer(Player):
             threading.Thread(target=self._read_source, args=(t, gen), daemon=True).start()
 
     def _read_source(self, t0: float, gen: int) -> None:
-        """The source frames from target time t0, part by part (it jumps at the start of each segment)."""
+        """The source frames from target time t0, part by part (it jumps at the start of each segment): with the
+        open decoder (video/stills) or, without PyAV, an ffmpeg process per part."""
         fw, fh = self.src_size
         n = fw * fh * 3
         fps_t = self.fps
+        # (the same file for both videos: one decoder cannot read two places at once, ffmpeg reads the source)
+        use_av = os.path.normcase(os.path.abspath(self.source)) != os.path.normcase(os.path.abspath(self.target)) and \
+            stills.reader(self.source) is not None
         for a, b, off in _pieces(self.d, t0, self.total):
             if gen != self.gen:
                 return
@@ -489,6 +494,13 @@ class EditorPlayer(Player):
             last = math.floor((b * fps_t - off) / self.ratio - 1e-6)
             if last < first:
                 continue
+            if use_av:
+                done = self._decode_source(first, last, off, t0, gen)
+                if done is True:
+                    continue
+                use_av, first = False, done  # (PyAV failed: ffmpeg from the frame it reached)
+                if first > last or gen != self.gen:
+                    continue
             p = subprocess.Popen(
                 ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{max(0.0, (first - 0.5) / self.src_fps):.4f}",
                  "-i", self.source, "-map", "0:v:0", "-frames:v", str(last - first + 1), "-vf", native(self.source) + self.src_filter,
@@ -513,6 +525,24 @@ class EditorPlayer(Player):
                     k += 1
             finally:
                 p.kill()
+
+    def _decode_source(self, first: int, last: int, off: float, t0: float, gen: int):
+        """Source frames first..last of one part with the open decoder: True, or the frame where PyAV failed."""
+        r, k = stills.reader(self.source), first
+        try:
+            token, frame = r.play_from(max(0.0, (first - 0.5) / self.src_fps))
+            while gen == self.gen and k <= last and frame is not None:
+                img = self._fit_source(frame)
+                pts = (k * self.ratio + off) / self.fps - t0
+                self._put(self.src_frames, (gen, pts, img), gen)
+                k += 1
+                if k <= last:
+                    frame = r.next_frame(token)
+            return True
+        except Exception:  # noqa: BLE001
+            if not r.closed:
+                stills.broken(self.source)
+            return k
 
     def advance(self) -> None:
         super().advance()
@@ -623,21 +653,25 @@ class EditorPlayer(Player):
             return None
         if frame is not None:
             try:
-                import cv2
-
-                fw, fh = self.src_size
-                sx0, sy0, sx1, sy1 = self.src_crop
-                kx, ky = fw / max(1.0, frame.width * (sx1 - sx0)), fh / max(1.0, frame.height * (sy1 - sy0))
-                W, H = max(2, round(frame.width * kx)), max(2, round(frame.height * ky))  # (sized first: less to convert)
-                arr = frame.to_ndarray(format="rgb24", width=W, height=H)
-                x0, y0 = int(W * sx0), int(H * sy0)
-                part = arr[y0 : y0 + max(1, round(H * (sy1 - sy0))), x0 : x0 + max(1, round(W * (sx1 - sx0)))]
-                if part.shape[1] != fw or part.shape[0] != fh:
-                    part = cv2.resize(part, (fw, fh), interpolation=cv2.INTER_AREA)
-                return self._qimage(part)
+                return self._fit_source(frame)
             except Exception:  # noqa: BLE001
                 stills.broken(self.source)
         return self._ffmpeg_source(t, fast)
+
+    def _fit_source(self, frame) -> QImage:
+        """A decoded source frame cut to its picture (src_crop) and sized as src_size, like src_filter."""
+        import cv2
+
+        fw, fh = self.src_size
+        sx0, sy0, sx1, sy1 = self.src_crop
+        kx, ky = fw / max(1.0, frame.width * (sx1 - sx0)), fh / max(1.0, frame.height * (sy1 - sy0))
+        W, H = max(2, round(frame.width * kx)), max(2, round(frame.height * ky))  # (sized first: less to convert)
+        arr = frame.to_ndarray(format="rgb24", width=W, height=H)
+        x0, y0 = int(W * sx0), int(H * sy0)
+        part = arr[y0 : y0 + max(1, round(H * (sy1 - sy0))), x0 : x0 + max(1, round(W * (sx1 - sx0)))]
+        if part.shape[1] != fw or part.shape[0] != fh:
+            part = cv2.resize(part, (fw, fh), interpolation=cv2.INTER_AREA)
+        return self._qimage(part)
 
     def _ffmpeg_target(self, t: float, w: int, h: int, fast: bool):
         quick = ["-threads", "2", "-skip_frame", "nokey"] if fast else []
