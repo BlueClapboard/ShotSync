@@ -100,6 +100,7 @@ def window(app, pair):
     from shotsync.ui.analysis import AnalysisView, read_options
     from shotsync.ui.data import PACKAGE_DIR, console_python
 
+    before = i18n.language()  # given back at the end: the other tests expect the language they had
     i18n.set_language("es")
     w = AnalysisView(read_options("es"), str(PACKAGE_DIR), console_python())
     w.resize(1400, 900)
@@ -115,6 +116,7 @@ def window(app, pair):
     w.close()
     w.deleteLater()
     QTest.qWait(100)
+    i18n.set_language(before)
 
 
 # --- the main window ------------------------------------------------------------------------------------
