@@ -31,7 +31,16 @@ import numpy as np
 from PySide6.QtCore import QByteArray, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QToolTip,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ..ui.theme import EDITOR
 from ..video import stills
@@ -74,7 +83,8 @@ TEXTS_ES = {
     "Back 10 s (←)": "Atrás 10 s (←)",
     "Previous frame (,)": "Fotograma anterior (,)",
     "Play / pause (space)": "Reproducir / pausa (espacio)",
-    "Pitch correction": "Corrección de tono",
+    "With pitch correction": "Con corrección de pitch",
+    "Without pitch correction": "Sin corrección de pitch",
     "Listen to the source audio with or without pitch correction. It only changes here: the editor and the export use the option of the main window": "Escuchar el audio del origen con o sin corrección de tono. Solo cambia aquí: el editor y la exportación usan la opción de la ventana principal",
     "Without correction: {0} cents": "Sin corrección: {0} cents",
     "Same speed: same pitch": "Misma velocidad: mismo tono",
@@ -259,19 +269,19 @@ class Player(QWidget):
         buttons.addSpacing(10)
         buttons.addWidget(self.time)
         buttons.addStretch(1)
-        self.pitch_button = QPushButton(self.T("Pitch correction"))
-        self.pitch_button.setCheckable(True)
-        self.pitch_button.setChecked(bool(keep_pitch))
-        self.pitch_button.setFocusPolicy(Qt.NoFocus)
-        self.pitch_button.setCursor(Qt.PointingHandCursor)
-        self.pitch_button.setToolTip(self.T("Listen to the source audio with or without pitch correction. It only changes here: the editor and the export use the option of the main window"))
-        self.pitch_button.setStyleSheet("QPushButton:checked { background:#2f6fd0; color:#ffffff; border-color:#2f6fd0; }")
-        self.pitch_button.toggled.connect(self.set_keep_pitch)  # (only this player: to compare by ear)
+        # the same choice as the window's "Pitch of the source audio", but only for this player: to compare by ear
+        self.pitch_box = QComboBox()
+        self.pitch_box.addItem(self.T("With pitch correction"), True)
+        self.pitch_box.addItem(self.T("Without pitch correction"), False)
+        self.pitch_box.setCurrentIndex(0 if keep_pitch else 1)
+        self.pitch_box.setFocusPolicy(Qt.NoFocus)
+        self.pitch_box.setToolTip(self.T("Listen to the source audio with or without pitch correction. It only changes here: the editor and the export use the option of the main window"))
+        self.pitch_box.activated.connect(lambda _i: self.set_keep_pitch(self.pitch_box.currentData()))
         self.pitch_info = QLabel(pitch_note(d, self.T, language))
         self.pitch_info.setObjectName("info")
         self.pitch_info.setToolTip(self.T("How much the pitch changes without correction in this film (a semitone is 100 cents; under about 5 cents it cannot be heard)"))
         buttons.addWidget(self.pitch_info)
-        buttons.addWidget(self.pitch_button)
+        buttons.addWidget(self.pitch_box)
         panel = QFrame()
         panel.setObjectName("panel")
         inner = QVBoxLayout(panel)
@@ -288,10 +298,10 @@ class Player(QWidget):
     def set_keep_pitch(self, keep: bool) -> None:
         """With or without pitch correction, heard at once (playing: again from where it is)."""
         keep = bool(keep)
-        if hasattr(self, "pitch_button") and self.pitch_button.isChecked() != keep:
-            self.pitch_button.blockSignals(True)
-            self.pitch_button.setChecked(keep)
-            self.pitch_button.blockSignals(False)
+        if hasattr(self, "pitch_box") and self.pitch_box.currentData() != keep:
+            self.pitch_box.blockSignals(True)
+            self.pitch_box.setCurrentIndex(0 if keep else 1)
+            self.pitch_box.blockSignals(False)
         if keep != self.keep_pitch:
             self.keep_pitch = keep
             if not self.paused:
