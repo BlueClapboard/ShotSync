@@ -94,6 +94,26 @@ PHASE_NAMES = {
 _PHASE = {"name": None, "start": None, "begin": None}
 
 
+class _step:
+    """A step of the analysis that has no progress of its own: the interface shows what it is doing (so it does
+    not look stuck) and the log how long it took."""
+
+    def __init__(self, label: str):
+        self.label = label
+
+    def __enter__(self):
+        import time
+
+        self.t0 = time.monotonic()
+        events.progress(self.label, None)
+
+    def __exit__(self, *exc):
+        import time
+
+        log.info(_t("  time of {0}: {1}").format(self.label, _duration(time.monotonic() - self.t0)))
+        return False
+
+
 def phase(name: str | None) -> None:
     """Start of a phase of the run (None: the end): tells the interface and writes in the log how long the
     previous one took."""
@@ -371,9 +391,11 @@ def run() -> None:
         )
         segments = trim_segment_starts(segments, source, target, ratio, target.shots)
         segments = global_alignment(segments, source, target, ratio)
-        segments = extend_segments(segments, source, target, ratio)
-        segments = continue_offsets(segments, source, target, ratio)
-        segments = refine_by_motion(segments, source, target, ratio)
+        with _step(_t("extending the segments")):
+            segments = extend_segments(segments, source, target, ratio)
+            segments = continue_offsets(segments, source, target, ratio)
+        with _step(_t("checking the motion of the picture")):
+            segments = refine_by_motion(segments, source, target, ratio)
         log.info(
             _t("  {0} synced segments, {1} shots matched").format(
                 len(segments), sum(t.shots for t in segments)
@@ -390,8 +412,10 @@ def run() -> None:
                     "  {0} shots matched by correcting the framing (source zoomed in or shifted relative to the target) or by comparing only the detail (very dark picture)"
                 ).format(len(refr))
             )
-        diffs = differences(segments, source, target, ratio)
-        confirm_gaps(segments, source, target, ratio)
+        with _step(_t("looking for the differences")):
+            diffs = differences(segments, source, target, ratio)
+        with _step(_t("confirming the ranges between segments")):
+            confirm_gaps(segments, source, target, ratio)
         events.emit(
             "video",
             final=True,
@@ -473,7 +497,8 @@ def run() -> None:
             from .audio.target_level import measure_reference
 
             try:
-                state.run.loudness = measure_reference(segs, args, audio_speed)
+                with _step(_t("measuring the loudness of the audio")):
+                    state.run.loudness = measure_reference(segs, args, audio_speed)
             except (subprocess.CalledProcessError, OSError, ValueError) as e:
                 log.info(_t("  the loudness of the audio could not be measured ({0})").format(e))
             if state.run.loudness:
@@ -955,7 +980,9 @@ def confirm_gaps(segments: list, source, target, ratio: float) -> None:
     """Gaps between two segments with the same offset that the picture confirms (black in both versions, or
     matching): they are not flagged as unverified (state.run.confirmed_gaps)."""
     state.run.confirmed_gaps = {}
-    for left, right in zip(segments, segments[1:]):
+    pairs = list(zip(segments, segments[1:]))
+    for k, (left, right) in enumerate(pairs):
+        events.progress(_t("confirming the ranges between segments"), k / max(len(pairs), 1))
         if abs(left.offset_frames - right.offset_frames) >= 0.5:  # not the same offset
             continue
         n0, n1 = left.n(left.a1, ratio) + 1, right.n(right.a0, ratio)

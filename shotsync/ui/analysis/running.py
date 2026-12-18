@@ -81,7 +81,9 @@ class WindowRunning:
         if self.model.apply_event(ev):
             self.sync.bar.view = None
         m = self.model
-        if m.progress and (m.progress.get("fraction") or 0) < 1:
+        if m.progress and m.progress.get("fraction") is None:  # (a step without a percentage)
+            self.sync.set_status(f"{i18n.program_text(m.progress.get('label') or '')}…", "running")
+        elif m.progress and (m.progress.get("fraction") or 0) < 1:
             label = i18n.program_text(m.progress.get("label") or "")
             self.sync.set_status(f"{label} · {round((m.progress.get('fraction') or 0) * 100)} %", "running")
         elif m.phase in PHASES:

@@ -399,5 +399,12 @@
  "measuring the loudness of the source audio": "midiendo el volumen del audio del origen",
  "measuring the loudness of the target audio": "midiendo el volumen del audio del destino",
  "  the loudness of the audio could not be measured ({0})": "  no se pudo medir el volumen del audio ({0})",
- "  target audio level: {0:+.1f} dB so that its overall loudness matches the source audio": "  volumen del audio del destino: {0:+.1f} dB para que su volumen global sea el del audio del origen"
+ "  target audio level: {0:+.1f} dB so that its overall loudness matches the source audio": "  volumen del audio del destino: {0:+.1f} dB para que su volumen global sea el del audio del origen",
+ "extending the segments": "extendiendo los segmentos",
+ "checking the motion of the picture": "comprobando el movimiento de la imagen",
+ "looking for the differences": "buscando las diferencias",
+ "confirming the ranges between segments": "confirmando los tramos entre segmentos",
+ "waiting for the audio of {0}": "esperando al audio de {0}",
+ " done ({0:.0f} s)": " hecho ({0:.0f} s)",
+ "measuring the loudness of the audio": "midiendo el volumen del audio"
 }

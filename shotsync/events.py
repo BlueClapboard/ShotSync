@@ -38,6 +38,10 @@ def progress(label: str, fraction: float, at: float | None = None) -> None:
     the step has reached, when the step walks along the film."""
     if not _ENABLED:
         return
+    if fraction is None:  # (a step without a percentage: only what it is doing)
+        _LAST_PROGRESS.pop(label, None)
+        emit("progress", label=label, fraction=None, at=None if at is None else round(at, 3))
+        return
     step = int(fraction * 100)
     if _LAST_PROGRESS.get(label) == step and fraction < 1:
         return

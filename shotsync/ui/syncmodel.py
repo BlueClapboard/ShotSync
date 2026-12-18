@@ -181,7 +181,7 @@ class SyncModel:
             return None
         p = self.progress
         if self.phase == "read" and p:
-            return p.get("fraction", 0) * self.duration
+            return (p.get("fraction") or 0) * self.duration
         if self.phase in ("video", "refine") and self.cursor is not None:
             return self.cursor
         if self.phase == "audio" and p and p.get("at") is not None:

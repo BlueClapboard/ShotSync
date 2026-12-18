@@ -390,9 +390,13 @@ def _audio_for_measuring(path, track, sr: int, speed: float, label: str) -> np.n
     job = _PREFETCH.pop((str(path), track, sr, speed), None)
     if job is not None:
         if job["thread"].is_alive():
+            import time
+
+            t0 = time.monotonic()
             progress(_t("  {0}: waiting for its audio...").format(Path(path).name))
+            events.progress(_t("waiting for the audio of {0}").format(Path(path).name), None)
             job["thread"].join()
-            log.info(_t(" done"))
+            log.info(_t(" done ({0:.0f} s)").format(time.monotonic() - t0))
         if job["error"] is None:
             log.info(
                 _t("  {0}: audio already extracted while the picture was analysed").format(Path(path).name)
