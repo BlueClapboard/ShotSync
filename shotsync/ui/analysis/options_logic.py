@@ -54,8 +54,12 @@ class WindowOptions:
             o.V[d] = bool(value)
         else:
             o.set_value(d, value)
-        if d == "pitch" and self.preview is not None and self.preview.player is not None:
-            self.preview.player.set_keep_pitch(o.V.get("pitch", "keep") == "keep")  # (its list follows the window)
+        if d == "pitch":  # (the lists of the editor and the preview follow the window)
+            keep = o.V.get("pitch", "keep") == "keep"
+            if self.preview is not None and self.preview.player is not None:
+                self.preview.player.set_keep_pitch(keep)
+            if self.editor is not None:
+                self.editor.set_keep_pitch(keep)
         if d == "source_track":  # (a different source audio: its format, unless chosen by hand)
             for k in o.follow_source_audio():
                 self.render(k)

@@ -14,6 +14,19 @@ from ..timeline import tc
 class EditorPlayback:
     """The player of the editor: one for the whole session, the clock, seeking and dragging the playhead, playing backwards, the view modes."""
 
+    def set_keep_pitch(self, keep: bool, emit: bool = False) -> None:
+        """With or without pitch correction: heard at once, and kept for the next players (edits)."""
+        self.keep_pitch = bool(keep)
+        box = getattr(self, "pitch_box", None)
+        if box is not None and box.currentData() != self.keep_pitch:
+            box.blockSignals(True)
+            box.setCurrentIndex(0 if self.keep_pitch else 1)
+            box.blockSignals(False)
+        if self.player is not None:
+            self.player.set_keep_pitch(self.keep_pitch)
+        if emit:
+            self.pitch_changed.emit(self.keep_pitch)
+
     def player_data(self) -> dict:
         """The analysis as the player plays it, with the edits of the model ."""
         M = self.model.model

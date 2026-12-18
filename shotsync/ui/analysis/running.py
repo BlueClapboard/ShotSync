@@ -153,18 +153,11 @@ class WindowRunning:
         self.player_timer.start()
         self._poll_player()
 
-    def play_jump(self, delta: float) -> None:
-        p = self.preview
-        if p is not None and p.running():
-            p.player.seek(p.player.now() + delta)
-
     def _poll_player(self) -> None:
         p = self.preview
         on = p is not None and p.running()
         bar = self.sync.bar
         bar.playhead = p.player.pos if on else None
-        for b in self.sync.jumps:
-            b.setEnabled(on)
         if not on:
             self.player_timer.stop()
             bar.mark = None  # the preview window closed: the marker goes too
@@ -191,6 +184,7 @@ class WindowRunning:
         w = EditorScreen(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")))
         w.saved.connect(self.check_analysis)
         w.back.connect(self.close_editor)
+        w.pitch_changed.connect(lambda keep: self.changed("pitch", "keep" if keep else "speed", render=True))
         self.editor = w
         self.stack.addWidget(w)
         self.stack.setCurrentWidget(w)

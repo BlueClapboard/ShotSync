@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -91,6 +92,16 @@ class EditorLayout:
         self.alpha_box.setVisible(self.mode == "overlay")
         bar.addWidget(self.alpha_box)
         bar.addStretch(1)
+        # the window's "Pitch of the source audio": the same choice, changed here or there
+        self.pitch_box = QComboBox()
+        self.pitch_box.addItem(T("With pitch correction"), True)
+        self.pitch_box.addItem(T("Without pitch correction"), False)
+        self.pitch_box.setCurrentIndex(0 if self.keep_pitch else 1)
+        self.pitch_box.setFocusPolicy(Qt.NoFocus)
+        self.pitch_box.setToolTip(T("Pitch of the source audio when its speed is changed (the same option as in the main window and the export)"))
+        self.pitch_box.activated.connect(lambda _i: self.set_keep_pitch(self.pitch_box.currentData(), emit=True))
+        bar.addWidget(self.pitch_box)
+        bar.addSpacing(8)
         self.times = QLabel()
         self.times.setTextFormat(Qt.RichText)
         self.times.setStyleSheet(f"color:{theme.MUTED}; font-size:12.5px;")

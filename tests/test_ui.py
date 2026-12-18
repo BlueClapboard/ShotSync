@@ -305,3 +305,11 @@ def test_back_returns_to_the_main_window(editor, window):
     QTest.qWait(100)
     assert window.editor is None and window.stack.currentIndex() == 0
 
+
+
+def test_pitch_is_one_choice_for_the_editor_and_the_window(editor, window):
+    """The pitch list of the editor and the window's option are the same choice, changed in either."""
+    editor.set_keep_pitch(False, emit=True)  # (as if chosen in its list)
+    assert window.opts.V["pitch"] == "speed" and editor.player.keep_pitch is False
+    window.changed("pitch", "keep", render=True)
+    assert editor.pitch_box.currentData() is True and editor.player.keep_pitch is True

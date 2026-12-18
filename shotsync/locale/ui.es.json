@@ -45,7 +45,6 @@
  "Automatic (MP4 for H.264/HEVC, MPG for MPEG-2, MOV otherwise)": "Automático (MP4 si es H.264/HEVC, MPG si es MPEG-2, MOV si no)",
  "Automatic (the first one that works)": "Automática (la primera que funcione)",
  "available ({0})": "disponible ({0})",
- "Back 10 s": "Atrás 10 s",
  "Back to the default value": "Volver al valor por defecto",
  "Back to the default values": "Volver a los valores por defecto",
  "Back to the original level": "Volver al nivel original",
@@ -140,8 +139,6 @@
  "folder (empty = next to the target)": "carpeta (vacío = junto al destino)",
  "folder to save everything (empty = folder named after the format next to the target)": "carpeta donde guardar todo (vacío = carpeta con el nombre del formato junto al destino)",
  "forced": "forzados",
- "Forward 1 min": "Adelante 1 min",
- "Forward 10 s": "Adelante 10 s",
  "fr": "fot.",
  "Frames": "Fotogramas",
  "Frames at {0}": "Fotogramas en {0}",
@@ -553,5 +550,6 @@
  "Synced by picture only": "Sincronizado solo por imagen",
  "The audio has nothing in common to measure; the offset of the picture is used ({0})": "El audio no tiene nada en común que medir; se usa el desfase de la imagen ({0})",
  "Recovered audio": "Audio recuperado",
- "Source audio with no matching picture, placed here because its waveform matches the target's ({0}). Listen to it": "Audio del origen sin imagen correspondiente, colocado aquí porque su forma de onda coincide con la del destino ({0}). Escúchalo"
+ "Source audio with no matching picture, placed here because its waveform matches the target's ({0}). Listen to it": "Audio del origen sin imagen correspondiente, colocado aquí porque su forma de onda coincide con la del destino ({0}). Escúchalo",
+ "Pitch of the source audio when its speed is changed (the same option as in the main window and the export)": "Tono del audio del origen cuando se cambia su velocidad (la misma opción que en la ventana principal y en la exportación)"
 }

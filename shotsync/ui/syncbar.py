@@ -363,16 +363,7 @@ class SyncPanel(QFrame):
         self.play.setStyleSheet(f"QPushButton {{ background:{theme.ACCENT}; border-color:{theme.ACCENT}; color:#ffffff; font-weight:600; padding:2px 9px; font-size:12px; min-height:18px; }}"
                                 f"QPushButton:disabled {{ background:#26344a; border-color:#26344a; color:#7d8696; }}")  # fmt: skip
         self.play.setToolTip(T("Plays the synced film in the preview window from the original files (nothing is generated), from the marker. Click on the bar to place the marker."))
-        player.addWidget(self.play)
-        self.jumps = []
-        for text, tip, delta in (("◀ 10 s", "Back 10 s", -10), ("10 s ▶", "Forward 10 s", 10), ("1 min ▶", "Forward 1 min", 60)):
-            b = QPushButton(text)
-            b.setToolTip(T(tip))
-            b.setStyleSheet(SMALL)
-            b.setEnabled(False)
-            b.clicked.connect(lambda _c=False, d=delta: view.play_jump(d))
-            self.jumps.append(b)
-            player.addWidget(b)
+        player.addWidget(self.play)  # (moving through the film: the controls of the preview window)
         foot.addLayout(player)
         foot.setAlignment(player, Qt.AlignTop)
         lay.addSpacing(12)

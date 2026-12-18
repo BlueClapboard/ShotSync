@@ -201,8 +201,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
             old.V, old.info, old.has_analysis, old.auto_project = self.opts.V, self.opts.info, self.opts.has_analysis, self.opts.auto_project
             self.opts = old
             bar = self.sync.bar
-            keep = (bar.view, bar.mark, bar.playhead, self.review.show_all, self.sync.status.text(), self.sync.status.styleSheet(),
-                    [b.isEnabled() for b in self.sync.jumps])  # fmt: skip
+            keep = (bar.view, bar.mark, bar.playhead, self.review.show_all, self.sync.status.text(), self.sync.status.styleSheet())
             page = self.stack.widget(0)
             self.stack.insertWidget(0, self._build_page())
             self.stack.removeWidget(page)
@@ -213,8 +212,6 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
             if self.job is not None:  # (the next line of the program writes it in the new language)
                 self.sync.status.setText(keep[4])
                 self.sync.status.setStyleSheet(keep[5])
-            for b, on in zip(self.sync.jumps, keep[6]):
-                b.setEnabled(on)
             for side, (info, img) in self.probed.items():
                 self._show_probe(side, info, img)
             self.update_subtitle()
