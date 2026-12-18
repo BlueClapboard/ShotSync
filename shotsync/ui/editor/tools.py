@@ -59,6 +59,14 @@ class EditorTools:
                 add("Remove fades", "", lambda: self._done(m.do(lambda: (m.set_fade("in", None), m.set_fade("out", None)))),
                     (fi is not None or fo is not None) and not locked)  # fmt: skip
                 add("Audio gain…", "G", self.gain_dialog, not locked)
+                mt = self.match  # (the waveform check of this clip, when it is done: its offset that fits best)
+                res = (mt or {}).get("res") or {}
+                dv = res.get("deviation") if mt and mt["obj"] is it.obj and not mt["pending"] and res.get("ok") else None
+                if dv is not None and abs(dv * 1000) >= 0.5:
+                    add(T("Fit to the waveform ({0} ms)", f"{dv * 1000:+.1f}"), "",
+                        lambda g=mt["g"][2], v=dv: self._done(m.fit(g, v)), not locked)  # fmt: skip
+                else:
+                    add("Fit to the waveform", "", lambda: None, False)
                 menu.addSeparator()
                 add("Delete (silence)", "Supr", lambda: self._op("remove"), not locked)
                 add("Use the target audio here", "", lambda: self._op("cliptarget"), not locked)
