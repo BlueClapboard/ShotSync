@@ -227,9 +227,19 @@ def sync_subtitles(
     (file, track info); the track info has its id: 's<n>' embedded track n, 'f<n>' the n-th external file,
     't<n>' the n-th file already synced with the target. folder_of(id): the folder where that one is written,
     or None to leave it out (by default: folder, all of them)."""
-    done_list = []
+    done_list, used = [], set()
     if folder_of is None:
         folder_of = lambda _id: folder  # noqa: E731
+
+    def unique(out: Path) -> Path:
+        """The name, or with .2, .3... before its extension if another subtitle of this run already has it
+        (two external files called the same in different folders): none is written over another."""
+        stem, k = out.with_suffix(""), 2
+        while out.resolve() in used:
+            out = stem.with_name(f"{stem.name}.{k}{out.suffix}")
+            k += 1
+        used.add(out.resolve())
+        return out
 
     def report(out: Path, p, n, desc) -> None:
         log.info(
@@ -256,7 +266,7 @@ def sync_subtitles(
         name_ = f"{base}.sub{p['n']}.{p['language']}" + (".forced" if p["forced"] else "")
         kind = bitmap_subs.BITMAP_SUBS.get(p["codec"])
         if kind:  # picture subtitles (PGS, VobSub): only their times change
-            out = dest / f"{name_}.{kind}"
+            out = unique(dest / f"{name_}.{kind}")
             if kind == "sup":
                 get = lambda n=p["n"]: bitmap_subs.extract_sup(source.path, n)  # noqa: E731
             else:
@@ -288,7 +298,7 @@ def sync_subtitles(
             capture_output=True,
             check=True,
         ).stdout.decode("utf-8", "replace")
-        out = dest / f"{name_}.{ext}"
+        out = unique(dest / f"{name_}.{ext}")
         n, desc = _retime_text(text, ext, segments, source, target, out)
         report(out, p, n, desc)
         done_list.append((out, p))
@@ -307,7 +317,7 @@ def sync_subtitles(
             if ext == "idx" and not path.with_suffix(".sub").exists():
                 log.info(_t("  {0}: its .sub (the pictures) is not next to it, skipped").format(path))
                 continue
-            out = dest / f"{base}.{path.stem}.{ext}"
+            out = unique(dest / f"{base}.{path.stem}.{ext}")
             if ext == "sup":
                 get = lambda path=path: path.read_bytes()  # noqa: E731
             else:
@@ -325,7 +335,7 @@ def sync_subtitles(
                 ["ffmpeg", "-v", "error", "-i", str(path), "-f", "srt", "-"], capture_output=True, check=True
             ).stdout.decode("utf-8", "replace")
             ext = "srt"
-        out = dest / f"{base}.{path.stem}.{ext}"
+        out = unique(dest / f"{base}.{path.stem}.{ext}")
         n, desc = _retime_text(text, ext, segments, source, target, out)
         report(out, p, n, desc)
         done_list.append((out, p))
@@ -345,7 +355,7 @@ def sync_subtitles(
             if ext == "idx" and not path.with_suffix(".sub").exists():
                 log.info(_t("  {0}: its .sub (the pictures) is not next to it, skipped").format(path))
                 continue
-            out = dest / f"{base}.{path.stem}.{ext}"
+            out = unique(dest / f"{base}.{path.stem}.{ext}")
             _copy_bitmap(path, out)
             log.info(
                 _t("  {0} ({1}{2}): already matches the target, added unchanged -> {3}").format(
@@ -361,7 +371,7 @@ def sync_subtitles(
                 ["ffmpeg", "-v", "error", "-i", str(path), "-f", "srt", "-"], capture_output=True, check=True
             ).stdout.decode("utf-8", "replace")
             ext = "srt"
-        out = dest / f"{base}.{path.stem}.{ext}"
+        out = unique(dest / f"{base}.{path.stem}.{ext}")
         out.write_text(text, encoding="utf-8-sig" if ext == "ass" else "utf-8")
         log.info(
             _t("  {0} ({1}{2}): already matches the target, added unchanged -> {3}").format(

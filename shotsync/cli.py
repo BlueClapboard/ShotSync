@@ -150,7 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
         const="__DEFAULT__",
         metavar="FOLDER",
         help=_t(
-            "save the synced subtitles (the source's embedded subtitles and those from --sub / --target-sub) as separate files in this folder, each in its own format (text as SRT/ASS, PGS as .sup, VobSub as .idx + .sub). Without a folder: next to the target, '<target>.synced.<language>.<ext>'"
+            "save the synced subtitles (the source's embedded subtitles and those from --sub / --target-sub) as separate files in this folder, each in its own format (text as SRT/ASS, PGS as .sup, VobSub as .idx + .sub). Without a folder: next to the target. Names: '<target>.synced.sub<n>.<language>[.forced].<ext>' for embedded track n, '<target>.synced.<file name>.<ext>' for a file (.2, .3... if two would be named the same)"
         ),
     )
     p.add_argument("--subs", action="store_true", help=_t("also sync the source subtitles (text: SRT/ASS; pictures: PGS/VobSub)"))

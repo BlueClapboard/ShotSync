@@ -401,7 +401,7 @@ class Options:
         out = []
         for s in (self.info.get("source") or {}).get("sub_tracks") or []:
             label = [T("Track {0}", s["n"]), s.get("language") or "", "«" + s["title"] + "»" if s.get("title") else "",
-                     T("forced") if s.get("forced") else "", str(s.get("codec") or "").upper()]  # fmt: skip
+                     T("forced") if s.get("forced") else "", codec_name(s.get("codec"))]  # fmt: skip
             out.append({"key": f"s:{s['n']}", "id": f"s{s['n']}", "text": bool(s.get("text")), "label": " · ".join(x for x in label if x)})
 
         def files(d, c, extra):
