@@ -534,5 +534,14 @@
  "0 (fastest)": "0 (más rápido)",
  "5 (default)": "5 (por defecto)",
  "12 (smallest)": "12 (más pequeño)",
- "Compression": "Compresión"
+ "Compression": "Compresión",
+ "Quality": "Calidad",
+ "lower = better and larger": "menor = mejor y más grande",
+ "Picture in picture": "Imagen en imagen",
+ "% of the width": "% del ancho",
+ "Project only, without generating the media (it uses the ones already in the folder)": "Solo el proyecto, sin generar los medios (usa los que ya están en la carpeta)",
+ "How it is passed": "Cómo se pasa",
+ "Container": "Contenedor",
+ "Only when the video is copied without re-encoding": "Solo cuando el vídeo se copia sin recodificar",
+ "default": "por defecto"
 }

@@ -23,7 +23,7 @@ from .. import theme
 from ..i18n import T
 from ..widgets import FlowLayout, Overlay
 from .common import clear, muted
-from .compact import FORMAT, CompactHead
+from .compact import COMPACT, CompactHead
 from .rows import OptionRow
 
 if TYPE_CHECKING:
@@ -109,7 +109,7 @@ class OptionsDialog(RowsOverlay):
     """The options of one output: its rows in two columns, "Export this output" and Done."""
 
     def __init__(self, view: AnalysisView, e: dict):
-        compact = e["d"] in FORMAT  # the MKV and the audio: a compact head (and the MKV, its tracks)
+        compact = e["d"] in COMPACT  # a compact head (the MKV with its tracks; the project with its body)
         width = {"mkv": 1100, "audio": 780}.get(e["d"], 900)
         super().__init__(view, T(e["title"]), width, columns=1 if compact else 2)
         self.e = e
@@ -127,6 +127,12 @@ class OptionsDialog(RowsOverlay):
         if compact:  # (its own "Export" box takes the place of this one)
             self.head = CompactHead(view, self, e["d"])
             self.top.addWidget(self.head)
+            self.body_w = None
+            if e["d"] == "project":
+                from .projectmenu import ProjectBody
+
+                self.body_w = ProjectBody(view, self)
+                self.top.addWidget(self.body_w)
         else:
             self.top.addWidget(enable)
         foot = QWidget()
@@ -144,10 +150,13 @@ class OptionsDialog(RowsOverlay):
         self.lay.addWidget(foot)
         if compact:
             self.fill(["mkv_subs"] if e["d"] == "mkv" else [])
-            if e["d"] != "mkv":  # (the audio: only its head; no empty space under it)
+            if e["d"] != "mkv":  # (the audio and the project: nothing in the scroll; no empty space)
                 self.scroll.hide()
-                self.head.setStyleSheet("")
+                if e["d"] == "audio":
+                    self.head.setStyleSheet("")
             self.rows.insert(0, self.head)  # (drawn again with the others when one of its options changes)
+            if self.body_w is not None:
+                self.rows.insert(1, self.body_w)
         else:
             self.fill(e["opts"])
 

@@ -6,8 +6,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .. import theme
 from ..i18n import T
@@ -22,7 +31,21 @@ FORMAT = {
     "mkv": ("codec_mkv", "bits_mkv", "flac_level_mkv", "bitrate_mkv"),
     "audio": ("codec", "bits", "flac_level", "bitrate"),
 }
+COMPACT = {"mkv", "audio", "project"}  # the outputs whose options have a compact head
 CODEC_LABELS = {"wav": "WAV", "flac": "FLAC", "ac3": "AC3", "eac3": "E-AC3", "aac": "AAC", "opus": "Opus", "mp3": "MP3"}
+
+
+def settle(widget: QWidget, dialog) -> None:
+    """After drawing a part again: its height is its content's (never squeezed) and the window is fitted to
+    it once the new controls are shown (Qt shows them right after, so they are measured then)."""
+    widget.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+
+    def fit() -> None:
+        widget.updateGeometry()
+        if dialog is not None and dialog.isVisible():
+            dialog.place()
+
+    QTimer.singleShot(0, fit)
 
 
 class CompactHead(QWidget):
@@ -31,7 +54,7 @@ class CompactHead(QWidget):
     def __init__(self, view: AnalysisView, dialog, d: str):
         super().__init__()
         self.view, self.dialog, self.d = view, dialog, d
-        self.ds = {d, *FORMAT[d]}
+        self.ds = {d, *FORMAT.get(d, ())}
         self.setObjectName("head")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(f"QWidget#head {{ border-bottom:1px solid {theme.BORDER}; }}")
@@ -57,7 +80,7 @@ class CompactHead(QWidget):
         self.dialog.enable = enable
         line.addWidget(enable)
         line.addSpacing(10)
-        line.addWidget(self._label("File"))
+        line.addWidget(self._label("Folder" if d == "project" else "File"))
         name = QLineEdit(str(V[d]["val"]))
         name.setCursorPosition(0)
         name.setPlaceholderText(T(NAME_HINTS.get(d, "empty = automatic name next to the target")))
@@ -71,6 +94,9 @@ class CompactHead(QWidget):
         pick.clicked.connect(lambda: v.choose(d))
         line.addWidget(pick)
         self.lay.addLayout(line)
+        if d not in FORMAT:  # (the project: its own body under this line)
+            settle(self, self.dialog)
+            return
         # 2) The audio format: the codec, then only what it takes
         codec_d, bits_d, level_d, rate_d = FORMAT[d]
         codec = V.get(codec_d)
@@ -99,8 +125,7 @@ class CompactHead(QWidget):
             line.addWidget(row)
         line.addStretch(1)
         self.lay.addLayout(line)
-        self.lay.activate()
-        self.setFixedHeight(self.lay.sizeHint().height())  # (its two lines whole, never squeezed)
+        settle(self, self.dialog)
 
     def _label(self, text: str) -> QLabel:
         label = QLabel(T(text))

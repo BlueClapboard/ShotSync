@@ -83,6 +83,7 @@ QComboBox {{ padding-right: 26px; }}
 QComboBox::drop-down {{ border: 0; width: 24px; subcontrol-origin: padding; subcontrol-position: center right; }}
 QComboBox::down-arrow {{ image: url({_HERE}/chevron.svg); width: 12px; height: 12px; }}
 QComboBox {{ combobox-popup: 0; }}
+QComboBox:disabled {{ background: rgba(35, 40, 49, 115); border-color: rgba(54, 60, 71, 115); color: rgba(230, 232, 236, 100); }}
 QComboBoxPrivateContainer {{ background: {PANEL2}; border: 1px solid {BORDER_CONTROL}; padding: 0; margin: 0; }}
 QComboBox QAbstractItemView {{ background: {PANEL2}; border: 1px solid {BORDER_CONTROL}; selection-background-color: #2b3440; outline: 0; }}
 QCheckBox, QRadioButton {{ spacing: 8px; }}
