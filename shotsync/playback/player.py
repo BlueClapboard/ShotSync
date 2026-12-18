@@ -82,7 +82,6 @@ TEXTS_ES = {
     "Next frame (.)": "Fotograma siguiente (.)",
     "Forward 10 s (→)": "Adelante 10 s (→)",
     "Forward 1 min (↑)": "Adelante 1 min (↑)",
-    "{0} frames · {1} skipped": "{0} fotogramas · {1} saltados",
 }
 DIFF_KINDS = {"missing_from_source": "Missing from the source", "extra_in_source": "Extra in the source",
               "repeated_in_source": "Repeated frames in the source", "replaced": "Replaced"}  # fmt: skip
@@ -236,8 +235,6 @@ class Player(QWidget):
         self.picture = Picture()
         self.time = QLabel()
         self.time.setObjectName("time")
-        self.info = QLabel()
-        self.info.setObjectName("info")
         self.bar = SyncBar(d, self.T, self.seek)
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -262,7 +259,6 @@ class Player(QWidget):
         buttons.addSpacing(10)
         buttons.addWidget(self.time)
         buttons.addStretch(1)
-        buttons.addWidget(self.info)
         self.pitch_button = QPushButton(self.T("Pitch correction"))
         self.pitch_button.setCheckable(True)
         self.pitch_button.setChecked(bool(keep_pitch))
@@ -639,7 +635,6 @@ class Player(QWidget):
     def tick(self) -> None:
         self.advance()
         self.time.setText(tc(self.pos))
-        self.info.setText(self.T("{0} frames · {1} skipped").format(self.shown, self.dropped))
         if not self.bar.dragging:
             self.bar.set_pos(self.pos)
         self.play_button.setText("▶" if self.paused else "❚❚")
