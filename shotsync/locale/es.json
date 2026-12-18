@@ -65,7 +65,8 @@
  "  target: {0}": "  destino: {0}",
  "  the audio could not be analysed ({0}); continuing with the synced segments only": "  no se pudo analizar el audio ({0}); se sigue solo con los segmentos sincronizados",
  "  the source audio does not need a speed change": "  el audio del origen no necesita cambio de velocidad",
- "  the source audio drifts {0:+.2f} ms per minute, the same in every segment ({1:+.0f} ms over the whole film): its speed is corrected to x{2:.7f} and the audio sync is repeated": "  el audio del origen deriva {0:+.2f} ms por minuto, igual en todos los segmentos ({1:+.0f} ms en toda la película): se corrige su velocidad a x{2:.7f} y se repite la sincronización del audio",
+ "  the source audio seems to drift {0:+.2f} ms per minute, the same in every segment ({1:+.0f} ms over the whole film): the audio sync is repeated with its speed corrected to x{2:.7f} to check it": "  el audio del origen parece derivar {0:+.2f} ms por minuto, igual en todos los segmentos ({1:+.0f} ms en toda la película): se repite la sincronización del audio con su velocidad corregida a x{2:.7f} para comprobarlo",
+ "  drift correction kept: the waveform deviates {0:.1f} ms from its offsets instead of {1:.1f} ms": "  se mantiene la corrección de la deriva: la forma de onda se separa {0:.1f} ms de sus desfases en vez de {1:.1f} ms",
  "  there are no text subtitles to sync": "  no hay subtítulos de texto que sincronizar",
  "  track {0} ({1}, {2}): bitmap subtitles (PGS/VobSub) cannot be retimed in parts. Convert them to SRT with OCR first (e.g. Subtitle Edit).": "  pista {0} ({1}, {2}): es de imagen (PGS/VobSub); no se puede retemporizar por partes. Conviértela antes a SRT con OCR (p. ej. Subtitle Edit).",
  "  {0:.5f} target frames per source frame (duplicated or dropped frames): a 1-frame difference is tolerated": "  {0:.5f} fotogramas del destino por cada uno del origen (fotogramas duplicados o quitados): se tolera 1 fotograma de diferencia",
@@ -386,5 +387,7 @@
  "low": "baja",
  "normal": "normal",
  "priority of the analysis: normal (default) or low (gives way to the other programs)": "prioridad del análisis: normal (por defecto) o low (baja, cede el paso a los demás programas)",
- "  performance: hardware decoding {0}, GPU calculations {1}, {2} priority": "  rendimiento: decodificación por hardware {0}, cálculos en la GPU {1}, prioridad {2}"
+ "  performance: hardware decoding {0}, GPU calculations {1}, {2} priority": "  rendimiento: decodificación por hardware {0}, cálculos en la GPU {1}, prioridad {2}",
+ "correcting it does not make the waveform fit better ({0} ms instead of {1} ms)": "corregirla no hace que la forma de onda encaje mejor ({0} ms en vez de {1} ms)",
+ "the waveform already fits its offsets ({0} ms, less than a quarter of a frame)": "la forma de onda ya encaja con sus desfases ({0} ms, menos de un cuarto de fotograma)"
 }

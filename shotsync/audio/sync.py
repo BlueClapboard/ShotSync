@@ -270,6 +270,8 @@ def segments_from_video(segments: list, target: Video, with_unverified: bool = T
 # covers plays with the target audio.
 AUDIO_WINDOW = 6.0  # s
 AUDIO_STEP = 2.0  # s
+DRIFT_GAIN = 0.5  # a drift correction is kept only if it at least halves the deviation of the waveform
+DRIFT_MIN_FRAMES = 0.25  # ... and only if without it the waveform deviates more than this (in frames, median)
 NOISE_WINDOWS = 400  # windows measured at a wrong offset to know the noise of the film (see _noise_level)
 # s: windows with closer offsets are the same range (1/4 of a frame: below that it is measurement noise, not
 # an edit change)
@@ -543,23 +545,50 @@ def audio_engine(
     )
 
     A_segment = [b["A"] for b in blocks]
+    state.run.measure_audio["spread"] = _spread(per_segment, A_segment, noise)
 
     # 3) Drift: once synced, how far each measurement still deviates from its segment offset. If the source
     # audio runs slightly slower or faster than the target by a constant factor, that error grows with the same
     # slope inside every segment: its speed is corrected with that single factor (the whole audio, no cuts)
-    # and the audio sync is repeated. Only a clear factor for the whole film, never one per segment.
+    # and the audio sync is repeated. Only a clear factor for the whole film, never one per segment, and only
+    # if it is worth it and proves itself: without it the waveform must deviate more than a quarter of a frame
+    # from its offsets, and with it at most half as much (otherwise a chance slope, e.g. from tiny differences
+    # between ffmpeg versions, would move correct audio).
     if image_speed is None and not getattr(args, "correct_drift", True):
         log.info(_t("  audio drift: not checked (the drift correction is turned off)"))
     elif image_speed is None:
         k_right, reason = audio_drift(per_segment, A_segment, vis, total, noise)
-        if k_right:
+        before = _spread(per_segment, A_segment, noise)
+        if k_right and (before is None or before <= DRIFT_MIN_FRAMES / fps):
+            # Without the correction the waveform already fits its offsets within the precision of the
+            # measurement: the slope is chance (or too small to matter) and the audio keeps its speed.
+            reason = _t("the waveform already fits its offsets ({0} ms, less than a quarter of a frame)").format(
+                "?" if before is None else f"{before * 1000:.1f}"
+            )
+        elif k_right:
             audio_speed = speed_factor / (1 - k_right)
             log.info(
                 _t(
-                    "  the source audio drifts {0:+.2f} ms per minute, the same in every segment ({1:+.0f} ms over the whole film): its speed is corrected to x{2:.7f} and the audio sync is repeated"
+                    "  the source audio seems to drift {0:+.2f} ms per minute, the same in every segment ({1:+.0f} ms over the whole film): the audio sync is repeated with its speed corrected to x{2:.7f} to check it"
                 ).format(k_right * 60000, k_right * total * 1000, 1 / audio_speed)
             )
-            return audio_engine(segments, target, args, audio_speed, sr, image_speed=speed_factor)
+            kept = dict(state.run.measure_audio)
+            corrected = audio_engine(segments, target, args, audio_speed, sr, image_speed=speed_factor)
+            after = state.run.measure_audio.get("spread")
+            if after is not None and after <= DRIFT_GAIN * before:
+                log.info(
+                    _t("  drift correction kept: the waveform deviates {0:.1f} ms from its offsets instead of {1:.1f} ms").format(
+                        after * 1000, before * 1000
+                    )
+                )
+                return corrected
+            # The correction does not make the waveform fit clearly better: the slope was chance and the audio
+            # stays at the speed of the video.
+            state.run.measure_audio.clear()
+            state.run.measure_audio.update(kept)
+            reason = _t("correcting it does not make the waveform fit better ({0} ms instead of {1} ms)").format(
+                "?" if after is None else f"{after * 1000:.1f}", f"{before * 1000:.1f}"
+            )
         log.info(_t("  audio drift: nothing corrected, {0}").format(reason))
 
     # 4) Outside the picture, audio is not searched on its own: the audio of each segment is only extended
@@ -690,6 +719,14 @@ def audio_engine(
         )
     gain = float(np.median(gains)) if gains else 1.0
     return segs, gain, x_source, speed_factor
+
+
+def _spread(per_segment, A_segment, noise: float) -> float | None:
+    """How far the waveform windows measured above the noise are from the offset of their segment: the median
+    of their distances in seconds (None if there are none). With a real drift it shrinks clearly once the
+    speed is corrected; with a chance slope it stays the same."""
+    d = [abs(A - A_segment[k]) for k, m in enumerate(per_segment) for c, A, rel in m if rel > noise]
+    return float(np.median(d)) if d else None
 
 
 def audio_drift(per_segment, A_segment, vis, total_duration: float, noise: float = 0.0):
