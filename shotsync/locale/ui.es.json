@@ -553,5 +553,7 @@
  "Synced by picture only": "Sincronizado solo por imagen",
  "The audio has nothing in common to measure; the offset of the picture is used ({0})": "El audio no tiene nada en común que medir; se usa el desfase de la imagen ({0})",
  "Recovered audio": "Audio recuperado",
- "Source audio with no matching picture, placed here because its waveform matches the target's ({0}). Listen to it": "Audio del origen sin imagen correspondiente, colocado aquí porque su forma de onda coincide con la del destino ({0}). Escúchalo"
+ "Source audio with no matching picture, placed here because its waveform matches the target's ({0}). Listen to it": "Audio del origen sin imagen correspondiente, colocado aquí porque su forma de onda coincide con la del destino ({0}). Escúchalo",
+ "Pitch correction": "Corrección de tono",
+ "Pitch of the source audio when its speed is changed: on, as the original; off, higher when sped up": "Tono del audio del origen cuando se cambia su velocidad: activada, como el original; desactivada, más agudo al acelerar"
 }

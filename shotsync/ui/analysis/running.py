@@ -148,10 +148,16 @@ class WindowRunning:
             from ...playback.preview import PreviewWindow
 
             self.preview = PreviewWindow(self)
+            self.preview.pitch_changed.connect(self.pitch_from_player)
         self.preview.open(d, source, target, max(0.0, t), V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")), i18n.language())
         self.sync.bar.playhead = max(0.0, t)
         self.player_timer.start()
         self._poll_player()
+
+    def pitch_from_player(self, keep: bool) -> None:
+        """The pitch button of the preview or of the editor: the same choice for the window and the outputs."""
+        if "pitch" in self.opts.opts:
+            self.changed("pitch", "keep" if keep else "speed", render=True)
 
     def play_jump(self, delta: float) -> None:
         p = self.preview
@@ -191,6 +197,7 @@ class WindowRunning:
         w = EditorScreen(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")))
         w.saved.connect(self.check_analysis)
         w.back.connect(self.close_editor)
+        w.pitch_changed.connect(self.pitch_from_player)
         self.editor = w
         self.stack.addWidget(w)
         self.stack.setCurrentWidget(w)

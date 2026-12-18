@@ -74,6 +74,8 @@ TEXTS_ES = {
     "Back 10 s (←)": "Atrás 10 s (←)",
     "Previous frame (,)": "Fotograma anterior (,)",
     "Play / pause (space)": "Reproducir / pausa (espacio)",
+    "Pitch correction": "Corrección de tono",
+    "Pitch of the source audio when its speed is changed: on, as the original; off, higher when sped up": "Tono del audio del origen cuando se cambia su velocidad: activada, como el original; desactivada, más agudo al acelerar",
     "Next frame (.)": "Fotograma siguiente (.)",
     "Forward 10 s (→)": "Adelante 10 s (→)",
     "Forward 1 min (↑)": "Adelante 1 min (↑)",
@@ -207,6 +209,7 @@ class Player(QWidget):
     the analysis view for the playhead of the sync bar."""
 
     _peaks_ready = Signal()  # (from the thread that reads the peaks)
+    pitch_changed = Signal(bool)  # the pitch button pressed: the program keeps the choice
 
     def __init__(self, d: dict, source: str, target: str, keep_pitch: bool, silent_gaps: bool, language: str):
         super().__init__()
@@ -245,6 +248,15 @@ class Player(QWidget):
         buttons.addWidget(self.time)
         buttons.addStretch(1)
         buttons.addWidget(self.info)
+        self.pitch_button = QPushButton(self.T("Pitch correction"))
+        self.pitch_button.setCheckable(True)
+        self.pitch_button.setChecked(bool(keep_pitch))
+        self.pitch_button.setFocusPolicy(Qt.NoFocus)
+        self.pitch_button.setCursor(Qt.PointingHandCursor)
+        self.pitch_button.setToolTip(self.T("Pitch of the source audio when its speed is changed: on, as the original; off, higher when sped up"))
+        self.pitch_button.setStyleSheet("QPushButton:checked { background:#2b3440; color:#ffffff; border-color:#566070; }")
+        self.pitch_button.toggled.connect(lambda c: self.set_keep_pitch(c, emit=True))
+        buttons.addWidget(self.pitch_button)
         panel = QFrame()
         panel.setObjectName("panel")
         inner = QVBoxLayout(panel)
@@ -257,6 +269,22 @@ class Player(QWidget):
         lay.setContentsMargins(8, 8, 8, 8)
         lay.addWidget(panel)
         self.setFocusPolicy(Qt.StrongFocus)
+
+    def set_keep_pitch(self, keep: bool, emit: bool = False) -> None:
+        """With or without pitch correction, heard at once (playing: again from where it is)."""
+        keep = bool(keep)
+        if hasattr(self, "pitch_button") and self.pitch_button.isChecked() != keep:
+            self.pitch_button.blockSignals(True)
+            self.pitch_button.setChecked(keep)
+            self.pitch_button.blockSignals(False)
+        if keep != self.keep_pitch:
+            self.keep_pitch = keep
+            if not self.paused:
+                self.start(self.now())
+            else:
+                self._prep_timer.start()  # (the prepared sound, again with it)
+        if emit:
+            self.pitch_changed.emit(keep)
 
     def _engine_init(self, d: dict, source: str, target: str, keep_pitch: bool, silent_gaps: bool) -> None:
         """What plays: the two ffmpeg processes, the queues and the clock (shared with the editor's viewer)."""

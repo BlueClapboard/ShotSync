@@ -63,6 +63,8 @@ class PreviewWindow(QWidget):
     """The preview window: without the system frame, in the program's style; it opens centred over the
     program the first time and then where it was left."""
 
+    pitch_changed = Signal(bool)  # the pitch button of its player pressed
+
     def __init__(self, main: QMainWindow):
         super().__init__(main, Qt.Window | Qt.FramelessWindowHint)
         self.main, self.player, self.key, self.placed = main, None, None, False
@@ -87,15 +89,18 @@ class PreviewWindow(QWidget):
         self.timer.timeout.connect(lambda: self.player and self.player.tick())
 
     def open(self, d: dict, source: str, target: str, t: float, keep_pitch: bool, silent_gaps: bool, language: str):
-        key = (json.dumps(d, sort_keys=True), source, target, keep_pitch, silent_gaps, language)
+        key = (json.dumps(d, sort_keys=True), source, target, silent_gaps, language)  # (the pitch changes in place)
         if key != self.key:  # another analysis or other options: a new player
             if self.player is not None:
                 self.player.shutdown()
                 self.player.setParent(None)
                 self.player.deleteLater()
             self.player = Player(d, source, target, keep_pitch, silent_gaps, language)
+            self.player.pitch_changed.connect(self.pitch_changed)
             self.inner.insertWidget(1, self.player, 1)
             self.key = key
+        else:
+            self.player.set_keep_pitch(keep_pitch)
         self.titlebar.label.setText("Previsualización" if language == "es" else "Preview")
         self.setWindowTitle("ShotSync - " + self.titlebar.label.text())
         if not self.placed:

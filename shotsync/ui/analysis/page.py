@@ -104,7 +104,6 @@ class WindowPage:
         head = QLabel(T("Export"))
         head.setProperty("heading", True)
         head.setStyleSheet("min-height:22px;")  # (the height of its line of text)
-        lay.addWidget(head)
         pitch = QVBoxLayout()
         pitch.setSpacing(4)
         lab = QLabel(T("Pitch of the source audio"))
@@ -112,7 +111,9 @@ class WindowPage:
         pitch.addWidget(lab)
         self.pitch = OptionRow(self, "pitch", card=True) if "pitch" in self.opts.opts else QWidget()
         pitch.addWidget(self.pitch)
-        lay.addLayout(pitch)
+        lay.addLayout(pitch)  # (above the outputs: the preview and the editor sound with it too)
+        lay.addSpacing(6)
+        lay.addWidget(head)
         self.export_cards = {e["d"]: ExportCard(self, e) for e in EXPORTS if e["d"] in self.opts.opts}
         for c in self.export_cards.values():
             lay.addWidget(c)
