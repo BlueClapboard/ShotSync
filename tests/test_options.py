@@ -69,3 +69,23 @@ def test_project_folder_follows_the_target(options):
     assert o.update_project_path() and o.V["project"]["val"] == "D:\\films\\AAF\\"
     o.V["project"]["val"] = r"E:\mine"
     assert not o.update_project_path() and o.V["project"]["val"] == r"E:\mine"
+
+
+def test_output_names_follow_the_videos():
+    o = Options(program_options())
+    o.V["target"] = "D:\\films\\Film.mkv"
+    o.update_auto_names()
+    assert o.V["mkv"]["val"] == "D:\\films\\Film.synced.mkv"
+    assert o.V["audio"]["val"] == "D:\\films\\Film.synced.audio.und.wav"
+    assert o.V["subs_output"]["val"] == "D:\\films\\"
+    o.info["source"] = {"audio": [{"language": "spa"}]}
+    o.V["codec"] = "flac"
+    assert o.update_auto_names() == ["audio"] and o.V["audio"]["val"] == "D:\\films\\Film.synced.audio.spa.flac"
+    o.V["mkv"]["val"] = "E:\\mine.mkv"  # (chosen by hand: kept)
+    o.V["codec"] = "ac3"
+    o.update_auto_names()
+    assert o.V["mkv"]["val"] == "E:\\mine.mkv" and o.V["audio"]["val"].endswith(".spa.ac3")
+    o.V["target"] = "D:\\other\\Two.mkv"  # (a new target: all back to the automatic ones)
+    o.forget_output_names()
+    o.update_auto_names()
+    assert o.V["mkv"]["val"] == "D:\\other\\Two.synced.mkv" and o.V["subs_output"]["val"] == "D:\\other\\"

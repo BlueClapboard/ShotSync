@@ -73,7 +73,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
         self.player_timer = QTimer(self)  # where the preview is playing (the blue line)
         self.player_timer.setInterval(400)
         self.player_timer.timeout.connect(self._poll_player)
-        self.opts.update_project_path()
+        self.opts.update_auto_names()
         for s in ("source", "target"):
             if self.opts.V.get(s):
                 self.probe(s)

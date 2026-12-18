@@ -325,6 +325,7 @@ class Options:
         self.info = {"source": None, "target": None}  # what data.probe read of each video
         self.has_analysis = False
         self.auto_project = None
+        self.auto_names = {}  # the automatic file or folder last shown for each output (it follows the videos)
 
     # --- values
     def is_active(self, d: str) -> bool:
@@ -621,6 +622,69 @@ class Options:
         p["val"] = auto
         self.auto_project = auto
         return True
+
+    # --- the files and folders of the outputs: their automatic ones are shown (and follow the target, the format
+    # and the audio language) until they are changed by hand
+    def auto_name(self, d: str) -> str:
+        t = str(self.V.get("target") or "").strip()
+        i = max(t.rfind("\\"), t.rfind("/"))
+        if not t or i < 0:
+            return ""
+        folder, name = t[: i + 1], t[i + 1 :]
+        stem = name[: name.rfind(".")] if "." in name else name
+        if d == "project":
+            return self.auto_project_path(self.V.get("project_format"))
+        if d == "subs_output":
+            return folder
+        if d == "mkv":
+            return folder + stem + ".synced.mkv"
+        if d == "audio":
+            return folder + stem + ".synced.audio." + self.audio_language() + AUDIO_EXT.get(self.V.get("codec"), ".wav")
+        return ""
+
+    def audio_language(self) -> str:
+        """The language of the synced audio: the one given, else the source track's (as the program does)."""
+        given = self.V.get("audio_language")
+        given = str(given.get("val") or "").strip() if isinstance(given, dict) and given.get("on") else ""
+        if given:
+            return given
+        audio = (self.info.get("source") or {}).get("audio") or []
+        try:
+            return audio[int(self.V.get("source_track") or 0)].get("language") or "und"
+        except (ValueError, IndexError):
+            return "und"
+
+    def is_auto_name(self, d: str, v) -> bool:
+        v = str(v or "").strip()
+        if d == "project":
+            return self.is_auto_path(v)
+        if v == "" or v == self.auto_names.get(d) or v == self.auto_name(d):
+            return True
+        if d == "audio":  # (the automatic name with another language or format)
+            a = self.auto_name(d)
+            base = a[: a.find(".synced.audio.") + len(".synced.audio.")] if ".synced.audio." in a else ""
+            rest = v[len(base) :] if base and v.startswith(base) else None
+            return rest is not None and re.fullmatch(r"[^.\\/]+\.[A-Za-z0-9]+", rest) is not None
+        return False
+
+    def update_auto_names(self) -> list:
+        """The outputs whose file or folder is still the automatic one: shown with the current one. Returns
+        those changed."""
+        changed = []
+        for d in ("mkv", "audio", "subs_output", "project"):
+            p = self.V.get(d)
+            if not isinstance(p, dict):
+                continue
+            auto = self.auto_name(d)
+            if not auto or not self.is_auto_name(d, p["val"]):
+                continue
+            self.auto_names[d] = auto
+            if d == "project":
+                self.auto_project = auto
+            if p["val"] != auto:
+                p["val"] = auto
+                changed.append(d)
+        return changed
 
     def video_changed(self, d: str) -> list:
         """A new video: its audio track (and, for the source, the audio language) back to the default, and the

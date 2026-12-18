@@ -63,12 +63,13 @@ class WindowOptions:
         if d == "source_track":  # (a different source audio: its format, unless chosen by hand)
             for k in o.follow_source_audio():
                 self.render(k)
+            self._project_path()
         if render:
             self.render(d)
             if d in ("codec", "codec_mkv", "source_track", "audio_language"):  # (their bitrates, the MKV tracks)
                 for k in ("bitrate", "bitrate_mkv", "mkv_subs"):
                     self.render(k)
-            if d == "project_format":
+            if d in ("project_format", "codec", "source_track", "audio_language"):
                 self._project_path()
             if any(d in e["opts"] for e in EXPORTS):
                 self.update_exports()
@@ -85,6 +86,8 @@ class WindowOptions:
             if d == "target":
                 self._project_path()
             return
+        if d in ("mkv", "audio", "subs_output", "project"):  # (left empty: the automatic one again)
+            self._project_path()
         self.render(d)
         self.update_exports()
         if d == "analysis":
@@ -104,6 +107,8 @@ class WindowOptions:
                 self.options_dlg.enable.blockSignals(False)
         else:
             self.render(d)
+            if d == "audio_language":
+                self._project_path()
         if d == "analysis":
             self.check_analysis()
         self.refresh()
@@ -111,7 +116,7 @@ class WindowOptions:
     def reset(self, d: str) -> None:
         self.opts.reset(d)
         self.render(d)
-        if d == "project_format":
+        if d in ("project_format", "codec", "source_track", "audio_language"):
             self._project_path()
         self.update_exports()
         self.refresh()
@@ -170,8 +175,9 @@ class WindowOptions:
         return T("already synced with the target")
 
     def _project_path(self) -> None:
-        if self.opts.update_project_path():
-            self.render("project")
+        """The files and folders of the outputs still automatic: shown with the current ones."""
+        for d in self.opts.update_auto_names():
+            self.render(d)
 
     def update_exports(self) -> None:
         for c in self.export_cards.values():
@@ -251,6 +257,7 @@ class WindowOptions:
         if side == "source":
             for k in self.opts.follow_source_audio():  # (the outputs take the format of the source audio)
                 self.render(k)
+            self._project_path()  # (the audio name: the language and format of the source audio)
             self.render("sub")
             self.update_exports()
         self.refresh()
