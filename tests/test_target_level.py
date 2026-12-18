@@ -79,3 +79,28 @@ def test_the_editor_sees_the_ranges_as_the_export():
             assert abs(right[0] - after[0]) < 1e-6 and abs(right[2] - after[2]) < 1e-9
         assert edge == (i == 0 or i == len(plan) - 1)
     assert any(abs(a - m.snap_time(8.0)) < 1e-3 for a, *_r in ranges)
+
+
+def test_one_reading_gives_the_same_audio(tmp_path):
+    """The audio the analysis measures, extracted together with the one its loudness is measured on, is exactly
+    the one extracted alone; and so is the loudness."""
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from shotsync.audio.extraction import extract_audio, extract_measure_and_loudness
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    f = tmp_path / "a.mka"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=20:a=0.2:r=48000",
+                    "-f", "lavfi", "-i", "sine=f=330:d=20:r=48000", "-filter_complex", "[0][1]amerge=2",
+                    "-c:a", "flac", str(f)], check=True)  # fmt: skip
+    for speed in (1.0, 25 / 23.976):
+        alone = extract_audio(f, 0, 8000, 1, speed, "f32le")
+        loud = tmp_path / "l.raw"
+        both = extract_measure_and_loudness(f, 0, 8000, speed, TL.SR, loud)
+        assert both == alone
+        extract_audio(f, 0, TL.SR, None, speed, "s16le", str(tmp_path / "l2.raw"))
+        assert np.allclose(TL._frames(loud, 2), TL._frames(tmp_path / "l2.raw", 2), atol=0.01)

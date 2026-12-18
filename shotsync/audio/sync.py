@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import subprocess
 from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,7 +16,7 @@ from ..i18n import _t
 from ..log import log, progress
 from ..utils import duration
 from ..video.reader import Video, cache_file, cache_write
-from .extraction import extract_audio
+from .extraction import audio_info, extract_audio, extract_measure_and_loudness
 from .measure import _measure_one, envelope, measure_windows
 
 
@@ -331,13 +332,25 @@ def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None 
     """Mono audio at sr Hz with the speed corrected, extracted with ffmpeg: from the copy of the track made
     while reading the video (state.run.audio_copies: a small file instead of the whole video, with exactly
     the same audio) or, if there is none, from the video itself. It is then kept for the next analyses."""
+    import tempfile
+
+    from .target_level import SR as LOUD_SR
+    from .target_level import save_profile
+
     source = state.run.audio_copies.get((str(path), track))
-    if source is not None and Path(source).exists():
-        # measured from the start of the video, not of the copy (see extract_audio, time_origin)
-        origin = _start_time(path)
-        data = extract_audio(Path(source), 0, sr, 1, speed, "f32le", progress_label=label, time_origin=origin)
-    else:
-        data = extract_audio(path, track, sr, 1, speed, "f32le", progress_label=label)
+    copy = source is not None and Path(source).exists()
+    # in the same reading, the audio its loudness is measured on (audio/target_level: so the video is not
+    # read again for it)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        loud = Path(tmp) / "loud.raw"
+        if copy:  # measured from the start of the video, not of the copy (see extract_audio, time_origin)
+            data = extract_measure_and_loudness(Path(source), 0, sr, speed, LOUD_SR, loud, label, _start_time(path))
+        else:
+            data = extract_measure_and_loudness(path, track, sr, speed, LOUD_SR, loud, label)
+        try:
+            save_profile(path, track, speed, loud, audio_info(Path(source) if copy else Path(path), 0 if copy else track)[1])
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            pass  # (measured later, when it is needed)
     x = np.frombuffer(data, np.float32)
     _save_audio(path, track, sr, speed, x)
     return x

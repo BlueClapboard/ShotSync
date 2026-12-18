@@ -139,6 +139,28 @@ def _extract_audio(
     return subprocess.run(cmd, capture_output=True, check=True).stdout
 
 
+def extract_measure_and_loudness(path: Path, track: int, sr: int, speed: float, loud_sr: int, loud_file,
+                                 progress_label: str | None = None, time_origin: float | None = None) -> bytes:  # fmt: skip
+    """In one reading of the file, the two audios the analysis measures: mono at sr Hz (returned, f32, exactly
+    as extract_audio(path, track, sr, 1, speed, "f32le")) and, with its own channels at loud_sr Hz, the one
+    its loudness is measured on (s16 to loud_file)."""
+    filters = _audio_filters(path, track, sr, speed, "f32le")
+    k = next((i for i, f in enumerate(filters) if f.startswith("aresample=") and f != TIMING), len(filters))
+    before, after = filters[:k], filters[k:]  # (the resampling and what follows it: one per output)
+    loud_after = [f.replace(f"aresample={sr}", f"aresample={loud_sr}", 1) if f.startswith(f"aresample={sr}") else f for f in after]
+    cmd = ["ffmpeg", "-v", "error", "-y"]
+    if time_origin is not None:
+        cmd += ["-copyts"]
+        before = [f"asetpts=PTS-{time_origin:.6f}/TB"] + before
+    graph = f"[0:a:{track}]{','.join(before)},asplit=2[m][l];[m]{','.join(after)}[mo];[l]{','.join(loud_after)}[lo]"
+    cmd += ["-i", str(path), "-filter_complex", graph,
+            "-map", "[mo]", "-ac", "1", "-f", "f32le", "-",
+            "-map", "[lo]", "-f", "s16le", str(loud_file)]  # fmt: skip
+    if progress_label:
+        return ffmpeg_with_progress(cmd, progress_label, duration(path) * speed, capture=True)
+    return subprocess.run(cmd, capture_output=True, check=True).stdout
+
+
 DITHER_16 = "aresample=osf=s16:dither_method=triangular"  # dither when reducing to 16 bits
 # the audio follows its timestamps from time 0: what cannot be decoded is silence, never left out (see
 # _audio_filters)

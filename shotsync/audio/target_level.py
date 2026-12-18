@@ -76,22 +76,48 @@ class Reader:
 
 
 FRAME = 0.4  # s: the loudness frames (BS.1770 blocks)
-PROFILE_VERSION = 1
+PROFILE_VERSION = 2
 
 
-def _profile(path, track: int, speed: float, keep_pitch: bool, label: str) -> np.ndarray:
+def _frames(raw: Path, channels: int) -> np.ndarray:
+    """The loudness in 400 ms frames of audio at SR Hz, s16 with its channels, in a file."""
+    k = _k_weighting(SR)
+    x = np.memmap(raw, np.int16, "r")
+    x = x[: len(x) // channels * channels].reshape(-1, channels)
+    step = int(round(60 / FRAME)) * int(round(FRAME * SR))  # (60 s: a whole number of frames)
+    parts = [_multichannel_loudness(x[i : i + step] / 32768, SR, k) for i in range(0, len(x), step)]
+    del x  # (the file is closed before it goes)
+    return np.concatenate(parts) if parts else np.array([])
+
+
+def save_profile(path, track: int, speed: float, raw: Path, channels: int) -> np.ndarray:
+    """Keeps the loudness of a whole track (see _profile) from its audio at SR Hz (s16, its channels), extracted
+    in the same reading as the audio the analysis measures (audio.sync._extracted_audio)."""
+    from ..video.reader import cache_write
+
+    l = _frames(Path(raw), channels)
+    try:
+        np.savez(cache_write(Path(path), ".loudness.npz"), l=l, track=int(track or 0), speed=float(speed), sr=SR,
+                 version=PROFILE_VERSION)  # fmt: skip
+    except OSError:
+        pass
+    return l
+
+
+def _profile(path, track: int, speed: float, label: str) -> np.ndarray:
     """The loudness of a whole audio track in 400 ms frames (LUFS, BS.1770, K-weighted, with its channels), on
-    its timeline (the speed corrected). Kept in the target's work folder: only the first analysis reads the
-    whole video (from the copy of the track made while reading it, if there is one)."""
-    from ..video.reader import cache_file, cache_write
+    its timeline (the speed corrected). Normally measured in the same reading as the audio the analysis
+    measures and kept in the target's work folder; if it is not there (that audio came from an earlier
+    analysis), the track is read now, once (from the copy made while reading the video, if there is one)."""
+    from ..video.reader import cache_file
 
     path, track = Path(path), int(track or 0)
     cache = cache_file(path, ".loudness.npz")
     try:
         if cache.stat().st_mtime > path.stat().st_mtime:
             with np.load(cache) as d:
-                if (int(d["track"]) == track and float(d["speed"]) == float(speed) and bool(d["keep_pitch"]) == keep_pitch
-                        and int(d["sr"]) == SR and int(d["version"]) == PROFILE_VERSION):  # fmt: skip
+                if (int(d["track"]) == track and float(d["speed"]) == float(speed) and int(d["sr"]) == SR
+                        and int(d["version"]) == PROFILE_VERSION):  # fmt: skip
                     return d["l"]
     except (OSError, KeyError, ValueError):
         pass
@@ -101,23 +127,10 @@ def _profile(path, track: int, speed: float, keep_pitch: bool, label: str) -> np
         from .sync import _start_time
 
         origin = _start_time(path)
-    channels = audio_info(src, idx)[1]
-    k = _k_weighting(SR)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         raw = Path(tmp) / "a.raw"
-        extract_audio(src, idx, SR, None, speed, "s16le", str(raw), progress_label=label, keep_pitch=keep_pitch,
-                      time_origin=origin)  # fmt: skip
-        x = np.memmap(raw, np.int16, "r")
-        x = x[: len(x) // channels * channels].reshape(-1, channels)
-        step = int(round(60 / FRAME)) * int(round(FRAME * SR))  # (60 s: a whole number of frames)
-        l = np.concatenate([_multichannel_loudness(x[i : i + step] / 32768, SR, k) for i in range(0, len(x), step)] or [np.array([])])
-        x = None  # (the file is closed before the folder goes)
-    try:
-        np.savez(cache_write(path, ".loudness.npz"), l=l, track=track, speed=speed, keep_pitch=keep_pitch, sr=SR,
-                 version=PROFILE_VERSION)  # fmt: skip
-    except OSError:
-        pass
-    return l
+        extract_audio(src, idx, SR, None, speed, "s16le", str(raw), progress_label=label, time_origin=origin)
+        return save_profile(path, track, speed, raw, audio_info(src, idx)[1])
 
 
 def measure_reference(segs: list, args, speed: float) -> dict | None:
@@ -129,9 +142,8 @@ def measure_reference(segs: list, args, speed: float) -> dict | None:
     if not common:
         return None
     try:
-        ls = _profile(args.source, args.source_track, speed, getattr(args, "pitch", "keep") == "keep",
-                      _t("measuring the loudness of the source audio"))  # fmt: skip
-        lt = _profile(args.target, args.target_track, 1.0, False, _t("measuring the loudness of the target audio"))
+        ls = _profile(args.source, args.source_track, speed, _t("measuring the loudness of the source audio"))
+        lt = _profile(args.target, args.target_track, 1.0, _t("measuring the loudness of the target audio"))
     except (subprocess.CalledProcessError, OSError) as e:
         log.info(_t("  the loudness of the audio could not be measured ({0})").format(e))
         return None
