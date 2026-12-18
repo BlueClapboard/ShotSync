@@ -12,7 +12,7 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QImage, QPixmap, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QApplication,
@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import i18n, icons, theme
+from . import i18n, icons, prefs, theme
 from .i18n import T
 from .options import (
     AUDIO_EXT,
@@ -695,7 +695,7 @@ class AnalysisView(QMainWindow):
         super().__init__()
         self.opts = Options(options)
         self.program, self.python = program, python
-        self.settings = QSettings("ShotSync", "ShotSync")
+        self.settings = prefs.settings()
         try:
             self.opts.load(json.loads(self.settings.value("options", "null") or "null"))
         except ValueError:
@@ -1608,7 +1608,7 @@ def main(argv=None) -> int:
 
     # the language chosen last time; the first time, the one of the system (Spanish or English)
     first = "es" if QLocale.system().language() == QLocale.Spanish else "en"
-    lang = a.lang or str(QSettings("ShotSync", "ShotSync").value("lang", first))
+    lang = a.lang or str(prefs.settings().value("lang", first))
     i18n.set_language(lang)
     if not pyav_ready():
         return 1

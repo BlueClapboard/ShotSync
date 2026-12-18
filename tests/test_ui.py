@@ -1,0 +1,248 @@
+"""The windows, without a person in front of them (Qt's "offscreen" platform: nothing appears on the screen):
+the main window reads a pair of small made-up videos and their analysis, changes language, opens and closes its
+windows; the editor opens, shows the frames of both videos, follows the playhead dragged with the mouse, edits,
+undoes, plays the edits and saves them in the analysis. The person's own settings are never touched
+(SHOTSYNC_SETTINGS: a file in the test's folder)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+pytest.importorskip("av")
+if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+    pytest.skip("needs ffmpeg and ffprobe", allow_module_level=True)
+
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
+FT, FS, SECONDS = 24000 / 1001, 24.0, 12  # target and source frame rates, length
+
+
+def make_video(path: Path, fps: float, size: str, hue: int, freq: int) -> None:
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate={fps}:duration={SECONDS}",
+                    "-f", "lavfi", "-i", f"sine=frequency={freq}:sample_rate=48000:duration={SECONDS}",
+                    "-vf", f"hue=h={hue}", "-c:v", "libx264", "-g", "24", "-pix_fmt", "yuv420p", "-c:a", "flac",
+                    "-ac", "2", "-y", str(path)], check=True)  # fmt: skip
+
+
+def analysis_json(source: Path, target: Path) -> dict:
+    """An analysis of the pair as the program saves it: two picture segments, two audio clips."""
+    nt, ns = round(SECONDS * FT), round(SECONDS * FS)
+    segs = []
+    for a0, a1, off in ((0, 119, 0.0), (130, ns - 10, 3.0)):
+        segs.append({"a0": a0, "a1": a1, "offset_frames": off, "shots": 2, "confidence": 0.9,
+                     "source_start": a0 / FS, "source_end": (a1 + 1) / FS, "target_start": (a0 + off) / FT,
+                     "target_end": (a1 + 1 + off) / FT, "frames": a1 - a0 + 1, "offset_seconds": off / FT,
+                     "non_matching_shots": [], "different_length_shots": []})  # fmt: skip
+    audio = [{"start": 0.0, "end": 5.0, "A": 0.0, "measured": "waveform", "confidence": 9.0, "visual": True,
+              "source_start": 0.0, "source_end": 5.0},
+             {"start": 5.6, "end": 11.0, "A": 0.125, "measured": "picture", "confidence": 0.0, "visual": True,
+              "source_start": 5.475, "source_end": 10.875}]  # fmt: skip
+    video = lambda p, fps, n: {"path": str(p), "name": p.name, "size": p.stat().st_size, "fps": fps, "frames": n, "ivtc": False}  # noqa: E731
+    return {"format": "shotsync.analysis", "version": 2, "source": video(source, FS, ns), "target": video(target, FT, nt),
+            "options": {"source_track": 0, "target_track": 0, "framing": "auto", "speed": "auto", "ivtc": "auto",
+                        "analog": False, "no_audio": False, "splice_max": 0.5, "splice_search": 0.5,
+                        "no_unverified": False, "correct_drift": True},
+            "speed": 1.0, "audio_speed": 1.0, "ratio": 1.0, "target_gain": 1.0, "audio_analysed": True,
+            "segments": segs, "audio": audio,
+            "differences": [{"kind": "missing_from_source", "a0": 120, "a1": 119, "n0": 120, "n1": 132,
+                             "frames_src": 0, "frames_dst": 13}],
+            "splices": [], "audio_found": [], "markers": [], "gap_gains": []}  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def pair(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("ui")
+    source, target = folder / "source.mkv", folder / "target.mkv"
+    make_video(source, FS, "256x144", 90, 440)
+    make_video(target, FT, "320x180", 0, 660)
+    from shotsync.analysis_store import analysis_path
+
+    path = analysis_path(argparse.Namespace(source=source, target=target))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(analysis_json(source, target), indent=1), encoding="utf-8")
+    return {"source": source, "target": target, "analysis": path, "folder": folder}
+
+
+@pytest.fixture(scope="module")
+def app(tmp_path_factory):
+    os.environ["SHOTSYNC_SETTINGS"] = str(tmp_path_factory.mktemp("settings") / "settings.ini")
+    application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from shotsync.ui import theme
+
+    theme.apply(application)
+    yield application
+
+
+def wait_for(condition, timeout=20.0, what="the condition"):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        QTest.qWait(50)
+        if condition():
+            return
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+@pytest.fixture()
+def window(app, pair):
+    from shotsync.launcher.backend import PACKAGE_DIR, console_python
+    from shotsync.ui import i18n
+    from shotsync.ui.analysis import AnalysisView, read_options
+
+    i18n.set_language("es")
+    w = AnalysisView(read_options("es"), str(PACKAGE_DIR), console_python())
+    w.resize(1400, 900)
+    w.show()
+    for side in ("source", "target"):
+        w.changed(side, str(pair[side]), True)
+        w.finished(side)
+    wait_for(lambda: len(w.probed) == 2, what="both videos read")
+    yield w
+    if w.editor is not None:
+        w.editor.model.saved = w.editor.model.snapshot()  # (no question about changes not saved)
+        w.editor.stop()
+    w.close()
+    w.deleteLater()
+    QTest.qWait(100)
+
+
+# --- the main window ------------------------------------------------------------------------------------
+
+
+def test_window_reads_the_videos_and_finds_the_analysis(window):
+    assert window.opts.has_analysis
+    assert window.model.duration == pytest.approx(round(SECONDS * FT) / FT, abs=0.01)
+    assert "24 fps" in window.cards["source"].info.text() and "0:00:12" in window.cards["target"].info.text()
+
+
+def test_language_changes_in_place_and_keeps_everything(window):
+    from shotsync.ui import i18n
+
+    page = window.stack.widget(0)
+    window.set_language("en")
+    assert i18n.language() == "en" and window.stack.widget(0) is not page  # (the page made again)
+    assert window.opts.V["source"] and window.opts.has_analysis and len(window.probed) == 2
+    window.set_language("es")
+    assert i18n.language() == "es"
+
+
+def test_windows_open_and_close(window):
+    window.open_advanced()
+    assert window.advanced_dlg.isVisible()
+    window.advanced_dlg.close_overlay()
+    window.open_log()
+    assert window.log_dlg.isVisible() and "source.mkv" in window.log_dlg.cmd.toPlainText()
+    window.log_dlg.close_overlay()
+    window.options_window(next(iter(window.export_cards)))
+    assert window.options_dlg.isVisible()
+    window.options_dlg.close_overlay()
+    assert not window.options_dlg.isVisible()
+
+
+def test_settings_stay_in_the_test_file(window):
+    window.save()
+    assert Path(os.environ["SHOTSYNC_SETTINGS"]).is_file()
+
+
+# --- the editor -----------------------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def editor(window):
+    window.open_editor()
+    e = window.editor
+    assert e is not None and window.stack.currentWidget() is e
+    wait_for(lambda: e.player is not None and e.player.picture.target is not None, what="the first target frame")
+    return e
+
+
+def test_editor_shows_both_videos(editor):
+    pic = editor.player.picture
+    wait_for(lambda: pic.source is not None, what="the source frame")
+    assert pic.target.width() == 1280 and not pic.target.isNull()
+
+
+def test_dragging_the_playhead_moves_the_pictures(editor):
+    tl, pic = editor.timeline, editor.player.picture
+    from shotsync.ui.timeline import LABEL, RULER
+
+    y = RULER - 8
+    x0, x1 = round(tl.x(1.0)), round(tl.x(8.0))
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x0, y))
+    first = None
+    for x in range(x0, x1, max(1, (x1 - x0) // 10)):
+        QTest.mouseMove(tl, QPoint(x, y))
+        QTest.qWait(60)
+        if first is None and pic.target is not None:
+            first = pic.target.cacheKey()
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x1, y))
+    assert x0 > LABEL
+    assert editor.model.pos == pytest.approx(8.0, abs=0.2)
+    wait_for(lambda: pic.target.cacheKey() != first, what="a new frame after dragging")
+
+
+def test_edit_undo_and_save_in_the_analysis(editor, pair):
+    from shotsync.ui.editmodel import Item
+
+    m = editor.model
+    before = pair["analysis"].read_text(encoding="utf-8")
+    m.sel, m.msel = Item("clip", m.groups[0]["frags"][0]), []
+    editor._op("gain", 2)
+    assert m.dirty and editor.save_btn.isEnabled()
+    m.undo()
+    editor._after()
+    assert not m.dirty
+    m.redo()
+    editor._after()
+    assert m.dirty
+    editor._edited()
+    wait_for(lambda: not editor.rebuild.isActive(), what="the player to take the edit")
+    assert editor.save()
+    after = json.loads(pair["analysis"].read_text(encoding="utf-8"))
+    assert after != json.loads(before) and after["audio"][0].get("gain_db") == pytest.approx(2.0)
+    original = pair["analysis"].with_name(pair["analysis"].name[: -len(".json")] + ".original.json")
+    assert original.is_file() and json.loads(original.read_text(encoding="utf-8")) == json.loads(before)
+    pair["analysis"].write_text(before, encoding="utf-8")  # (the next tests start from the analysis as it was)
+    original.unlink()
+
+
+def test_edits_keep_the_same_player_and_picture(editor):
+    p = editor.player
+    from shotsync.ui.editmodel import Item
+
+    m = editor.model
+    m.sel, m.msel = Item("clip", m.groups[1]["frags"][0]), []
+    editor._op("gain", -1)
+    editor._edited()
+    wait_for(lambda: not editor.rebuild.isActive(), what="the player to take the edit")
+    assert editor.player is p and p.picture.target is not None
+
+
+def test_playing_shows_frames_in_step(editor):
+    from PySide6.QtMultimedia import QMediaDevices
+
+    if not QMediaDevices.audioOutputs():
+        pytest.skip("no sound card: playing needs one (the clock is the sound)")
+    p = editor.player
+    editor._seek(2.0)
+    editor.toggle()
+    wait_for(lambda: p.shown >= 20, timeout=15, what="frames while playing")
+    editor.toggle()
+    assert p.paused and p.dropped <= p.shown // 2
+
+
+def test_back_returns_to_the_main_window(editor, window):
+    editor.go_back()
+    QTest.qWait(100)
+    assert window.editor is None and window.stack.currentIndex() == 0
