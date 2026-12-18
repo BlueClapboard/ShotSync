@@ -18,6 +18,7 @@ checking the sync.
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import subprocess
@@ -370,7 +371,7 @@ class Player(QWidget):
         if stills.reader(self.target) is not None:  # the open decoder of the paused pictures goes on playing
             threading.Thread(target=self._decode_video, args=(t, w, h, gen), daemon=True).start()
         else:
-            self._video_process(t, w, h, gen, 0)
+            self._video_process(t, w, h, gen)
         self._start_extra(t, gen)
         self.sink = QAudioSink(QMediaDevices.defaultAudioOutput(), self.fmt)
         self.sink.setBufferSize(BYTES_PER_SECOND // 5)
@@ -379,12 +380,14 @@ class Player(QWidget):
     def _start_extra(self, t: float, gen: int) -> None:
         """More to play from t (the editor's viewer: the source picture)."""
 
-    def _video_process(self, t0: float, w: int, h: int, gen: int, k: int) -> None:
-        """The target picture from frame k after t0, by an ffmpeg process (without PyAV, or if it failed)."""
-        t = t0 + k / self.fps
+    def _video_process(self, t0: float, w: int, h: int, gen: int, n: int | None = None) -> None:
+        """The target picture from frame n (default: the first frame at or after t0) by an ffmpeg process
+        (without PyAV, or if it failed)."""
+        if n is None:
+            n = math.ceil(t0 * self.fps - 1e-6)  # (the frame 'ffmpeg -ss t0' gives first)
         video = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{t:.3f}", "-i", self.target, "-map", "0:v:0",
-             "-vf", native(self.target) + f"scale={w}:{h},format=rgb24",
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{max(0.0, (n - 0.5) / self.fps):.4f}",
+             "-i", self.target, "-map", "0:v:0", "-vf", native(self.target) + f"scale={w}:{h},format=rgb24",
              "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],  # each frame once (no repeated frames)
             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
         )  # fmt: skip
@@ -392,7 +395,7 @@ class Player(QWidget):
             video.kill()
             return
         self.procs.append(video)
-        threading.Thread(target=self._read_video, args=(video, w, h, gen, k), daemon=True).start()
+        threading.Thread(target=self._read_video, args=(video, w, h, gen, n, t0), daemon=True).start()
 
     def _put(self, q, item, gen: int) -> None:
         while gen == self.gen:
@@ -402,30 +405,34 @@ class Player(QWidget):
             except queue.Full:
                 continue
 
+    # Each target frame is due at its own time, n / fps (as each source frame is, in the editor): not at t0 for
+    # the first one, which starts up to a frame after t0. Otherwise the whole target would run up to a frame early
+    # against the source, a different amount at each start (visible at the cuts).
+
     def _decode_video(self, t0: float, w: int, h: int, gen: int) -> None:
-        """The target picture from t0 with the open decoder (video/stills), each frame once."""
-        r, k = stills.reader(self.target), 0
+        """The target picture from t0 with the open decoder (video/stills), each frame once, at its own time."""
+        r, n = stills.reader(self.target), None
         try:
             token, frame = r.play_from(t0)
             while gen == self.gen and frame is not None:
+                n = round((frame.time - r.start) * self.fps)  # (the frame's number, from its own time stamp)
                 arr = np.ascontiguousarray(frame.to_ndarray(format="rgb24", width=w, height=h))
-                self._put(self.frames, (gen, k / self.fps, QImage(arr.data, w, h, w * 3, QImage.Format_RGB888).copy()), gen)
-                k += 1
+                self._put(self.frames, (gen, n / self.fps - t0, QImage(arr.data, w, h, w * 3, QImage.Format_RGB888).copy()), gen)
                 frame = r.next_frame(token)
-        except Exception:  # noqa: BLE001 - PyAV failed on this video: ffmpeg plays on from here
+        except Exception:  # noqa: BLE001 - PyAV failed on this video: ffmpeg plays on from the next frame
             if r.closed or gen != self.gen:
                 return
             stills.broken(self.target)
-            self._video_process(t0, w, h, gen, k)
+            self._video_process(t0, w, h, gen, None if n is None else n + 1)
 
-    def _read_video(self, p, w, h, gen, k=0):
-        n = w * h * 3
+    def _read_video(self, p, w, h, gen, n, t0):
+        size = w * h * 3
         while gen == self.gen:
-            data = p.stdout.read(n)
-            if len(data) < n:
+            data = p.stdout.read(size)
+            if len(data) < size:
                 break
-            self._put(self.frames, (gen, k / self.fps, QImage(data, w, h, w * 3, QImage.Format_RGB888).copy()), gen)
-            k += 1
+            self._put(self.frames, (gen, n / self.fps - t0, QImage(data, w, h, w * 3, QImage.Format_RGB888).copy()), gen)
+            n += 1
 
     def _read_audio(self, p, gen, gpath):
         n = len(self.channels)
