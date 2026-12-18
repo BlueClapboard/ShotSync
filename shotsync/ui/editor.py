@@ -268,6 +268,7 @@ class EditorScreen(QWidget):
         lay.addWidget(self._timeline_panel())
         self.toast = Toast(self)
         self.timeline.seek.connect(self._seek)
+        self.timeline.scrub.connect(self._scrub)
         self.timeline.play_at.connect(self._play_at)
         self.timeline.tracks_changed.connect(self._tracks)
         self.timeline.edited.connect(self._edited)
@@ -284,6 +285,7 @@ class EditorScreen(QWidget):
         self.status_timer.timeout.connect(self._status)
         self.status_timer.start(250)
         self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)  # (a normal timer of Windows wakes every ~15.6 ms: uneven frames)
         self.timer.timeout.connect(self._advance)
         self._new_player(0.0)
         self._times()
@@ -523,7 +525,7 @@ class EditorScreen(QWidget):
         if not p.paused:
             self.model.pos = p.pos
             self.timeline.follow()
-            self.timeline.update()
+            self.timeline.move_playhead()  # (the tracks stay drawn: only the playhead moves)
             self._times()
         self.play_btn.setText("❚❚" if not p.paused else "▶")
         self._pace()
@@ -594,12 +596,15 @@ class EditorScreen(QWidget):
         self._tools()
 
     def _times(self) -> None:
-        if not self.tc_box.hasFocus():
-            self.tc_box.setText(tc(self.model.pos, self.model.fps))
+        now = tc(self.model.pos, self.model.fps)
+        if not self.tc_box.hasFocus() and self.tc_box.text() != now:
+            self.tc_box.setText(now)
         st = self.src_state
         src = tc(st[0], self.analysis["source"]["fps"]) if st and st[0] >= 0 else "–"
-        self.times.setText(f"<b style='color:{theme.TEXT}'>{T('SOURCE')}</b>&nbsp;&nbsp;{src}&nbsp;&nbsp;&nbsp;&nbsp;"
-                           f"<b style='color:{theme.TEXT}'>{T('TARGET')}</b>&nbsp;&nbsp;{tc(self.model.pos, self.model.fps)}")  # fmt: skip
+        text = (f"<b style='color:{theme.TEXT}'>{T('SOURCE')}</b>&nbsp;&nbsp;{src}&nbsp;&nbsp;&nbsp;&nbsp;"
+                f"<b style='color:{theme.TEXT}'>{T('TARGET')}</b>&nbsp;&nbsp;{now}")  # fmt: skip
+        if self.times.text() != text:  # (only when a frame changes, not every 4 ms)
+            self.times.setText(text)
 
     def _status(self) -> None:
         """Where the source picture is, the note under the pictures and the level meters (edPollOnce)."""
@@ -623,6 +628,18 @@ class EditorScreen(QWidget):
         self.model.pos = t
         if self.player:
             self.player.seek(t)
+        self._times()
+
+    def _scrub(self, t: float) -> None:
+        """The playhead being dragged (like Premiere): playing stops, quick pictures follow the mouse and the
+        exact frame comes when the mouse lets go (_seek)."""
+        self.stop_rev()
+        self.model.pos = t
+        p = self.player
+        if p:
+            if not p.paused:
+                p.toggle()
+            p.scrub(t)
         self._times()
 
     def _play_at(self, t: float) -> None:

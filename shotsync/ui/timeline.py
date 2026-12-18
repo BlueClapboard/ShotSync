@@ -12,8 +12,8 @@ import math
 import threading
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from . import theme
@@ -120,6 +120,7 @@ class Timeline(QWidget):
     """The tracks of the editor for an EditModel (shotsync.ui.editmodel)."""
 
     seek = Signal(float)  # the playhead moved by the user (s)
+    scrub = Signal(float)  # the playhead being dragged (s): a quick picture is enough, the exact one comes on release
     play_at = Signal(float)  # a double click on the tracks: play from there
     tracks_changed = Signal()  # an eye, M or S of the headers
     edited = Signal()  # the model changed: the player plays the new version
@@ -142,6 +143,9 @@ class Timeline(QWidget):
         self.waves = {"source": Wave(source, target, self._waves_ready.emit), "target": Wave(target, target, self._waves_ready.emit)}
         self._scrub = False
         self._last_seek = 0.0
+        self._scene = None  # everything but the playhead, drawn once (QPixmap): moving the playhead only draws it again
+        self._scene_key = None
+        self._ph_x = None  # where the playhead was drawn
         self.tool, self.snap = "select", True
         self.drag = None
         self.mouse = None
@@ -209,6 +213,28 @@ class Timeline(QWidget):
             self.a = self.view_a(pos - span * 0.1, span)
             self.b = self.a + span
             self.view_changed.emit()
+            self.update()
+
+    # --- drawing: the tracks are drawn once into a picture; only the playhead is drawn on it again when it moves
+
+    def update(self, *args) -> None:
+        if not args:  # (something changed: the tracks are drawn again)
+            self._scene = None
+        super().update(*args)
+
+    def move_playhead(self) -> None:
+        """The playhead moved and nothing else changed (playing, dragging it): only its old and new place."""
+        if self._scene is None or self._ph_x is None:
+            super().update()
+            return
+        t = self.m.pos
+        x = round(self.x(t)) if t is not None and self.a <= t <= self.b else None
+        if x == self._ph_x:
+            return
+        h = self.height()
+        for px in (self._ph_x, x):
+            if px is not None:
+                super().update(QRect(int(px) - 8, 0, 17, h))
 
     # --- tools, selection and editing with the mouse and the keys (editor.js: edDragStart, edDragTo...) ----
 
@@ -770,10 +796,12 @@ class Timeline(QWidget):
     def _seek_to(self, x: float, throttle: bool = False) -> None:
         now = time.monotonic()
         self.m.pos = self.frame(self.t(x))
-        self.update()
-        if not throttle or now - self._last_seek > 0.08:  # the player is asked for the picture at most every 80 ms
-            self._last_seek = now
+        self.move_playhead()
+        if not throttle:
             self.seek.emit(self.m.pos)
+        elif now - self._last_seek > 0.08:  # dragging: a quick picture at most every 80 ms
+            self._last_seek = now
+            self.scrub.emit(self.m.pos)
 
     def hover_text(self, x: float, y: float) -> str:
         if x < LABEL:
@@ -1002,7 +1030,23 @@ class Timeline(QWidget):
     # --- drawing -------------------------------------------------------------------------------------------
 
     def paintEvent(self, _e) -> None:
+        dpr = self.devicePixelRatioF()
+        key = (self.width(), self.height(), dpr)
+        if self._scene is None or self._scene_key != key:
+            pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(QColor(theme.EDITOR["background"]))
+            g = QPainter(pm)
+            self.paint_scene(g)
+            g.end()
+            self._scene, self._scene_key = pm, key
         g = QPainter(self)
+        g.drawPixmap(0, 0, self._scene)
+        self.draw_playhead(g, self.rows())
+        g.end()
+
+    def paint_scene(self, g) -> None:
+        """Everything but the playhead."""
         g.setRenderHint(QPainter.Antialiasing, True)
         W, rows = self.width(), self.rows()
         g.fillRect(0, 0, W, self.height(), QColor(theme.EDITOR["background"]))
@@ -1033,9 +1077,7 @@ class Timeline(QWidget):
         g.restore()
         self.draw_in_out(g)
         self.draw_lines(g, rows)
-        self.draw_playhead(g, rows)
         self.draw_drag_label(g)
-        g.end()
 
     def draw_selection(self, g, rows: dict) -> None:
         m = self.m
@@ -1550,8 +1592,10 @@ class Timeline(QWidget):
     def draw_playhead(self, g, rows: dict) -> None:
         t = self.m.pos
         if t is None or t < self.a or t > self.b:
+            self._ph_x = None
             return
-        x = round(self.x(t)) + 0.5
+        self._ph_x = round(self.x(t))
+        x = self._ph_x + 0.5
         col = QColor(theme.EDITOR["playhead"])
         g.setRenderHint(QPainter.Antialiasing, True)
         g.fillRect(QRectF(x - 0.75, RULER, 1.5, rows["height"] - RULER), col)

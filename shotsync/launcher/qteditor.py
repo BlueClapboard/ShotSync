@@ -12,6 +12,7 @@ import math
 import queue
 import subprocess
 import threading
+import time
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -526,10 +527,15 @@ class EditorPlayer(Player):
     def show_still(self, t: float) -> None:
         self._still_async(t)
 
-    def _still_async(self, t: float) -> None:
+    def scrub(self, t: float) -> None:
+        """The playhead being dragged: a quick picture (like Premiere while scrubbing); the exact frame comes
+        with show_still when the mouse lets go."""
+        self._still_async(t, fast=True)
+
+    def _still_async(self, t: float, fast: bool = False) -> None:
         with self.still_lock:
             self.still_req += 1
-            self.still_want = (self.still_req, t)
+            self.still_want = (self.still_req, t, fast)
             if self.still_busy:
                 return
             self.still_busy = True
@@ -541,17 +547,30 @@ class EditorPlayer(Player):
                 if self.still_want is None:
                     self.still_busy = False
                     return
-                req, t = self.still_want
+                req, t, fast = self.still_want
                 self.still_want = None
+            began = time.monotonic()
             try:
-                self._grab_still(req, t)
+                self._grab_still(req, t, fast)
             except Exception:  # (a frame that cannot be read: the next one is still read)
                 pass
+            if fast:  # dragging: at most ~10 pictures a second (the exact frame on release does not wait)
+                rest = 0.1 - (time.monotonic() - began)
+                while rest > 0:
+                    with self.still_lock:
+                        if self.still_want is not None and not self.still_want[2]:
+                            break
+                    time.sleep(min(rest, 0.02))
+                    rest -= 0.02
 
-    def _grab_still(self, req: int, t: float) -> None:
+    def _grab_still(self, req: int, t: float, fast: bool = False) -> None:
+        """The frames of both videos at target time t. fast (dragging): only the key frames are decoded, with
+        two threads, and the first one from t is shown (one picture to decode instead of all those from the key
+        frame before t up to t)."""
+        quick = ["-threads", "2", "-skip_frame", "nokey"] if fast else []
         w, h = self._frame_size()
         n = int(t * self.fps + 1e-6)  # the frame that starts at or before t (half a frame earlier: see compare_frames)
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, (n - 0.5) / self.fps):.4f}",
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *quick, "-ss", f"{max(0.0, (n - 0.5) / self.fps):.4f}",
                             "-i", self.target, "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgb24",
                             "-f", "rawvideo", "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         tgt = QImage(r.stdout[: w * h * 3], w, h, w * 3, QImage.Format_RGB888).copy() if len(r.stdout) >= w * h * 3 else None
@@ -560,7 +579,7 @@ class EditorPlayer(Player):
             a = int(round(source_frame(self.d, n / self.fps)[0]))
             fw, fh = self.src_size
             if a >= 0:
-                r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss",
+                r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *quick, "-ss",
                                     f"{max(0.0, (a - 0.5) / self.src_fps):.4f}", "-i", self.source, "-map", "0:v:0",
                                     "-frames:v", "1", "-vf", self.src_filter, "-f", "rawvideo", "pipe:1"],
                                    capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
