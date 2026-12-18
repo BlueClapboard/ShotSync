@@ -123,3 +123,23 @@ def test_auto_bitrate_follows_codec_and_channels():
     assert auto_bitrate("ac3", 6) == 448 and auto_bitrate("ac3", 2) == 192
     assert auto_bitrate("mp3", 6) == 192  # (MP3: stereo at most)
     assert auto_bitrate("eac3", 8) == 640 and auto_bitrate("flac", 2) is None
+
+
+def test_audio_format_follows_the_source_until_chosen_by_hand():
+    o = window_options()
+    a = o.info["source"]["audio"][0]
+    a.update(codec="ac3", bitrate=448000)
+    o.follow_source_audio()
+    assert (o.V["codec_mkv"], o.V["bitrate_mkv"]) == ("ac3", {"on": True, "val": "448k"})
+    assert (o.V["codec"], o.V["bitrate"]) == ("ac3", {"on": True, "val": "448k"})
+    a.update(codec="flac", bits=24, bitrate=None)
+    o.follow_source_audio()
+    assert (o.V["codec_mkv"], o.V["bits_mkv"], o.V["bitrate_mkv"]["on"]) == ("flac", "24", False)
+    a.update(codec="dts", bitrate=1509000)  # (not one the program writes: WAV 16 bits)
+    o.chosen_by_hand("bits")  # the separate audio was chosen by hand: it stays
+    o.follow_source_audio()
+    assert (o.V["codec_mkv"], o.V["bits_mkv"]) == ("wav", "16")
+    assert (o.V["codec"], o.V["bits"]) == ("flac", "24")
+    a.update(codec="aac", bitrate=125000)
+    o.follow_source_audio()
+    assert o.V["bitrate_mkv"]["val"] == "128k"  # (the nearest of the list)

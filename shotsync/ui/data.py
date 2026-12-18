@@ -49,6 +49,17 @@ def tr(text: str, language: str) -> str:
     return TEXTS_ES.get(text, text) if language == "es" else text
 
 
+def _bitrate(stream: dict, tags: dict):
+    """Bitrate of a track in b/s: the stream's, or the BPS tag mkvmerge writes (None if unknown)."""
+    for v in (stream.get("bit_rate"), tags.get("BPS"), tags.get("BPS-eng")):
+        try:
+            if v and int(v) > 0:
+                return int(v)
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
 def probe(path: Path, language: str = "en") -> dict:
     """Codec, resolution, frame rate and tracks of a video (to show it and to choose the tracks)."""
     r = subprocess.run(
@@ -89,6 +100,8 @@ def probe(path: Path, language: str = "en") -> dict:
                     language=tags.get("language", "und"),
                     title=tags.get("title", ""),
                     default=bool(s.get("disposition", {}).get("default")),
+                    bitrate=_bitrate(s, tags),
+                    bits=int(s.get("bits_per_raw_sample") or s.get("bits_per_sample") or 0) or None,
                 )
             )
         elif s["codec_type"] == "subtitle":

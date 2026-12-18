@@ -210,6 +210,13 @@ BITRATES = {
     "mp3": [128, 160, 192, 224, 256, 320],
 }
 BITRATE_CODEC = {"bitrate": "codec", "bitrate_mkv": "codec_mkv"}
+# the audio format of each output (codec, bit depth, bitrate, FLAC level): it follows the source audio until
+# one of them is chosen by hand
+AUDIO_FORMATS = {"codec_mkv": ("codec_mkv", "bits_mkv", "bitrate_mkv", "flac_level_mkv"),
+                 "codec": ("codec", "bits", "bitrate", "flac_level")}  # fmt: skip
+FORMAT_OF = {d: k for k, ds in AUDIO_FORMATS.items() for d in ds}
+SOURCE_CODECS = {"ac3": "ac3", "eac3": "eac3", "aac": "aac", "opus": "opus", "mp3": "mp3", "flac": "flac",
+                 "pcm_s16le": "wav", "pcm_s24le": "wav", "pcm_s32le": "wav", "pcm_s16be": "wav", "pcm_s24be": "wav"}  # fmt: skip
 # languages offered for the tracks of the MKV (ISO 639-2, as mkvmerge writes them); any other can be typed
 LANGUAGE_CODES = ["und", "spa", "eng", "fre", "ger", "ita", "por", "cat", "baq", "glg", "jpn", "chi", "kor", "rus",
                   "dut", "swe", "nor", "dan", "fin", "pol", "cze", "hun", "gre", "tur", "ara", "heb", "hin", "tha",
@@ -314,6 +321,7 @@ class Options:
         self.V = {d: initial_value(o) for d, o in self.opts.items()}
         self.V["subs_off"] = {"mkv": [], "srt": []}
         self.V["mkv_layout"] = {"order": [], "edit": {}}
+        self.V["format_by_hand"] = []
         self.info = {"source": None, "target": None}  # what data.probe read of each video
         self.has_analysis = False
         self.auto_project = None
@@ -360,6 +368,7 @@ class Options:
             self.V[d] = initial_value(self.opts[d])
         self.V["subs_off"] = {"mkv": [], "srt": []}
         self.V["mkv_layout"] = {"order": [], "edit": {}}
+        self.V["format_by_hand"] = []
         self.V["source"], self.V["target"] = a, n
 
     def load(self, g: dict | None) -> None:
@@ -375,6 +384,8 @@ class Options:
         so = V.get("subs_off")
         if not isinstance(so, dict) or not isinstance(so.get("mkv"), list) or not isinstance(so.get("srt"), list):
             V["subs_off"] = {"mkv": [], "srt": []}
+        if not isinstance(V.get("format_by_hand"), list):
+            V["format_by_hand"] = []
         lay = V.get("mkv_layout")
         if not isinstance(lay, dict) or not isinstance(lay.get("order"), list) or not isinstance(lay.get("edit"), dict):
             V["mkv_layout"] = {"order": [], "edit": {}}
@@ -420,6 +431,44 @@ class Options:
         if not on:
             off.append(key)
         self.V["subs_off"][which] = off
+
+    # --- the audio format of each output: by default the same as the source audio
+    def chosen_by_hand(self, d: str) -> None:
+        """An option of an output's audio format changed by hand: that output stops following the source."""
+        k = FORMAT_OF.get(d)
+        if k and k not in self.V["format_by_hand"]:
+            self.V["format_by_hand"].append(k)
+
+    def follow_source_audio(self) -> list:
+        """The codec and bitrate (or bit depth) of the source audio track, for each output not chosen by hand:
+        the same codec if the program can write it, its bitrate (the nearest of the list), otherwise WAV 16 bits.
+        Returns the options changed."""
+        audio = (self.info.get("source") or {}).get("audio") or []
+        try:
+            a = audio[int(self.V.get("source_track") or 0)]
+        except (ValueError, IndexError):
+            return []
+        changed = []
+        for k, (codec_d, bits_d, rate_d, _level) in AUDIO_FORMATS.items():
+            if k in self.V["format_by_hand"] or codec_d not in self.opts:
+                continue
+            codec = SOURCE_CODECS.get(str(a.get("codec") or "").lower(), "wav")
+            known = str(a.get("codec") or "").lower() in SOURCE_CODECS
+            new = {codec_d: codec}
+            if bits_d in self.opts:
+                new[bits_d] = "24" if known and codec in NO_BITRATE and (a.get("bits") or 16) > 16 else "16"
+            if rate_d in self.opts:
+                kb = round((a.get("bitrate") or 0) / 1000)
+                rates = BITRATES.get(codec) or []
+                if codec in NO_BITRATE or not kb or not rates:
+                    new[rate_d] = {"on": False, "val": ""}
+                else:
+                    new[rate_d] = {"on": True, "val": f"{min(rates, key=lambda r: abs(r - kb))}k"}
+            for d, v in new.items():
+                if self.V.get(d) != v:
+                    self.V[d] = v
+                    changed.append(d)
+        return changed
 
     # --- tracks of the MKV: the target's, the synced audio and the synced subtitles, in order
     def mkv_items(self) -> list:
@@ -585,6 +634,8 @@ class Options:
             self.V["audio_language"] = initial_value(self.opts["audio_language"])
         if "mkv_layout" in self.V:  # (other videos, other tracks)
             self.V["mkv_layout"] = {"order": [], "edit": {}}
+        if d == "source":  # (the audio format follows the new source audio again)
+            self.V["format_by_hand"] = []
         a = self.V.get("analysis")
         if a and (a["on"] or str(a["val"]).strip()):
             self.V["analysis"] = {"on": False, "val": ""}

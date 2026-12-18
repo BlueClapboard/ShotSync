@@ -49,10 +49,14 @@ class WindowOptions:
 
     def changed(self, d: str, value, render: bool) -> None:
         o = self.opts
+        o.chosen_by_hand(d)
         if kind_of(o.opts[d]) == "bool":
             o.V[d] = bool(value)
         else:
             o.set_value(d, value)
+        if d == "source_track":  # (a different source audio: its format, unless chosen by hand)
+            for k in o.follow_source_audio():
+                self.render(k)
         if render:
             self.render(d)
             if d in ("codec", "codec_mkv", "source_track", "audio_language"):  # (their bitrates, the MKV tracks)
@@ -83,6 +87,7 @@ class WindowOptions:
 
     def switched(self, d: str, on: bool) -> None:
         self.opts.V[d]["on"] = on
+        self.opts.chosen_by_hand(d)
         if d in EXPORT_MAIN:
             if d == "project":
                 self._project_path()
@@ -238,6 +243,8 @@ class WindowOptions:
     def _probe_done(self, side: str) -> None:
         self.render(side + "_track")
         if side == "source":
+            for k in self.opts.follow_source_audio():  # (the outputs take the format of the source audio)
+                self.render(k)
             self.render("sub")
             self.update_exports()
         self.refresh()
