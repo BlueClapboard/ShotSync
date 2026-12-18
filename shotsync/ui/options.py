@@ -48,7 +48,7 @@ LABELS = {'hw_decode': 'Hardware decoding',
  'source_track': 'Source audio track',
  'target_track': 'Target audio track',
  'audio_language': 'Source audio language',
- 'analysis': 'Use a saved analysis (do not analyse)',
+ 'analysis': 'Another saved analysis',
  'framing': 'Framing',
  'speed': 'Speed',
  'ivtc': 'Remove telecine (IVTC)',
@@ -152,11 +152,14 @@ DIALOGS = {'source': 'video',
  'subs_output': 'folder',
  'sub': 'sub',
  'target_sub': 'sub'}
-NAME_HINTS = {'analysis': 'empty = the one of this pair of videos (<target>.shotsync\\analysis.<id>.json)',
+NAME_HINTS = {'analysis': 'empty = the one of this pair of videos',
  'project': 'empty = folder named after the format next to the target',
  'subs_output': 'empty = next to the target',
  'mkv': 'empty = <target>.synced.mkv',
  'audio': 'empty = automatic name next to the target'}
+# the help of the window where the program's own (that of the command line) does not fit the window
+UI_HELP = {"analysis": "By default the saved analysis of this pair of videos is used. Choose another file here to use a"
+                       " different one (for example, if you replaced the source video with another copy)"}
 TRACKS = {'source_track': 'source', 'target_track': 'target'}
 NO_BITRATE = ['wav', 'flac']
 WITH_PIP = ['fcp7xml', 'fcpxml']
@@ -317,6 +320,9 @@ class Options:
 
     def __init__(self, options: list):
         self.opts = {o["dest"]: o for o in options}
+        for d, text in UI_HELP.items():
+            if d in self.opts:
+                self.opts[d] = {**self.opts[d], "help": T(text)}
         self.order = [o["dest"] for o in options]
         self.V = {d: initial_value(o) for d, o in self.opts.items()}
         self.V["subs_off"] = {"mkv": [], "srt": []}

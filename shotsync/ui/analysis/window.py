@@ -199,6 +199,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
             self.options_dlg = self.advanced_dlg = self.log_dlg = None
             old = Options(read_options(code))  # the same values, the help texts of the other language
             old.V, old.info, old.has_analysis, old.auto_project = self.opts.V, self.opts.info, self.opts.has_analysis, self.opts.auto_project
+            old.auto_names = self.opts.auto_names
             self.opts = old
             bar = self.sync.bar
             keep = (bar.view, bar.mark, bar.playhead, self.review.show_all, self.sync.status.text(), self.sync.status.styleSheet())

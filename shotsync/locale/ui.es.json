@@ -114,7 +114,7 @@
  "empty = automatic name next to the target": "vacío = nombre automático junto al destino",
  "empty = folder named after the format next to the target": "vacío = carpeta con el nombre del formato junto al destino",
  "empty = next to the target": "vacío = junto al destino",
- "empty = the one of this pair of videos (<target>.shotsync\\analysis.<id>.json)": "vacío = el de esta pareja de vídeos (<destino>.shotsync\\analysis.<código>.json)",
+ "empty = the one of this pair of videos": "vacío = el de esta pareja de vídeos",
  "enable": "activar",
  "Export": "Exportar",
  "Export 1 item": "Exportar 1 elemento",
@@ -425,7 +425,7 @@
  "Undo (Ctrl+Z)": "Deshacer (Ctrl+Z)",
  "unverified": "sin confirmar",
  "Unverified": "Sin verificar",
- "Use a saved analysis (do not analyse)": "Usar un análisis guardado (no analizar)",
+ "Another saved analysis": "Otro análisis guardado",
  "Use the source audio": "Usar audio del origen",
  "Use the target audio": "Usar audio del destino",
  "Use the target audio here": "Usar audio del destino aquí",
@@ -551,5 +551,6 @@
  "The audio has nothing in common to measure; the offset of the picture is used ({0})": "El audio no tiene nada en común que medir; se usa el desfase de la imagen ({0})",
  "Audio with no picture": "Audio sin imagen",
  "Source audio with no matching picture, placed here because its waveform matches the target's ({0}). Listen to it": "Audio del origen sin imagen correspondiente, colocado aquí porque su forma de onda coincide con la del destino ({0}). Escúchalo",
- "Pitch of the source audio when its speed is changed (the same option as in the main window and the export)": "Tono del audio del origen cuando se cambia su velocidad (la misma opción que en la ventana principal y en la exportación)"
+ "Pitch of the source audio when its speed is changed (the same option as in the main window and the export)": "Tono del audio del origen cuando se cambia su velocidad (la misma opción que en la ventana principal y en la exportación)",
+ "By default the saved analysis of this pair of videos is used. Choose another file here to use a different one (for example, if you replaced the source video with another copy)": "Por defecto se usa el análisis guardado de esta pareja de vídeos. Elige aquí otro fichero para usar uno distinto (por ejemplo, si cambiaste el vídeo de origen por otra copia)"
 }
