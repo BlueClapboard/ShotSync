@@ -77,6 +77,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, QWidget):
         pol.setHeightForWidth(True)
         self.tools_box.setSizePolicy(pol)
         bar.addWidget(self.tools_box, 1)
+        bar.addWidget(self.pitch_box, 0, Qt.AlignVCenter)
         helpq = QLabel("?")
         helpq.setFixedSize(22, 22)
         helpq.setAlignment(Qt.AlignCenter)
