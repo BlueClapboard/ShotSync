@@ -77,7 +77,6 @@ TEXTS_ES = {
     "Pitch correction": "Corrección de tono",
     "Listen to the source audio with or without pitch correction. It only changes here: the editor and the export use the option of the main window": "Escuchar el audio del origen con o sin corrección de tono. Solo cambia aquí: el editor y la exportación usan la opción de la ventana principal",
     "Without correction: {0} cents": "Sin corrección: {0} cents",
-    "Without correction: {0} cents (not noticeable)": "Sin corrección: {0} cents (inapreciable)",
     "Same speed: same pitch": "Misma velocidad: mismo tono",
     "How much the pitch changes without correction in this film (a semitone is 100 cents; under about 5 cents it cannot be heard)": "Cuánto cambia el tono sin corrección en esta película (un semitono son 100 cents; por debajo de unos 5 cents no se oye)",
     "Next frame (.)": "Fotograma siguiente (.)",
@@ -218,7 +217,7 @@ def pitch_note(d: dict, T, language: str = "en") -> str:
     text = f"{cents:+.1f}".replace("-", "−")
     if language == "es":  # (decimal comma)
         text = text.replace(".", ",")
-    return T("Without correction: {0} cents (not noticeable)" if abs(cents) < 5 else "Without correction: {0} cents").format(text)
+    return T("Without correction: {0} cents").format(text)
 
 
 class Player(QWidget):
