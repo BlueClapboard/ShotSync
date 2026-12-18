@@ -123,8 +123,12 @@ class EditorTools:
             ns = sum(1 for q in items if q.kind == "segment")
             nc = sum(1 for q in items if q.kind == "clip")
             ng = len(items) - ns - nc
-            text = T("{0} items selected", len(items)) + (f" · {T('{0} segments', ns)}" if ns else "") + \
-                (f" · {T('{0} audio clips', nc)}" if nc else "") + (f" · {T('{0} ranges with the target audio', ng)}" if ng else "")  # fmt: skip
+            def count(n, one, many):
+                return T(one) if n == 1 else T(many, n)
+
+            text = T("{0} items selected", len(items)) + (f" · {count(ns, '1 segment', '{0} segments')}" if ns else "") + \
+                (f" · {count(nc, '1 audio clip', '{0} audio clips')}" if nc else "") + \
+                (f" · {count(ng, '1 range with the target audio', '{0} ranges with the target audio')}" if ng else "")  # fmt: skip
         elif not s:
             text = ""
         elif s.kind == "segment":
@@ -176,7 +180,9 @@ class EditorTools:
         lay = self.tools_lay
         while lay.count():
             w = lay.takeAt(0).widget()
-            if w is not None:
+            if w is not None:  # (hidden at once: deleteLater only removes it at the next pass of the event loop)
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
         self.inputs = {}
         m, s = self.model, self.model.sel

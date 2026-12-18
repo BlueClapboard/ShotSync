@@ -107,9 +107,13 @@ def pick(m: EditModel, s):
     raise ValueError(s)
 
 
+class AsTheWebEditor(EditModel):
+    drag_leaves_silence = False  # (as the web editor did: the gap left was the target audio)
+    levels_follow_ranges = False  # (and the level of a target range stayed at its time)
+
+
 def run_py(raw, steps):
-    m, out = EditModel(raw, FPS, DURATION), []
-    m.drag_leaves_silence = False  # (as the web editor did: the gap left was the target audio)
+    m, out = AsTheWebEditor(raw, FPS, DURATION), []
     for st in steps:
         if st.get("pos") is not None:
             m.pos = st["pos"]
@@ -228,3 +232,21 @@ def test_a_selection_with_clips_and_target_audio():
     m.set_multi([Item("clip", m.groups[0]["frags"][0]), gap])
     m.op("remove")
     assert any(k and a <= gap.a + 1e-6 and b >= gap.b - 1e-6 for a, b, k in m.d["a1gaps"])  # (silent now)
+
+
+def test_the_level_of_a_target_range_follows_it():
+    """The level set for a range with the target audio stays with it when its edges move (even when its old
+    middle falls outside it)."""
+    from shotsync.ui.editmodel import Item
+
+    m = EditModel(analysis(), FPS, DURATION)
+    a, b = next((a, b) for a, b, k in m.d["a1gaps"] if not k)
+    m.sel = Item("gap", track="audio", a=a, b=b)
+    m.op("gainset", 4)
+    i = next(k for k, (s0, s1, *_r) in enumerate(m.d["audio"]) if abs(s0 - b) < 1e-6)  # the clip after it
+    base = m.snapshot()
+    m.drag(base, m.edge_to, "source", i, "start", m.snap_time(a + (b - a) * 0.3), False, False)
+    m.end_drag(base)
+    a2, b2 = next((x, y) for x, y, k in m.d["a1gaps"] if not k and x <= a + 1e-6 < y)
+    assert b2 < (a + b) / 2  # (its old middle is now under the clip)
+    assert m.gap_gain(Item("gap", track="audio", a=a2, b=b2)) == 4

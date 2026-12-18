@@ -106,8 +106,12 @@ class TimelineKeys:
             self.go_marker(-1)
         elif not ctrl and e.text() == ".":
             self.go_marker(1)
+        elif (ctrl and e.text() in ("+", "=") or (ctrl and k in (Qt.Key_Plus, Qt.Key_Equal))) and self.locked("source"):
+            self.message.emit(T("The track is locked."))
         elif ctrl and e.text() in ("+", "=") or (ctrl and k in (Qt.Key_Plus, Qt.Key_Equal)):
             self._done(m.op("gain", 1))
+        elif ctrl and (e.text() == "-" or k == Qt.Key_Minus) and self.locked("source"):
+            self.message.emit(T("The track is locked."))
         elif ctrl and (e.text() == "-" or k == Qt.Key_Minus):
             self._done(m.op("gain", -1))
         elif k in (Qt.Key_Plus, Qt.Key_Equal):

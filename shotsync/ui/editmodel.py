@@ -72,6 +72,7 @@ class Item:
 
 class EditModel:
     drag_leaves_silence = True  # what a drag leaves without source audio is silence (False: the target audio)
+    levels_follow_ranges = True  # the level set for a target range follows it (False: kept at its time, as before)
 
     def __init__(self, raw: dict, fps: float, duration: float):
         """``raw``: the "raw" part of the editor's data (data.analysis_model): ratio, frames, segments,
@@ -189,6 +190,8 @@ class EditModel:
             if p1 - p > 1e-6:
                 gaps.append([p, p1, False])
         d["a1gaps"] = gaps
+        if self.levels_follow_ranges:
+            self._anchor_gap_gains()
         d["xfades"] = self._xfades()
         diffs, segs = [], M["segments"]
         for k in range(len(segs) + 1):
@@ -652,7 +655,34 @@ class EditModel:
         M = self.model
         M["gap_gains"] = [e for e in M["gap_gains"] if not (gap.a <= e["t"] < gap.b)]
         if v:
-            M["gap_gains"].append({"t": (gap.a + gap.b) / 2, "gain_db": v})
+            e = {"t": (gap.a + gap.b) / 2, "gain_db": v}
+            if self.levels_follow_ranges:
+                e.update(a=gap.a, b=gap.b)
+            M["gap_gains"].append(e)
+
+    def _anchor_gap_gains(self) -> None:
+        """The level set for a range with the target audio follows that range when its edges move: each one is
+        kept in the middle of the range it falls in now or, if it fell out of all of them, of the one that
+        overlaps most the range it belonged to (a, b). Two in the same range: the one of the larger range
+        stays. One whose range is gone (covered by source clips or left silent) goes."""
+        M = self.model
+        ranges = [(a, b) for a, b, blank in self.d["a1gaps"] if not blank]
+        if not M.get("gap_gains") or not ranges:
+            M["gap_gains"] = [] if not ranges else M.get("gap_gains") or []
+            return
+        best = {}
+        for e in M["gap_gains"]:
+            t, a0, b0 = float(e["t"]), float(e.get("a", e["t"])), float(e.get("b", e["t"]))
+            r = next((r for r in ranges if r[0] <= t < r[1]), None)
+            if r is None:
+                over = [(min(b0, r[1]) - max(a0, r[0]), r) for r in ranges]
+                ov, r = max(over, key=lambda x: x[0]) if over else (0, None)
+                if r is None or ov <= 0:
+                    continue
+            size = b0 - a0
+            if r not in best or size > best[r][0]:
+                best[r] = (size, e["gain_db"])
+        M["gap_gains"] = [{"t": (a + b) / 2, "gain_db": g, "a": a, "b": b} for (a, b), (_s, g) in sorted(best.items())]
 
     def set_mixed_gains(self, clips: list, values: list, gaps: list, gap_values: list):
         """The Audio gain window over clips and ranges with the target audio at once (one step to undo): each
@@ -685,10 +715,7 @@ class EditModel:
                     x.pop("gain_db", None)
                 x["edited"] = True
         elif s.kind == "gap" and s.track == "audio":
-            M = self.model
-            M["gap_gains"] = [e for e in M["gap_gains"] if not (s.a <= e["t"] < s.b)]
-            if v:
-                M["gap_gains"].append({"t": (s.a + s.b) / 2, "gain_db": v})
+            self._set_gap_gain(s, v)
 
     def set_gains(self, clips: list, values: list):
         """The Audio gain window: each clip (its first piece) to its value (dB)."""
