@@ -170,7 +170,7 @@ class EditorLayout:
         legend.setContentsMargins(204 - 10, 8, 0, 6)
         legend.setSpacing(14)
         for key, text in (("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("targetaudio", "Target audio"),
-                          ("unverified", "Range not confirmed"), ("diff", "Edit difference"), ("edited", "Edited")):  # fmt: skip
+                          ("unverified", "Unconfirmed source audio"), ("diff", "Edit difference"), ("edited", "Edited")):  # fmt: skip
             legend.addWidget(swatch(key, T(text)))
         legend.addStretch(1)
         pl.addLayout(legend)

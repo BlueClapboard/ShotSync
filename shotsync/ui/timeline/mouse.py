@@ -479,7 +479,7 @@ class TimelineMouse:
         if row == "picture":
             for g_ in self.m.model["audio"]:
                 if g_.get("measured") == "unverified" and g_["start"] <= t < g_["end"]:
-                    return f"{tc(g_['start'], fps)} – {tc(g_['end'], fps)} · {T('Range not confirmed')}"
+                    return f"{tc(g_['start'], fps)} – {tc(g_['end'], fps)} · {T('Unconfirmed source audio')}"
             i = next((k for k, (a, b, *_r) in enumerate(d["segments"]) if a <= t < b), -1)
             if i >= 0:
                 a, b, off = d["segments"][i]

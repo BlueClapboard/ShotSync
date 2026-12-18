@@ -65,7 +65,7 @@ TEXTS_ES = {
     "Extra in the source": "Sobra en el origen",
     "Repeated frames in the source": "Fotogramas repetidos en el origen",
     "Replaced": "Sustituido",
-    "Range not confirmed": "Tramo sin confirmar",
+    "Unconfirmed source audio": "Audio del origen sin confirmar",
     "Source audio, validated by the waveform": "Audio del origen, validado por forma de onda",
     "Source audio, not validated by the waveform": "Audio del origen, sin validar por forma de onda",
     "Source audio, validated": "Audio del origen, validado",
@@ -99,7 +99,7 @@ def sync_lanes(d: dict, T) -> tuple:
     for a, b, k in diffs:
         b = max(b, a + 0.04)
         pic.append((a, b, "diff", f"{tc(a)} – {tc(b)} · {T(DIFF_KINDS.get(k, k))}"))
-    pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Range not confirmed')}") for a, b, m, _ in audio if m == "unverified"]
+    pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Unconfirmed source audio')}") for a, b, m, _ in audio if m == "unverified"]
 
     label = {"ok": "Source audio, validated", "srcaudio": "Source audio, not validated",
              "targetaudio": "Target audio"}  # fmt: skip

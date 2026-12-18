@@ -391,7 +391,7 @@ class SyncPanel(QFrame):
             if it.widget():
                 it.widget().deleteLater()
         sync = [("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("targetaudio", "Target audio"),
-                ("unverified", "Range not confirmed"), ("diff", "Edit difference")]  # fmt: skip
+                ("unverified", "Unconfirmed source audio"), ("diff", "Edit difference")]  # fmt: skip
         items = {"sync": sync, "overlay": sync + [("box", "Segment")], "segments": [("seg", "Segment (number)"), ("gap", "No segment")]}
         for sw, text in items[key]:
             self.legend.addWidget(legend_item(sw, T(text)))
