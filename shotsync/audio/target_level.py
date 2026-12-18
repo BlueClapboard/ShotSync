@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
-import threading
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +21,6 @@ import numpy as np
 from .. import state
 from ..i18n import _t
 from ..log import log
-from ..utils import progress_bar
 from .extraction import audio_info, extract_audio
 from .mixing import (
     CLIP_CEILING_DB,
@@ -77,78 +75,76 @@ class Reader:
         return self._read(self.target, self.target_track, self.ct, t0, t1 - t0, 1.0, False)
 
 
+FRAME = 0.4  # s: the loudness frames (BS.1770 blocks)
+PROFILE_VERSION = 1
+
+
+def _profile(path, track: int, speed: float, keep_pitch: bool, label: str) -> np.ndarray:
+    """The loudness of a whole audio track in 400 ms frames (LUFS, BS.1770, K-weighted, with its channels), on
+    its timeline (the speed corrected). Kept in the target's work folder: only the first analysis reads the
+    whole video (from the copy of the track made while reading it, if there is one)."""
+    from ..video.reader import cache_file, cache_write
+
+    path, track = Path(path), int(track or 0)
+    cache = cache_file(path, ".loudness.npz")
+    try:
+        if cache.stat().st_mtime > path.stat().st_mtime:
+            with np.load(cache) as d:
+                if (int(d["track"]) == track and float(d["speed"]) == float(speed) and bool(d["keep_pitch"]) == keep_pitch
+                        and int(d["sr"]) == SR and int(d["version"]) == PROFILE_VERSION):  # fmt: skip
+                    return d["l"]
+    except (OSError, KeyError, ValueError):
+        pass
+    copy = state.run.audio_copies.get((str(path), track))
+    src, idx, origin = (Path(copy), 0, None) if copy is not None and Path(copy).exists() else (path, track, None)
+    if src != path:
+        from .sync import _start_time
+
+        origin = _start_time(path)
+    channels = audio_info(src, idx)[1]
+    k = _k_weighting(SR)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        raw = Path(tmp) / "a.raw"
+        extract_audio(src, idx, SR, None, speed, "s16le", str(raw), progress_label=label, keep_pitch=keep_pitch,
+                      time_origin=origin)  # fmt: skip
+        x = np.memmap(raw, np.int16, "r")
+        x = x[: len(x) // channels * channels].reshape(-1, channels)
+        step = int(round(60 / FRAME)) * int(round(FRAME * SR))  # (60 s: a whole number of frames)
+        l = np.concatenate([_multichannel_loudness(x[i : i + step] / 32768, SR, k) for i in range(0, len(x), step)] or [np.array([])])
+        x = None  # (the file is closed before the folder goes)
+    try:
+        np.savez(cache_write(path, ".loudness.npz"), l=l, track=track, speed=speed, keep_pitch=keep_pitch, sr=SR,
+                 version=PROFILE_VERSION)  # fmt: skip
+    except OSError:
+        pass
+    return l
+
+
 def measure_reference(segs: list, args, speed: float) -> dict | None:
     """The overall reference, measured once in the analysis over all the material both audios share: the gain
     (dB) that makes the target audio as loud as the source audio (integrated loudness, BS.1770) and the ceiling
-    (LUFS short-term: the loudest part of the source audio, 95th percentile). None if it cannot be measured."""
+    (LUFS short-term: the loudest part of the source audio, 95th percentile). None if it cannot be measured.
+    The two videos are read one after the other (at the same time, from the same disk, it is slower)."""
     common = sorted((g.start, g.end, g.A) for g in segs if g.A is not None and g.end > g.start)
     if not common:
         return None
-    k = _k_weighting(SR)
-    cs = audio_info(Path(args.source), args.source_track)[1]
-    ct = audio_info(Path(args.target), args.target_track)[1]
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        f_s, f_t = Path(tmp) / "s.raw", Path(tmp) / "t.raw"
-
-        failed = []
-
-        def extract(path, track, spd, out, keep_pitch=False):
-            try:
-                _extract(path, track, spd, out, keep_pitch)
-            except (subprocess.CalledProcessError, OSError) as e:
-                failed.append(e)
-
-        def _extract(path, track, spd, out, keep_pitch):
-            # from the copy of the track made while reading the video, if there is one (a small file instead of
-            # the whole video, with exactly the same audio, measured from the start of the video)
-            copy = state.run.audio_copies.get((str(path), track))
-            if copy is not None and Path(copy).exists():
-                from .sync import _start_time
-
-                extract_audio(Path(copy), 0, SR, None, spd, "s16le", str(out), keep_pitch=keep_pitch,
-                              time_origin=_start_time(path))  # fmt: skip
-            else:
-                extract_audio(Path(path), track, SR, None, spd, "s16le", str(out), keep_pitch=keep_pitch)
-
-        # both at the same time (each one mostly waits for its file)
-        progress_bar(_t("measuring the loudness of the source and target audio"), 0, 1)
-        jobs = [threading.Thread(target=extract, args=(args.source, args.source_track, speed, f_s,
-                                                       getattr(args, "pitch", "keep") == "keep")),
-                threading.Thread(target=extract, args=(args.target, args.target_track, 1.0, f_t))]  # fmt: skip
-        for j in jobs:
-            j.start()
-        for j in jobs:
-            j.join()
-        if failed or not f_s.exists() or not f_t.exists():
-            log.info(_t("  the loudness of the audio could not be measured ({0})").format(failed[0] if failed else "?"))
-            return None
-        xs = np.memmap(f_s, np.int16, "r")
-        xt = np.memmap(f_t, np.int16, "r")
-        xs, xt = xs[: len(xs) // cs * cs].reshape(-1, cs), xt[: len(xt) // ct * ct].reshape(-1, ct)
-        l_src, l_dst, short = [], [], []
-        total = sum(b - a for a, b, _A in common)
-        done = 0.0
-        for a, b, A in common:
-            for t0 in np.arange(a, b, 60.0):
-                t1 = min(b, t0 + 60.0)
-                progress_bar(_t("measuring the loudness of the source and target audio"), done, total)
-                done += t1 - t0
-                i0, i1 = int(round(t0 * SR)), int(round(t1 * SR))
-                j0 = int(round((t0 - A) * SR))
-                s = np.zeros((i1 - i0, cs), np.float64)
-                p, q = max(j0, 0), min(j0 + (i1 - i0), len(xs))
-                if q > p:
-                    s[p - j0 : q - j0] = xs[p:q]
-                v = np.zeros((i1 - i0, ct), np.float64)
-                p, q = max(i0, 0), min(i1, len(xt))
-                if q > p:
-                    v[p - i0 : q - i0] = xt[p:q]
-                l_src.append(_multichannel_loudness(s / 32768, SR, k))
-                l_dst.append(_multichannel_loudness(v / 32768, SR, k))
-                short.append(_short_term(l_src[-1]))
-        progress_bar(_t("measuring the loudness of the source and target audio"), 1, 1)
-        log.info("")
-        xs = xt = None  # (the files are closed before the folder goes)
+    try:
+        ls = _profile(args.source, args.source_track, speed, getattr(args, "pitch", "keep") == "keep",
+                      _t("measuring the loudness of the source audio"))  # fmt: skip
+        lt = _profile(args.target, args.target_track, 1.0, False, _t("measuring the loudness of the target audio"))
+    except (subprocess.CalledProcessError, OSError) as e:
+        log.info(_t("  the loudness of the audio could not be measured ({0})").format(e))
+        return None
+    l_src, l_dst, short = [], [], []
+    for a, b, A in common:
+        i = np.arange(int(np.ceil(a / FRAME)), int(b / FRAME))
+        j = i - int(round(A / FRAME))
+        ok = (i >= 0) & (i < len(lt)) & (j >= 0) & (j < len(ls))
+        if ok.sum() == 0:
+            continue
+        l_src.append(ls[j[ok]])
+        l_dst.append(lt[i[ok]])
+        short.append(_short_term(l_src[-1]))
     empty = np.array([])
     g = _integrated_difference(np.concatenate(l_src) if l_src else empty, np.concatenate(l_dst) if l_dst else empty)
     st = np.concatenate(short) if short else empty
