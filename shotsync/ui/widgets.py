@@ -112,6 +112,8 @@ QFrame#seg QPushButton { border:0; border-radius:0; background:transparent; colo
 QFrame#seg QPushButton[mid="true"] { border-left:%(sep)s; }
 QFrame#seg QPushButton:hover:!checked { color:%(text)s; }
 QFrame#seg QPushButton:checked { background:%(sel)s; color:#ffffff; }
+QFrame#seg QPushButton[first="true"] { border-top-left-radius:%(inner)s; border-bottom-left-radius:%(inner)s; }
+QFrame#seg QPushButton[last="true"] { border-top-right-radius:%(inner)s; border-bottom-right-radius:%(inner)s; }
 """
 SEG_KINDS = {  # (.seg of the editor; #language; .view-mode of the sync bar)
     "seg": {"border": "#363c47", "radius": "8px", "fg": theme.MUTED, "pad": "5px 12px", "size": "12.5px", "sep": "1px solid #363c47", "sel": theme.ACCENT, "lh": "18px"},
@@ -129,7 +131,11 @@ class Segmented(QFrame):
     def __init__(self, items, current: str, kind: str = "seg"):
         super().__init__()
         self.setObjectName("seg")
-        self.setStyleSheet(SEG_STYLE % {**SEG_KINDS[kind], "text": theme.TEXT})
+        k = SEG_KINDS[kind]
+        # the end buttons follow the curve of the box (1 px less, inside its border): the chosen one keeps its
+        # rounded corners instead of filling them square
+        inner = f"{max(0, int(k['radius'].rstrip('px')) - 1)}px"
+        self.setStyleSheet(SEG_STYLE % {**k, "text": theme.TEXT, "inner": inner})
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -140,6 +146,8 @@ class Segmented(QFrame):
             b.setFocusPolicy(Qt.NoFocus)
             if i:
                 b.setProperty("mid", True)
+            b.setProperty("first", i == 0)
+            b.setProperty("last", i == len(items) - 1)
             b.clicked.connect(lambda _c=False, k=key: self.choose(k, emit=True))
             lay.addWidget(b)
             self.buttons[key] = b
