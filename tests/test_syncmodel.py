@@ -48,3 +48,15 @@ def test_same_as_the_page():
         py = run_py(case)
         for k in py:
             assert py[k] == js[i][k], f"case {i}, {k}"
+
+
+def test_segments_include_the_audio_with_no_picture():
+    """The "Segments" and "Overlay" views: the source audio with no picture is a segment of its own, numbered in
+    time order, only in the audio lane."""
+    m = SyncModel()
+    m.load({"ok": True, **SAVED, "found": [[40.0, 60.0]], "segments": [[0, 30.0, 1.2], [70.0, 600, 2.0]]})
+    blocks = m.segment_blocks()
+    assert [(b[0], b[3]) for b in blocks] == [(0, True), (40.0, False), (70.0, True)]
+    assert blocks[1][2] == 1.2345  # (the offset of the audio there)
+    assert [x[4] for x in m.segment_bars(0)] == ["1", "3"]
+    assert [x[4] for x in m.segment_bars(1)] == ["1", "2", "3"]

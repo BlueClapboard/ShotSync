@@ -152,12 +152,27 @@ class SyncModel:
                 aud.append((cls, a, b, tip))
         return pic, aud
 
-    def segment_bars(self) -> list:
-        """The "Segments" view: each segment as a numbered block, in both lanes."""
+    def segment_blocks(self) -> list:
+        """The segments in time order, numbered: those of the picture (both lanes) and the source audio with
+        no picture placed by its waveform (only the audio lane). Each: (a, b, offset, picture)."""
+        blocks = [(a, b, off, True) for a, b, off in self.known_segments()]
+        for f in self.found:
+            a, b = f[0], f[1]
+            mid = (a + b) / 2
+            A = next((x[3] for x in self.audio if x[0] <= mid < x[1] and len(x) > 3 and x[3] is not None), None)
+            blocks.append((a, b, A, False))
+        return sorted(blocks, key=lambda x: x[0])
+
+    def segment_bars(self, lane: int = 0) -> list:
+        """The "Segments" view: each segment as a numbered block, in its lanes (``lane`` 0 picture, 1 audio)."""
         out = []
-        for i, (a, b, off) in enumerate(self.known_segments()):
+        for i, (a, b, off, picture) in enumerate(self.segment_blocks()):
+            if not picture and lane == 0:
+                continue
+            what = "" if picture else " · " + T("Audio with no picture")
+            shift = "" if off is None else f" · {T('offset')} {js_fixed(off, 3)} s"
             out.append(("seg-b" if i % 2 else "seg-a", a, b,
-                        f"{T('Segment')} {i + 1} · {self.tc(a)} – {self.tc(b)} · {T('offset')} {js_fixed(off, 3)} s", str(i + 1)))  # fmt: skip
+                        f"{T('Segment')} {i + 1}{what} · {self.tc(a)} – {self.tc(b)}{shift}", str(i + 1)))  # fmt: skip
         return out
 
     def cursor_at(self):

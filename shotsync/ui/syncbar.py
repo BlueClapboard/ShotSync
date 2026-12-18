@@ -114,8 +114,7 @@ class SyncBar(QWidget):
         D = m.duration
         if D:
             if self.mode == "segments":
-                segs = m.segment_bars()
-                lanes = ([s[:4] for s in segs], [s[:4] for s in segs])
+                lanes = ([s[:4] for s in m.segment_bars(0)], [s[:4] for s in m.segment_bars(1)])
             else:
                 lanes = m.lanes()
             a0, b0 = self.span()
@@ -137,7 +136,7 @@ class SyncBar(QWidget):
                         g.fillRect(QRectF(x0, r.top(), max(x1 - x0, 0) + 1, r.height()), col)
                 if self.mode == "segments":
                     g.setPen(QColor("#e8eaed"))
-                    for cls, a, b, _tip, num in m.segment_bars():
+                    for cls, a, b, _tip, num in m.segment_bars(i):
                         if b <= a0 or a >= b0:
                             continue
                         x0, x1 = self.x(max(a, a0)), self.x(min(b, b0))
@@ -153,8 +152,9 @@ class SyncBar(QWidget):
                 pen = QPen(QColor(255, 255, 255, 64), 1.5)
                 g.setPen(pen)
                 g.setBrush(Qt.NoBrush)
-                top, bottom = self.lane_rect(0).top(), self.lane_rect(1).bottom()
-                for a, b, _off in m.known_segments():
+                bottom = self.lane_rect(1).bottom()
+                for a, b, _off, picture in m.segment_blocks():  # (the audio with no picture: only its lane)
+                    top = self.lane_rect(0 if picture else 1).top()
                     if b > a0 and a < b0:
                         x0, x1 = self.x(max(a, a0)), self.x(min(b, b0))
                         g.drawRoundedRect(QRectF(x0, top, max(x1 - x0, 2), bottom - top), 6, 6)
@@ -272,7 +272,7 @@ class SyncBar(QWidget):
         if not self.m.duration:
             return None
         t = self.t(x)
-        lanes = (self.m.segment_bars(),) * 2 if self.mode == "segments" else self.m.lanes()
+        lanes = (self.m.segment_bars(0), self.m.segment_bars(1)) if self.mode == "segments" else self.m.lanes()
         for i, bars in enumerate(lanes):
             if self.lane_rect(i).contains(QPointF(x, y)):
                 for bar in reversed(sorted(bars, key=lambda b: b[0] in ON_TOP)):
