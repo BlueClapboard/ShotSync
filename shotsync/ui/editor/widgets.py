@@ -162,7 +162,7 @@ class Viewer(QWidget):
 
     def set_player(self, player) -> None:
         if self.player is not None:
-            self.player.stop()
+            self.player.shutdown()
             self.player.setParent(None)
             self.player.deleteLater()
         self.player = player

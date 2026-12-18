@@ -248,6 +248,22 @@ def test_playing_shows_frames_in_step(editor):
     assert p.paused and p.dropped <= p.shown // 2
 
 
+def test_paused_sound_is_prepared_and_taken_over(editor):
+    """Paused, the sound of that point is started in advance; play takes it over (it starts at once)."""
+    p = editor.player
+    wait_for(lambda: p.peaks_ready, what="the peaks of the raised ranges")
+    editor._seek(4.0)
+    wait_for(lambda: p.prep is not None and p.prep["key"] == p._sound_key(p.paused_at)
+             and not p.prep["holder"]["q"].empty(), what="the prepared sound")  # fmt: skip
+    prepared = p.prep["proc"]
+    editor.toggle()
+    assert p.prep is None and p.procs == [prepared]  # (the same ffmpeg process, not a new one)
+    editor.toggle()
+    editor._seek(6.0)  # another point: prepared again, the old one discarded
+    wait_for(lambda: p.prep is not None and p.prep["proc"] is not prepared, what="the sound prepared again")
+    assert prepared.poll() is not None
+
+
 def test_back_returns_to_the_main_window(editor, window):
     editor.go_back()
     QTest.qWait(100)

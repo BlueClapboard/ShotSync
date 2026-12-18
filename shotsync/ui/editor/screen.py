@@ -270,7 +270,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, QWidget):
         self.stop_rev()
         self.timer.stop()
         if self.player:
-            self.player.stop()
+            self.player.shutdown()
         from ...video import stills
 
         stills.close_all()  # (the decoders of the pictures: the graphics card's memory is given back)

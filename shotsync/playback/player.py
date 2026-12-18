@@ -28,7 +28,7 @@ from collections import deque
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QByteArray, QRectF, Qt
+from PySide6.QtCore import QByteArray, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
@@ -205,6 +205,8 @@ class Player(QWidget):
     """Picture, Sync lanes and controls. Its position (pos) and whether it is open (running) are read by
     the analysis view for the playhead of the sync bar."""
 
+    _peaks_ready = Signal()  # (from the thread that reads the peaks)
+
     def __init__(self, d: dict, source: str, target: str, keep_pitch: bool, silent_gaps: bool, language: str):
         super().__init__()
         self.T = (lambda s: TEXTS_ES.get(s, s)) if language == "es" else (lambda s: s)
@@ -284,23 +286,45 @@ class Player(QWidget):
         self.mute = (False, True)  # A1 (the synced audio) and A2 (the whole target audio) muted: the editor's M and S
         # the loudest sample of the ranges that play raised over their original level (so that they are
         # lowered just enough not to clip, like the export): read in the background, ready in a moment
-        self.peaks, self.peaks_gen = {}, 0
+        self.peaks, self.peaks_gen, self.peaks_ready = {}, 0, False
+        self._peaks_ready.connect(self._on_peaks, Qt.QueuedConnection)
         self._read_peaks(d)
+        # the sound of the paused position, prepared in advance (_prepare): the ffmpeg audio graph takes a
+        # moment to give its first samples, and with it ready the sound starts as soon as play is pressed
+        self.sound = None  # what reads the sound playing now: {"alive", "gen", "q"}
+        self.prep = None
+        self._prep_timer = QTimer(self)
+        self._prep_timer.setSingleShot(True)
+        self._prep_timer.setInterval(250)  # (after the playhead stops moving)
+        self._prep_timer.timeout.connect(self._prepare)
 
     def _read_peaks(self, d: dict) -> None:
         """The peaks of the raised ranges of d, in the background (the last version asked wins)."""
         self.peaks_gen += 1
+        self.peaks_ready = False
         gen = self.peaks_gen
 
         def read():
             try:
                 peaks = graphs.raised_peaks(d, self.source, self.target)
             except (OSError, ValueError, KeyError, IndexError):
-                return
+                peaks = None
             if gen == self.peaks_gen:
-                self.peaks = peaks
+                if peaks is not None:
+                    self.peaks = peaks
+                self.peaks_ready = True
+                try:
+                    self._peaks_ready.emit()
+                except RuntimeError:  # (the player is gone)
+                    pass
 
         threading.Thread(target=read, daemon=True).start()
+
+    def _on_peaks(self) -> None:
+        """The peaks are known: the sound prepared before them would play a little differently (the raised
+        ranges lowered so as not to clip): prepared again."""
+        if self.paused:
+            self._prep_timer.start()
 
     def update_data(self, d: dict, t: float) -> None:
         """The editor's changes: the same player plays the new version from t (paused: the frames at t again,
@@ -311,8 +335,17 @@ class Player(QWidget):
 
     # --- the two ffmpeg processes
 
+    def shutdown(self) -> None:
+        """The player goes away: everything stops, also the sound prepared for the paused position."""
+        self._prep_timer.stop()
+        self._cancel_prep()
+        self.stop()
+
     def stop(self) -> None:
         self.gen += 1
+        if self.sound is not None:
+            self.sound["alive"] = False
+            self.sound = None
         for p in self.procs:
             try:
                 p.kill()
@@ -350,23 +383,26 @@ class Player(QWidget):
         self.t0 = self.paused_at = self.pos = t
         if self.paused:
             self.show_still(t)
+            self._prep_timer.start()
             return
         gen = self.gen
-        graph, self.graph_end = graphs.build_graph(self.d, self.source, self.target, t, self.keep_pitch, self.silent_gaps,
-                                                   self.layout, self.peaks, self.mute)  # fmt: skip
-        lines = [x for x in graph.split(";\n") if not x.startswith("movie=")]  # the picture is decoded apart
-        fd, gpath = tempfile.mkstemp(prefix="shotsync_preview_", suffix=".txt")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(";\n".join(lines).replace("[out1]", "[out0]"))
-        w, h = self._frame_size()
-        sound = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-graph_file", gpath, "-i", "preview",
-             "-f", "s16le", "-ar", str(SR), "pipe:1"],
-            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            cwd=tempfile.gettempdir(), creationflags=HIDDEN,
-        )  # fmt: skip
+        prep, self.prep = self.prep, None
+        if prep is not None and prep["key"] == self._sound_key(t) and prep["proc"].poll() is None:
+            # the sound of this point was prepared while paused: it is taken over, tagged as this playback
+            holder, q = prep["holder"], prep["holder"]["q"]
+            with q.mutex:  # (the reading thread puts its samples under the same lock: none is lost)
+                holder["gen"] = gen
+                q.queue = deque((gen, data, peaks) for _g, data, peaks in q.queue)
+            sound, self.graph_end, self.audio = prep["proc"], prep["graph_end"], q
+        else:
+            if prep is not None:
+                self._kill_prep(prep)
+            sound, gpath, self.graph_end = self._sound_process(t)
+            holder = {"alive": True, "gen": gen, "q": self.audio}
+            threading.Thread(target=self._read_audio, args=(sound, holder, gpath), daemon=True).start()
+        self.sound = holder
         self.procs = [sound]
-        threading.Thread(target=self._read_audio, args=(sound, gen, gpath), daemon=True).start()
+        w, h = self._frame_size()
         if stills.reader(self.target) is not None:  # the open decoder of the paused pictures goes on playing
             threading.Thread(target=self._decode_video, args=(t, w, h, gen), daemon=True).start()
         else:
@@ -378,6 +414,60 @@ class Player(QWidget):
 
     def _start_extra(self, t: float, gen: int) -> None:
         """More to play from t (the editor's viewer: the source picture)."""
+
+    # --- the sound: the ffmpeg audio graph from a point, started when playing or prepared while paused
+
+    def _sound_key(self, t: float) -> tuple:
+        """What the sound from t depends on: a prepared sound is used only if all of it is the same."""
+        return (t, id(self.d), id(self.peaks), self.mute, self.keep_pitch, self.silent_gaps)
+
+    def _sound_process(self, t: float):
+        """The ffmpeg process that plays the audio graph from t: (process, graph file, where the graph ends)."""
+        graph, graph_end = graphs.build_graph(self.d, self.source, self.target, t, self.keep_pitch, self.silent_gaps,
+                                              self.layout, self.peaks, self.mute)  # fmt: skip
+        lines = [x for x in graph.split(";\n") if not x.startswith("movie=")]  # the picture is decoded apart
+        fd, gpath = tempfile.mkstemp(prefix="shotsync_preview_", suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(";\n".join(lines).replace("[out1]", "[out0]"))
+        sound = subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-graph_file", gpath, "-i", "preview",
+             "-f", "s16le", "-ar", str(SR), "pipe:1"],
+            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=tempfile.gettempdir(), creationflags=HIDDEN,
+        )  # fmt: skip
+        return sound, gpath, graph_end
+
+    def _prepare(self) -> None:
+        """Paused: the sound of the paused position started in advance (its first second waits in memory; then
+        ffmpeg waits too, the pipe full). Played from there, it starts at once (start); anything else
+        (another point, an edit, a mute) makes it be prepared again."""
+        if not self.paused or self.paused_at >= self.total - 0.5:
+            return
+        key = self._sound_key(self.paused_at)
+        if self.prep is not None:
+            if self.prep["key"] == key and self.prep["proc"].poll() is None:
+                return
+            self._cancel_prep()
+        try:
+            proc, gpath, graph_end = self._sound_process(self.paused_at)
+        except (OSError, ValueError, KeyError, IndexError):
+            return  # (it plays as before, started when play is pressed)
+        holder = {"alive": True, "gen": None, "q": queue.Queue(maxsize=200)}
+        self.prep = {"key": key, "proc": proc, "graph_end": graph_end, "holder": holder}
+        threading.Thread(target=self._read_audio, args=(proc, holder, gpath), daemon=True).start()
+
+    @staticmethod
+    def _kill_prep(prep) -> None:
+        prep["holder"]["alive"] = False
+        try:
+            prep["proc"].kill()
+        except OSError:
+            pass
+
+    def _cancel_prep(self) -> None:
+        prep, self.prep = self.prep, None
+        if prep is not None:
+            self._kill_prep(prep)
 
     def _video_process(self, t0: float, w: int, h: int, gen: int, n: int | None = None) -> None:
         """The target picture from frame n (default: the first frame at or after t0) by an ffmpeg process
@@ -433,10 +523,12 @@ class Player(QWidget):
             self._put(self.frames, (gen, n / self.fps - t0, QImage(data, w, h, w * 3, QImage.Format_RGB888).copy()), gen)
             n += 1
 
-    def _read_audio(self, p, gen, gpath):
+    def _read_audio(self, p, holder, gpath):
+        """The samples of the sound process into holder["q"], tagged holder["gen"] (the playback they belong to),
+        while holder["alive"]."""
         n = len(self.channels)
         try:
-            while gen == self.gen:
+            while holder["alive"]:
                 data = p.stdout.read(CHUNK // 4 * 2 * n)  # the same time as a stereo chunk, in all the channels
                 if len(data) < 2 * n:
                     break
@@ -446,13 +538,17 @@ class Player(QWidget):
                 peaks = np.abs(x[:k].reshape(-1, METER_BLOCK, n)).max(axis=1) if k else np.abs(x).max(axis=0)[None]
                 stereo = x if n == 2 and not self.mix[0, 1] else (x.astype(np.float32) @ self.mix)
                 data = np.clip(np.rint(stereo), -32768, 32767).astype(np.int16).tobytes()
-                while gen == self.gen:
+                while holder["alive"]:
                     try:
-                        self.audio.put((gen, data, peaks), timeout=0.2)
+                        holder["q"].put((holder["gen"], data, peaks), timeout=0.2)
                         break
                     except queue.Full:
                         continue
         finally:
+            try:
+                p.kill()  # (stopped by the player: no ffmpeg left waiting)
+            except OSError:
+                pass
             Path(gpath).unlink(missing_ok=True)
 
     def levels(self):
@@ -545,6 +641,7 @@ class Player(QWidget):
             self.paused_at = self.now()
             self.paused = True
             self.stop()
+            self._prep_timer.start()
 
     def seek(self, t: float) -> None:
         self.start(t)

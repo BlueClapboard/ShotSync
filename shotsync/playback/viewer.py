@@ -724,6 +724,8 @@ class EditorPlayer(Player):
             self.mute = mute
             if not self.paused:
                 self.start(self.now())
+            else:
+                self._prep_timer.start()  # (the prepared sound, again with the new mute)
 
     def set_view(self, mode: str, alpha: float) -> None:
         if mode in MODES:

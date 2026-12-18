@@ -90,7 +90,7 @@ class PreviewWindow(QWidget):
         key = (json.dumps(d, sort_keys=True), source, target, keep_pitch, silent_gaps, language)
         if key != self.key:  # another analysis or other options: a new player
             if self.player is not None:
-                self.player.stop()
+                self.player.shutdown()
                 self.player.setParent(None)
                 self.player.deleteLater()
             self.player = Player(d, source, target, keep_pitch, silent_gaps, language)
@@ -114,7 +114,7 @@ class PreviewWindow(QWidget):
     def closeEvent(self, e):
         self.timer.stop()
         if self.player is not None:
-            self.player.stop()
+            self.player.shutdown()
             self.player.paused = True
         e.accept()
 
