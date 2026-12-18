@@ -27,7 +27,7 @@ from .common import muted
 if TYPE_CHECKING:
     from .window import AnalysisView
 
-WIDTHS = (18, 22, 22, 64, 150, 0, 92, 116)  # handle, box, #, from, kind, name (the rest), language, flags
+WIDTHS = (18, 22, 22, 64, 150, 92, 0, 116)  # handle, box, #, from, kind, language, name (the rest), flags
 SOURCE_COLOR, TARGET_COLOR = theme.SOURCE, "#5aa2ff"
 
 
@@ -105,14 +105,10 @@ class TrackRow(QWidget):
         kind = QLabel(f"{T(it['kind'])} <span style='color:{theme.MUTED}; font-size:11.5px'>{it['codec']}</span>")
         kind.setFixedWidth(WIDTHS[4])
         lay.addWidget(kind)
-        name = QLineEdit(it["name"])
-        name.setPlaceholderText(T("no name"))
-        name.textEdited.connect(lambda t: table.view.mkv_set(self.id, "name", t.replace("\n", " "), render=False))
-        lay.addWidget(name, 1)
         lang = QComboBox()
         lang.setEditable(True)
         lang.setInsertPolicy(QComboBox.NoInsert)
-        lang.setFixedWidth(WIDTHS[6])
+        lang.setFixedWidth(WIDTHS[5])
         codes = LANGUAGE_CODES if it["lang"] in LANGUAGE_CODES else [it["lang"], *LANGUAGE_CODES]
         lang.addItems(codes)
         lang.setCurrentText(it["lang"])
@@ -127,6 +123,10 @@ class TrackRow(QWidget):
         lang.activated.connect(lambda _i: set_lang(lang.currentText()))
         lang.lineEdit().editingFinished.connect(lambda: set_lang(lang.currentText()))
         lay.addWidget(lang)
+        name = QLineEdit(it["name"])
+        name.setPlaceholderText(T("no name"))
+        name.textEdited.connect(lambda t: table.view.mkv_set(self.id, "name", t.replace("\n", " "), render=False))
+        lay.addWidget(name, 1)
         flags = QHBoxLayout()
         flags.setSpacing(6)
         default = _flag("Def.", it["default"], theme.GOOD)
@@ -160,7 +160,7 @@ class MkvTracks(QWidget):
         head = QHBoxLayout()
         head.setContentsMargins(11, 0, 11, 0)
         head.setSpacing(10)
-        for text, w in zip(("", "", "#", "From", "Type", "Name", "Language", "Flags"), WIDTHS):
+        for text, w in zip(("", "", "#", "From", "Type", "Language", "Name", "Flags"), WIDTHS):
             label = muted(T(text) if text else "", "flag")
             if w:
                 label.setFixedWidth(w)
