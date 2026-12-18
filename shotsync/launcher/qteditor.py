@@ -19,6 +19,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from ..video import stills
 from ..video.hwdec import hw, native
 from . import editcache
 from .qtplayer import HIDDEN, Player
@@ -438,6 +439,7 @@ class EditorPlayer(Player):
             fw, fh = max(2, int(round(fw / 2)) * 2), max(2, int(round(fh / 2)) * 2)
             self.picture.src_rect = (x, y, fw, fh)
             self.src_size = (fw, fh)
+            self.src_crop = (sx0, sy0, sx1, sy1)
             self.src_filter = f"{crop},scale={fw}:{fh},format=rgb24"
             if self.paused:
                 self._still_async(self.paused_at)
@@ -453,6 +455,7 @@ class EditorPlayer(Player):
         fw, fh = max(2, int(fw) // 2 * 2), max(2, int(fh) // 2 * 2)
         self.picture.src_rect = (tx0 * w + (tw - fw) / 2, ty0 * h + (th - fh) / 2, fw, fh)
         self.src_size = (fw, fh)
+        self.src_crop = (sx0, sy0, sx1, sy1)
         self.src_filter = (f"scale='trunc(iw*sar/2)*2':ih,crop=trunc(iw*{sx1 - sx0:.4f}/2)*2:trunc(ih*{sy1 - sy0:.4f}/2)*2:"
                            f"trunc(iw*{sx0:.4f}):trunc(ih*{sy0:.4f}),scale={fw}:{fh},format=rgb24")  # fmt: skip
         if self.paused:
@@ -554,8 +557,8 @@ class EditorPlayer(Player):
                 self._grab_still(req, t, fast)
             except Exception:  # (a frame that cannot be read: the next one is still read)
                 pass
-            if fast:  # dragging: at most ~10 pictures a second (the exact frame on release does not wait)
-                rest = 0.1 - (time.monotonic() - began)
+            if fast:  # dragging: at most ~25 pictures a second with an open decoder, ~10 with ffmpeg processes
+                rest = (0.04 if stills.available() else 0.1) - (time.monotonic() - began)
                 while rest > 0:
                     with self.still_lock:
                         if self.still_want is not None and not self.still_want[2]:
@@ -564,32 +567,92 @@ class EditorPlayer(Player):
                     rest -= 0.02
 
     def _grab_still(self, req: int, t: float, fast: bool = False) -> None:
-        """The frames of both videos at target time t. fast (dragging): only the key frames are decoded, with
-        two threads, and the first one from t is shown (one picture to decode instead of all those from the key
-        frame before t up to t)."""
-        quick = ["-threads", "2", "-skip_frame", "nokey"] if fast else []
+        """The frames of both videos at target time t, with the open decoders (video/stills) or, without PyAV,
+        an ffmpeg process each. fast (dragging): on the graphics card, the exact frames all the same; on the
+        processor, the key frame near t alone."""
         w, h = self._frame_size()
         n = int(t * self.fps + 1e-6)  # the frame that starts at or before t (half a frame earlier: see compare_frames)
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *quick, "-ss", f"{max(0.0, (n - 0.5) / self.fps):.4f}",
-                            "-i", self.target, "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgb24",
-                            "-f", "rawvideo", "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
-        tgt = QImage(r.stdout[: w * h * 3], w, h, w * 3, QImage.Format_RGB888).copy() if len(r.stdout) >= w * h * 3 else None
-        src = None
+        tgt_t = max(0.0, (n - 0.5) / self.fps)
+        src_t = None
         if self.src_filter is not None:
             a = int(round(source_frame(self.d, n / self.fps)[0]))
-            fw, fh = self.src_size
-            if a >= 0:
-                r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *quick, "-ss",
-                                    f"{max(0.0, (a - 0.5) / self.src_fps):.4f}", "-i", self.source, "-map", "0:v:0",
-                                    "-frames:v", "1", "-vf", self.src_filter, "-f", "rawvideo", "pipe:1"],
-                                   capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
-                if len(r.stdout) >= fw * fh * 3:
-                    src = QImage(r.stdout[: fw * fh * 3], fw, fh, fw * 3, QImage.Format_RGB888).copy()
+            src_t = max(0.0, (a - 0.5) / self.src_fps) if a >= 0 else None
+        tgt = self._still_target(tgt_t, w, h, fast)
+        src = self._still_source(src_t, fast) if src_t is not None else None
         self._still_inside = (req, source_frame(self.d, n / self.fps)[1])
         try:
             self._still.emit(req, tgt, src)
         except RuntimeError:  # the viewer was replaced meanwhile (the editor's changes): nothing to show
             pass
+
+    @staticmethod
+    def _decoded(path: str, t: float, fast: bool):
+        """The frame of the open decoder of path at t (None: PyAV cannot read it, ffmpeg does)."""
+        r = stills.reader(path)
+        if r is None:
+            return None
+        try:
+            frame = r.quick(t) if fast and not r.hw else r.exact(t)
+            return frame if frame is not None else False
+        except Exception:  # noqa: BLE001 - PyAV failed on this video: ffmpeg reads it from now on
+            if not r.closed:  # (closed meanwhile, the editor going away: not the video's fault)
+                stills.broken(path)
+            return None
+
+    @staticmethod
+    def _qimage(arr) -> QImage:
+        arr = np.ascontiguousarray(arr)
+        h, w = arr.shape[:2]
+        return QImage(arr.data, w, h, w * 3, QImage.Format_RGB888).copy()
+
+    def _still_target(self, t: float, w: int, h: int, fast: bool):
+        frame = self._decoded(self.target, t, fast)
+        if frame is False:
+            return None
+        if frame is not None:
+            try:
+                return self._qimage(frame.to_ndarray(format="rgb24", width=w, height=h))
+            except Exception:  # noqa: BLE001
+                stills.broken(self.target)
+        return self._ffmpeg_target(t, w, h, fast)
+
+    def _still_source(self, t: float, fast: bool):
+        """The source frame at t, cut to its picture (src_crop) and sized as src_size, like src_filter."""
+        frame = self._decoded(self.source, t, fast)
+        if frame is False:
+            return None
+        if frame is not None:
+            try:
+                import cv2
+
+                fw, fh = self.src_size
+                sx0, sy0, sx1, sy1 = self.src_crop
+                kx, ky = fw / max(1.0, frame.width * (sx1 - sx0)), fh / max(1.0, frame.height * (sy1 - sy0))
+                W, H = max(2, round(frame.width * kx)), max(2, round(frame.height * ky))  # (sized first: less to convert)
+                arr = frame.to_ndarray(format="rgb24", width=W, height=H)
+                x0, y0 = int(W * sx0), int(H * sy0)
+                part = arr[y0 : y0 + max(1, round(H * (sy1 - sy0))), x0 : x0 + max(1, round(W * (sx1 - sx0)))]
+                if part.shape[1] != fw or part.shape[0] != fh:
+                    part = cv2.resize(part, (fw, fh), interpolation=cv2.INTER_AREA)
+                return self._qimage(part)
+            except Exception:  # noqa: BLE001
+                stills.broken(self.source)
+        return self._ffmpeg_source(t, fast)
+
+    def _ffmpeg_target(self, t: float, w: int, h: int, fast: bool):
+        quick = ["-threads", "2", "-skip_frame", "nokey"] if fast else []
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *quick, "-ss", f"{t:.4f}",
+                            "-i", self.target, "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgb24",
+                            "-f", "rawvideo", "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
+        return QImage(r.stdout[: w * h * 3], w, h, w * 3, QImage.Format_RGB888).copy() if len(r.stdout) >= w * h * 3 else None
+
+    def _ffmpeg_source(self, t: float, fast: bool):
+        quick = ["-threads", "2", "-skip_frame", "nokey"] if fast else []
+        fw, fh = self.src_size
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *quick, "-ss", f"{t:.4f}", "-i", self.source,
+                            "-map", "0:v:0", "-frames:v", "1", "-vf", self.src_filter, "-f", "rawvideo", "pipe:1"],
+                           capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
+        return QImage(r.stdout[: fw * fh * 3], fw, fh, fw * 3, QImage.Format_RGB888).copy() if len(r.stdout) >= fw * fh * 3 else None
 
     def _show_still(self, req: int, tgt, src) -> None:
         if req <= self.still_shown or not self.paused:  # (an older frame, or playing again meanwhile)

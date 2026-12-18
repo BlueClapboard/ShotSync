@@ -1199,6 +1199,9 @@ class EditorScreen(QWidget):
         self.timer.stop()
         if self.player:
             self.player.stop()
+        from ..video import stills
+
+        stills.close_all()  # (the decoders of the pictures: the graphics card's memory is given back)
 
     def go_back(self) -> None:
         if self.confirm_leave():

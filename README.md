@@ -80,6 +80,9 @@ The portable versions need nothing else. To run the code directly instead:
 - MKVToolNix (`mkvmerge`) for the MKV output
 - Python packages: `pip install -r requirements.txt` (numpy, scipy, OpenCV and PySide6, the Qt library of
   the program window; on Linux, Qt needs the usual desktop libraries, already there in any desktop system)
+- PyAV (`av`, in `requirements.txt` for Python 3.12 or later): the editor keeps one decoder open per video,
+  on the graphics card when it can (Windows, macOS), so the pictures follow the playhead while it is dragged.
+  Without it, the editor reads each picture with an ffmpeg process (slower, more work for the processor).
 
 If a folder `tools/` exists next to `shotsync/` (as in the portable versions), the programs inside it are
 used before the ones in the `PATH`.

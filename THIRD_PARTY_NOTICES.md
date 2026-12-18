@@ -15,6 +15,7 @@ programs; it does not include their code.
 | **SciPy** | BSD 3-Clause | https://github.com/scipy/scipy |
 | **OpenCV** (opencv-python-headless) | Apache 2.0 | https://github.com/opencv/opencv-python |
 | **PySide6** (Qt for Python: the program window, the editor and the preview) | LGPL v3 (Qt and PySide6; some Qt modules also under other open licences) | https://wiki.qt.io/Qt_for_Python · https://code.qt.io/cgit/pyside/pyside-setup.git |
+| **PyAV** (av: the editor's pictures; its wheels include their own FFmpeg libraries, LGPL builds) | BSD 3-Clause (PyAV); LGPL v2.1 or later (its FFmpeg) | https://github.com/PyAV-Org/PyAV |
 | **pyaaf2** (bundled in `shotsync/vendor/aaf2`) | MIT | https://github.com/markreidvfx/pyaaf2 |
 
 The exact version of each one is the one shown by the program itself (for example `tools/ffmpeg -version`).
