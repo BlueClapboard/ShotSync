@@ -206,8 +206,8 @@ def test_dragging_past_the_edge_moves_the_view(editor):
     y, right = RULER - 8, LABEL + tl.track_width()
     QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(round(tl.x((a0 + b0) / 2)), y))
     QTest.mouseMove(tl, QPoint(round(right + 60), y))
-    QTest.qWait(600)
-    assert tl.a > a0 + 0.5 and editor.model.pos > b0  # (the view went on, the playhead past where it ended)
+    # (however fast the computer is: until the view has gone on, not a fixed time)
+    wait_for(lambda: tl.a > a0 + 0.5 and editor.model.pos > b0, timeout=5.0, what="the view going on")
     assert abs(tl.x(editor.model.pos) - right) < 0.05 * tl.track_width()  # (at the edge)
     QTest.mouseMove(tl, QPoint(round(LABEL + tl.track_width() / 2), y))
     a1 = tl.a
