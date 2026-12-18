@@ -94,7 +94,8 @@ class RowsOverlay(Overlay):
         r = self.rect()
         w = min(self.panel_w, r.width() - 48)
         self.inner.setFixedWidth(w - 12)
-        need = 64 + self.top.sizeHint().height() + self.inner.sizeHint().height() + self.foot_h()
+        body = 0 if self.scroll.isHidden() else self.inner.sizeHint().height()
+        need = 64 + self.top.sizeHint().height() + body + self.foot_h()
         self.inner.setMinimumWidth(0)
         self.inner.setMaximumWidth(16777215)
         h = min(need, r.height() - 48)
@@ -143,6 +144,9 @@ class OptionsDialog(RowsOverlay):
         self.lay.addWidget(foot)
         if compact:
             self.fill(["mkv_subs"] if e["d"] == "mkv" else [])
+            if e["d"] != "mkv":  # (the audio: only its head; no empty space under it)
+                self.scroll.hide()
+                self.head.setStyleSheet("")
             self.rows.insert(0, self.head)  # (drawn again with the others when one of its options changes)
         else:
             self.fill(e["opts"])

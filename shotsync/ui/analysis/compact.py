@@ -99,6 +99,8 @@ class CompactHead(QWidget):
             line.addWidget(row)
         line.addStretch(1)
         self.lay.addLayout(line)
+        self.lay.activate()
+        self.setFixedHeight(self.lay.sizeHint().height())  # (its two lines whole, never squeezed)
 
     def _label(self, text: str) -> QLabel:
         label = QLabel(T(text))
