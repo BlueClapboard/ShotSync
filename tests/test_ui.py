@@ -96,9 +96,9 @@ def wait_for(condition, timeout=20.0, what="the condition"):
 
 @pytest.fixture()
 def window(app, pair):
-    from shotsync.launcher.backend import PACKAGE_DIR, console_python
     from shotsync.ui import i18n
     from shotsync.ui.analysis import AnalysisView, read_options
+    from shotsync.ui.data import PACKAGE_DIR, console_python
 
     i18n.set_language("es")
     w = AnalysisView(read_options("es"), str(PACKAGE_DIR), console_python())
@@ -237,7 +237,13 @@ def test_playing_shows_frames_in_step(editor):
     p = editor.player
     editor._seek(2.0)
     editor.toggle()
-    wait_for(lambda: p.shown >= 20, timeout=15, what="frames while playing")
+    try:
+        wait_for(lambda: p.shown >= 20, timeout=15, what="frames while playing")
+    except AssertionError:
+        if p.sink is None or p.sink.processedUSecs() == 0:  # (the clock is the sound: the card never played)
+            editor.toggle()
+            pytest.skip("the sound card did not play (in use by another program?)")
+        raise
     editor.toggle()
     assert p.paused and p.dropped <= p.shown // 2
 

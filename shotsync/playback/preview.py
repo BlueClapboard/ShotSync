@@ -1,5 +1,5 @@
 """Windows of the program that the editor and the analysis view share: the preview window (it plays the synced
-film from the original files with qtplayer) and the Audio gain window of the editor."""
+film from the original files with the player) and the Audio gain window of the editor."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .qtplayer import Player
+from .player import Player
 
 WINDOW_STYLE = """
 #window { background:#15171b; border:1px solid #363c47; border-radius:10px; }
@@ -222,7 +222,7 @@ class GainDialog(QDialog):
 
     def _measure(self) -> None:
         try:
-            from .backend import clip_peaks
+            from ..ui.data import clip_peaks
 
             raw = clip_peaks(self.c.get("source", ""), self.c.get("target", ""), self.c.get("ranges", []))
         except Exception:  # noqa: BLE001 (shown as not measured)

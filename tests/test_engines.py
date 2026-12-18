@@ -17,9 +17,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from shotsync.analysis_store import analysis_path
-
 import numpy as np
+
+from shotsync.analysis_store import analysis_path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))

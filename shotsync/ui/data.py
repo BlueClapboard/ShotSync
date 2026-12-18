@@ -1,9 +1,7 @@
 """What the ShotSync window works out from the videos and the saved analysis: what each video has, the saved
 analysis and its model for the sync bar and the editor, the waveforms and frames, the options of the program
 (read from its own argument parser) and what this computer has (Performance). Plain functions, called by the Qt
-interface (shotsync/ui) in its own threads; nothing here opens a window or a network port.
-
-(It was the local server of the former web page; only the functions the window uses remain.)"""
+interface (shotsync/ui) in its own threads; nothing here opens a window or a network port."""
 
 from __future__ import annotations
 
@@ -142,11 +140,11 @@ def program_options(language: str = "en") -> list:
     """The program options, read from its own argument parser."""
     if str(ROOT_DIR) not in sys.path:
         sys.path.insert(0, str(ROOT_DIR))
-    # always the current version of the program, without restarting the launcher: its modules are unloaded
-    # and read again (except the launcher itself)
-    for name in [
-        m for m in sys.modules if m.startswith("shotsync.") and not m.startswith("shotsync.launcher")
-    ]:
+    # the program's modules are read again, so that the help texts translated when a module is imported
+    # (codecs, formats...) come in this language; the window's own modules stay (ui.analysis.read_options
+    # also puts back any module of the window that was loaded meanwhile)
+    window = ("shotsync.launcher", "shotsync.ui", "shotsync.playback", "shotsync.applog")
+    for name in [m for m in sys.modules if m.startswith("shotsync.") and not m.startswith(window)]:
         del sys.modules[name]
     os.environ["SHOTSYNC_LANG"] = language  # help texts in the language of the window
     cli = importlib.import_module("shotsync.cli")
@@ -326,8 +324,8 @@ def waveform(path: str, target: str = "") -> tuple:
     or (b"", 0) if there is none. Closer, the editor asks for the real samples (samples())."""
     import numpy as np
 
+    from ..playback import editcache
     from ..video.reader import cache_file, cache_write
-    from . import editcache
 
     p = Path(path)
     tg = Path(target) if target else p
@@ -450,8 +448,8 @@ def clip_peaks(path: str, target: str, ranges: list) -> list:
 
     import numpy as np
 
+    from ..playback import editcache
     from ..video.reader import cache_file
-    from . import editcache
 
     p = Path(path)
     cache = cache_file(p, ".measure_audio.npz", Path(target) if target else p)

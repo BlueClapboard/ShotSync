@@ -1,4 +1,4 @@
-"""The icons of the former web page (index.html) as SVG text, and the tooltips that went with them."""
+"""The icons of the window as SVG text, and their tooltips."""
 
 BRAND = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" stroke="var(--source)"></rect><path d="M3 10h18M8 5v5M16 5v5" stroke="var(--target)"></path></svg>'
 LOG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M7 9l3 3-3 3M12 15h5"></path></svg>'

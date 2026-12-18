@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import os
 import csv
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -48,13 +48,13 @@ from .utils import (
 from .utils import duration as media_duration
 from .video.alignment import _prefetched, confirm_gap, global_alignment
 from .video.engine import differences, merge_segments, sort_segments, source_used_once, video_engine
+from .video.motion import refine_by_motion
 from .video.reader import (
     active_area,
     compute_signatures,
     fps_of,
     read_video,
 )
-from .video.motion import refine_by_motion
 from .video.rescale import continue_offsets, extend_segments
 from .video.segments import different_length_shots, trim_segment_starts
 from .video.shots import detect_shots

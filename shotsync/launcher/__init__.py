@@ -1,3 +1,2 @@
-"""The parts of the ShotSync window that are not widgets: what it works out from the videos (backend), the
-preview and editor players (qtplayer, qteditor, player), the edits saved in the analysis (editing) and the
-windows they share (qtapp). Started with: python -m shotsync.launcher"""
+"""Starting ShotSync: python -m shotsync.launcher (ShotSync.bat / .command / .sh) opens the program window
+(shotsync.ui.analysis); see __main__.py for the start without a console window."""

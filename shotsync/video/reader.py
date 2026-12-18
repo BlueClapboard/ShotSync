@@ -10,7 +10,6 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .hwdec import hw, native
 from .. import state
 from ..cpuuse import section
 from ..i18n import _t
@@ -25,6 +24,7 @@ from ..utils import (
     progress_bar,
     timecode,
 )
+from .hwdec import hw, native
 
 
 @dataclass

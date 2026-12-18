@@ -2,12 +2,12 @@
 markers, levels of the target audio, ranges left silent), the derived plan the timeline draws, and every
 editing operation, with undo and redo.
 
-It is the logic of the former web editor (editor.js) in Python, operation by operation and with the
-same arithmetic (JavaScript's rounding, the same tolerances), so that the same edits give the same saved
-analysis; tests/test_editmodel.py checks it against editor.js itself. The Qt editor draws ``derived`` and
-calls these operations; the saved file is still written by launcher/editing.py.
+Every operation keeps the arithmetic it has always had (its rounding and tolerances), so that the same edits
+give the same saved analysis: tests/test_editmodel.py checks it against results recorded before
+(tests/fixtures). The editor draws ``derived`` and calls these operations; the file is written by
+ui/editing.py.
 
-Items are the dicts of the model, compared by identity (as the web editor compares its objects): a segment
+Items are the dicts of the model, compared by identity: a segment
 is one dict of ``model["segments"]``; an audio clip is a run of pieces of ``model["audio"]`` (pieces in a row
 with the same offset, unless one starts a cut), named by its first piece.
 """
@@ -26,7 +26,8 @@ SAMPLE_RATE = 48000  # what the audio moves snap to
 
 
 def jround(x: float) -> int:
-    """JavaScript's Math.round: halves go up (Python's round() takes them to the even number)."""
+    """Rounding with halves going up, as the saved edits have always been rounded (Python's round() takes them
+    to the even number)."""
     return math.floor(x + 0.5)
 
 
@@ -67,7 +68,7 @@ class Item:
 
 class EditModel:
     def __init__(self, raw: dict, fps: float, duration: float):
-        """``raw``: the "raw" part of the editor's data (backend.analysis_model): ratio, frames, segments,
+        """``raw``: the "raw" part of the editor's data (data.analysis_model): ratio, frames, segments,
         audio, markers, gap_gains, blanks."""
         self.fps, self.duration = float(fps), float(duration)
         self.ratio = float(raw["ratio"])
@@ -436,7 +437,7 @@ class EditModel:
 
         return self.do(run)
 
-    # --- operations on the selection (the web editor's ED_OPS) ------------------------------------------
+    # --- operations on the selection ------------------------------------------
 
     def op_slip(self, k: int):
         s = self.sel.obj
@@ -515,7 +516,7 @@ class EditModel:
         return None
 
     def op(self, name: str, *args):
-        """An operation on the selection, as the editor's buttons, menus and keys call it (edOp)."""
+        """An operation on the selection, as the editor's buttons, menus and keys call it."""
         if not self.sel:
             return None
         if len(self.sel_list()) > 1:
@@ -671,7 +672,7 @@ class EditModel:
 
     def drag(self, base: str, fn, *args):
         """One step of a drag (move, trim, slip, fade): the model as it was when the drag started (``base``),
-        then the change; what it changed is marked as edited (as the web editor's edDragTo). The editor
+        then the change; what it changed is marked as edited. The editor
         pushes ``base`` on the undo stack when the drag ends with a change (end_drag)."""
         self.restore(base)
         before = [(o, json.dumps(o, sort_keys=True)) for o in self.model["segments"] + self.model["audio"]]
@@ -811,7 +812,7 @@ class EditModel:
         return moved
 
     def snap_move(self, dt: float, spans: list, excl: dict, snap: bool, px_per_s: float, near_px: float = 8.0) -> float:
-        """A move snaps one of the edges of what moves to the cuts, the playhead or the markers (edSnapMove)."""
+        """A move snaps one of the edges of what moves to the cuts, the playhead or the markers."""
         if not snap:
             return dt
         cands = [self.pos] + [m["t"] for m in self.model["markers"]]
@@ -831,7 +832,7 @@ class EditModel:
         return best[1] if best else dt
 
     def slip(self, row: str, i: int, dt: float) -> float:
-        """The tool Y: what plays in the item moves, the item stays (edSlipTo); returns how far it went (s)."""
+        """The tool Y: what plays in the item moves, the item stays; returns how far it went (s)."""
         if row == "picture":
             s, r = self.model["segments"][i], self.ratio
             k = jround(dt * self.fps / r)
@@ -848,7 +849,7 @@ class EditModel:
         return dt
 
     def fade_to(self, i: int, side: str, t: float, at_edge: bool):
-        """Dragging a fade handle of clip i to time t (edFadeTo); at_edge: back at the clip's edge, no fade.
+        """Dragging a fade handle of clip i to time t; at_edge: back at the clip's edge, no fade.
         Returns the fade (ms) or None."""
         G = self.groups[i]
         a, b = G["frags"][0]["start"], G["frags"][-1]["end"]
@@ -865,7 +866,7 @@ class EditModel:
 
     def ripple_trim(self, side: str, row: str):
         """Q / W: the start or the end of the item under the playhead to the playhead, the rest of the track
-        following (edRippleTrim)."""
+        following."""
         items, f = (self.d["segments"] if row == "picture" else self.d["audio"]), 0.5 / self.fps
         t = jround(self.pos * self.fps) / self.fps
         i = next((k for k, (a, b, *_r) in enumerate(items) if a < t - f and t < b - f), -1)
@@ -992,7 +993,7 @@ class EditModel:
 
     def snap_time(self, t: float, obj=None, snap: bool = False, px_per_s: float = 1.0, near_px: float = 8.0) -> float:
         """Where a dragged edge lands: on a cut, the playhead or another edge within ``near_px`` when snapping,
-        else on a frame (edSnap)."""
+        else on a frame."""
         frame = jround(t * self.fps) / self.fps
         if not snap:
             return frame
@@ -1012,7 +1013,7 @@ class EditModel:
 
     def edge_to(self, row: str, i: int, side: str, t: float, roll: bool = False, ripple: bool = False) -> None:
         """Dragging the edge of item i (row "picture" or "source") to time t: normal, rolling (roll) or
-        ripple. As the web editor, the model is restored to the start of the drag before each call."""
+        ripple. The model is restored to the start of the drag before each call."""
         track = "picture" if row == "picture" else "audio"
         if not ripple:
             self.move_edge_only(track, side, self._obj_at(row, i, side), t, roll)
@@ -1178,7 +1179,7 @@ class EditModel:
         return sorted(out, key=lambda e: e[0])
 
     def mark(self, t: float) -> Item:
-        """M (edAddMarker): with a clip selected and the playhead inside it, a marker of the clip (it goes
+        """M: with a clip selected and the playhead inside it, a marker of the clip (it goes
         with what is seen or heard); else a marker of the film. An existing one there is selected."""
         f = 0.5 / self.fps
         cl = self.clip_under(self.sel, t)
@@ -1219,7 +1220,7 @@ class EditModel:
     # --- saving ------------------------------------------------------------------------------------------
 
     def save_payload(self) -> dict:
-        """What launcher/editing.save_edits takes (as the web editor posts it)."""
+        """What ui/editing.save_edits takes."""
         M = self.model
         return {"segments": M["segments"], "audio": M["audio"], "markers": M["markers"],
                 "gap_gains": M["gap_gains"], "blanks": M["blanks"]}  # fmt: skip

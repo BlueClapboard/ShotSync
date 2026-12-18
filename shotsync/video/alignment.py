@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from collections import OrderedDict
+from pathlib import Path
 
 import numpy as np
 
 from .. import events, state
-from ..i18n import _t
-from ..log import log
 from ..cpuuse import section
 from ..cuda import gpu, host, on_card
+from ..i18n import _t
+from ..log import log
 from ..utils import CUT_THRESHOLD
 from .hwdec import hw, native
 from .reader import Video
@@ -278,8 +278,9 @@ def _small_frames(v: Video, frames) -> dict:
     """Frames of v read at higher resolution and reduced to SMALL_SIZE (the size _hires_similarity compares at,
     so the result is the same), kept for a while: the same frames are compared with several offsets. Missing
     frames are read in long runs, several at the same time. {frame: image or None}."""
-    import cv2
     from concurrent.futures import ThreadPoolExecutor
+
+    import cv2
 
     frames = sorted({int(f) for f in frames})
     if getattr(v, "ivtc", False) or getattr(v, "trim", None) is None:

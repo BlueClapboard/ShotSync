@@ -1,6 +1,6 @@
-"""Small pieces of the window shared by the analysis view and the editor, made to look as the former web page:
-a layout that wraps its items onto more lines (flex-wrap), the segmented buttons (.seg), the icons of the page
-(SVG), the toast and the overlay panels (the windows of the page drawn over it, with a dark backdrop)."""
+"""Small pieces shared by the main window and the editor: a layout that wraps its items onto more lines, the
+segmented buttons, the icons (SVG), the toast and the overlay panels (windows drawn over the program window,
+with a dark backdrop)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from . import theme
 
 
 def svg_pixmap(svg: str, size: int, color: str = "#cfcfcf", ratio: float = 2.0) -> QPixmap:
-    """An SVG of the page as a picture of size×size (logical px), currentColor and var(--…) replaced."""
+    """An SVG icon as a picture of size×size (logical px), currentColor and var(--…) replaced."""
     svg = svg.replace("currentColor", color).replace("var(--source)", theme.SOURCE).replace("var(--target)", theme.TARGET)
     if "xmlns" not in svg:
         svg = svg.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ', 1)
@@ -121,7 +121,7 @@ SEG_KINDS = {  # (.seg of the editor; #language; .view-mode of the sync bar)
 
 
 class Segmented(QFrame):
-    """Buttons joined in one box, the chosen one in blue (.seg of the page; the language EN / ES; the three
+    """Buttons joined in one box, the chosen one in blue (the editor's view modes; the language EN / ES; the three
     views of the sync bar)."""
 
     chosen = Signal(str)
@@ -153,7 +153,8 @@ class Segmented(QFrame):
 
 
 class IconButton(QPushButton):
-    """A square button with an icon of the page and, optionally, a dot in its corner (#log-dot, #advanced-dot)."""
+    """A square button with an icon and, optionally, a dot in its corner (something to see in the log or in the
+    advanced settings)."""
 
     def __init__(self, svg: str, tip: str, dot_color: str = "", size: int = 36, icon: int = 18):
         super().__init__()
@@ -181,7 +182,7 @@ class IconButton(QPushButton):
 
 
 class Toast(QLabel):
-    """A short message at the bottom centre of a window (#toast)."""
+    """A short message at the bottom centre of a window."""
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -202,7 +203,7 @@ class Toast(QLabel):
 
 
 class Overlay(QWidget):
-    """A window of the page drawn over the program window: a dark backdrop over all of it and a panel (centred,
+    """A window drawn over the program window: a dark backdrop over all of it and a panel (centred,
     or on the right as the drawer of the advanced settings). A click on the backdrop or Esc closes it."""
 
     closed = Signal()

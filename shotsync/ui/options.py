@@ -1,6 +1,7 @@
-"""The options of the analysis view, as the former web page (app.js) handled them: where each one is shown,
+"""The options of the main window: where each one is shown,
 when it makes sense, its value, the subtitles chosen for each output and the command that runs the program.
-Only logic, no widgets: ui/analysis.py draws it; tests/test_options.py checks it against app.js."""
+Only logic, no widgets: ui/analysis draws it; tests/test_options.py checks it against results recorded
+before (tests/fixtures)."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import re
 
 from .i18n import T
 
-# --- where each option is shown (the same tables as app.js)
+# --- where each option is shown
 EXPORTS = [{'d': 'mkv', 'title': 'Synced MKV', 'opts': ['mkv', 'mkv_subs', 'codec_mkv', 'bitrate_mkv', 'bits_mkv', 'mkvmerge']},
  {'d': 'audio', 'title': 'Synced audio', 'opts': ['audio', 'codec', 'bitrate', 'bits']},
  {'d': 'subs_output', 'title': 'Synced subtitles', 'opts': ['subs_output', 'srt_subs']},
@@ -215,7 +216,8 @@ def kind_of(o: dict) -> str:
 
 
 def _js_str(v) -> str:
-    """String(v) of JavaScript, for the defaults read from the program (true/false, numbers as JS writes them)."""
+    """The text of a default read from the program, as the command line and the saved settings keep it (true /
+    false, numbers without a trailing .0)."""
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, float) and v.is_integer():
@@ -249,7 +251,7 @@ def join_sub(path: str, lang: str, forced: bool) -> str:
 
 
 def q(s) -> str:
-    """Quoted for the command line shown: as the page (trailing backslashes doubled inside quotes)."""
+    """Quoted for the command line shown (trailing backslashes doubled inside quotes)."""
     s = str(s)
     if re.search(r'[\s"&|<>^]', s) or s == "":
         return '"' + re.sub(r"(\\+)$", r"\1\1", s.replace('"', '\\"')) + '"'
@@ -261,14 +263,14 @@ def file_name(p: str) -> str:
 
 
 class Options:
-    """The values of the options (V of the page), read from the program's own parser (backend.program_options)."""
+    """The values of the options (V), read from the program's own parser (data.program_options)."""
 
     def __init__(self, options: list):
         self.opts = {o["dest"]: o for o in options}
         self.order = [o["dest"] for o in options]
         self.V = {d: initial_value(o) for d, o in self.opts.items()}
         self.V["subs_off"] = {"mkv": [], "srt": []}
-        self.info = {"source": None, "target": None}  # what backend.probe read of each video
+        self.info = {"source": None, "target": None}  # what data.probe read of each video
         self.has_analysis = False
         self.auto_project = None
 
@@ -291,7 +293,7 @@ class Options:
         return bool(v)
 
     def changed(self, d: str) -> bool:
-        """A value different from the default (the ● and ↺ of the page)."""
+        """A value different from the default (its ● and ↺)."""
         o = self.opts[d]
         return kind_of(o) == "value" and str(self.V[d]) != _js_str(o.get("default"))
 

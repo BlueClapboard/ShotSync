@@ -1,8 +1,9 @@
 """The editor's viewer: the target and the source picture compared (side by side, picture in picture,
 wipe, overlaid, difference), playing with the synced sound or paused on exact frames. Nothing is generated:
-both videos are read from the original files with ffmpeg, as in the preview window (qtplayer).
+both videos are read from the original files with their open decoders (video/stills), as in the preview
+window (player).
 
-It is a Qt widget of the editor window (ui/editor.py); it never takes the keyboard, so the keys of the editor
+It is a Qt widget of the editor (ui/editor); it never takes the keyboard, so the keys of the editor
 stay with the timeline.
 """
 
@@ -23,7 +24,7 @@ from PySide6.QtWidgets import QWidget
 from ..video import stills
 from ..video.hwdec import hw, native
 from . import editcache
-from .qtplayer import HIDDEN, Player
+from .player import HIDDEN, Player
 
 MODES = ("side", "pip", "wipe", "overlay", "diff")
 LABELS = {
@@ -36,7 +37,7 @@ FRAMING = {}  # where the source sits on the target frame, per pair of videos
 
 def source_frame(d: dict, t: float) -> tuple:
     """Source frame (a number, maybe fractional) for target time t, and whether t is inside a synced segment.
-    The same rule as the frames of 'Ver' (backend.source_time): outside a segment, the offset of the nearest
+    The same rule as the frames of 'Ver' (data.source_time): outside a segment, the offset of the nearest
     earlier one."""
     fps_t, ratio = float(d["target"]["fps"]), float(d.get("ratio", 1.0))
     fn = t * fps_t
@@ -108,18 +109,21 @@ def active_area(path: str, target: str | None = None) -> tuple:
     return box
 
 
-
 def _edges(a):
     """Size of the brightness steps (edges): the same in two gradings of the same picture."""
-    gx = np.zeros_like(a); gy = np.zeros_like(a)
-    gx[:, 1:-1] = a[:, 2:] - a[:, :-2]; gy[1:-1] = a[2:] - a[:-2]
+    gx = np.zeros_like(a)
+    gy = np.zeros_like(a)
+    gx[:, 1:-1] = a[:, 2:] - a[:, :-2]
+    gy[1:-1] = a[2:] - a[:-2]
     return np.hypot(gx, gy)
+
 
 def _resize(a, h, w):
     """Nearest-pixel resize (enough to compare edges)."""
     ys = np.clip(((np.arange(h) + 0.5) * a.shape[0] / h).astype(int), 0, a.shape[0] - 1)
     xs = np.clip(((np.arange(w) + 0.5) * a.shape[1] / w).astype(int), 0, a.shape[1] - 1)
     return a[ys][:, xs]
+
 
 def estimate_framing(pairs, scales=None):
     """Where the source picture sits on the target frame: for pairs of the same frame (target frame in grey,
@@ -131,23 +135,31 @@ def estimate_framing(pairs, scales=None):
     H, W = pairs[0][0].shape
     total = {}
     for T, S in pairs:
-        Te = _edges(T.astype(np.float64)); Te -= Te.mean()
+        Te = _edges(T.astype(np.float64))
+        Te -= Te.mean()
         for m in scales:
-            hs = int(round(H * m)); ws = int(round(hs * S.shape[1] / S.shape[0]))
-            if hs < 8 or ws < 8: continue
+            hs = int(round(H * m))
+            ws = int(round(hs * S.shape[1] / S.shape[0]))
+            if hs < 8 or ws < 8:
+                continue
             Se = _edges(_resize(S.astype(np.float64), hs, ws))
-            Se -= Se.mean(); n = np.linalg.norm(Se)
-            if n == 0: continue
+            Se -= Se.mean()
+            n = np.linalg.norm(Se)
+            if n == 0:
+                continue
             Ph, Pw = H + hs, W + ws
-            ft = np.fft.rfft2(Te, (Ph, Pw)); fs = np.fft.rfft2(Se, (Ph, Pw))
+            ft = np.fft.rfft2(Te, (Ph, Pw))
+            fs = np.fft.rfft2(Se, (Ph, Pw))
             corr = np.fft.irfft2(ft * np.conj(fs), (Ph, Pw))
             # energy of the target under the source window at each shift
             e = np.fft.irfft2(np.fft.rfft2(Te ** 2, (Ph, Pw)) * np.conj(np.fft.rfft2(np.ones((hs, ws)), (Ph, Pw))), (Ph, Pw))
             # only shifts where the overlap covers at least half of the target
             score = corr / (n * np.sqrt(np.maximum(e, 1e-9)))
             # shift (dy,dx): source top-left at (dy,dx) in target (negative wraps)
-            dys = np.arange(Ph); dys = np.where(dys > H, dys - Ph, dys)
-            dxs = np.arange(Pw); dxs = np.where(dxs > W, dxs - Pw, dxs)
+            dys = np.arange(Ph)
+            dys = np.where(dys > H, dys - Ph, dys)
+            dxs = np.arange(Pw)
+            dxs = np.where(dxs > W, dxs - Pw, dxs)
             oy = np.clip(np.minimum(dys[:, None] + hs, H) - np.maximum(dys[:, None], 0), 0, None)
             ox = np.clip(np.minimum(dxs[None, :] + ws, W) - np.maximum(dxs[None, :], 0), 0, None)
             score[(oy * ox) < 0.5 * H * W] = -1
@@ -156,7 +168,8 @@ def estimate_framing(pairs, scales=None):
             total.setdefault(key, []).append((score[i], int(dys[i[0]]), int(dxs[i[1]]), hs))
     best = None
     for m, v in total.items():
-        if len(v) < len(pairs): continue
+        if len(v) < len(pairs):
+            continue
         sc = float(np.median([x[0] for x in v]))
         if best is None or sc > best[0]:
             best = (sc, v[0][3], int(np.median([x[2] for x in v])), int(np.median([x[1] for x in v])))

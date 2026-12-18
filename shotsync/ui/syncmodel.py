@@ -1,7 +1,7 @@
-"""What the sync bar and the list "To review" show, as the former web page worked it out (app.js): the model of
+"""What the sync bar and the list "To review" show: the model of
 the analysis (saved, or growing while the analysis runs, from its @@EVENT lines), the bars of each lane, the
 summary and the points to review. Only logic: ui/syncbar.py draws it; tests/test_syncmodel.py checks it
-against app.js."""
+against results recorded before (tests/fixtures)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,8 @@ def jround(x: float) -> int:
 
 
 def js_fixed(x: float, n: int) -> str:
-    """(x).toFixed(n) of JavaScript: the exact value of x rounded half up (away from zero), with its sign."""
+    """x with n decimals: its exact value rounded half up (away from zero), with its sign, as the numbers have
+    always been written."""
     d = Decimal(abs(x)).quantize(Decimal(1).scaleb(-n), rounding=ROUND_HALF_UP)
     out = f"{d:.{n}f}"
     return "-" + out if x < 0 else out
@@ -70,7 +71,7 @@ class SyncModel:
         self.markers, self.splices, self.found = [], [], []
 
     def load(self, j: dict) -> None:
-        """A saved analysis (backend.analysis_model)."""
+        """A saved analysis (data.analysis_model)."""
         self.reset()
         if j and j.get("ok"):
             self.fps, self.source_fps, self.duration = j["fps"], j["source_fps"], j["duration"]

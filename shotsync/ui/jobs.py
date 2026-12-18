@@ -1,6 +1,6 @@
 """The long jobs of the window (the analysis, the exports, installing the CUDA component), started from the
-window: the program run in its own process with the options of the window (as the former web page ran it,
-so the results are the same).
+window: the program run in its own process with the options of the window, exactly as from the command line,
+so the results are the same.
 
 The program runs in its own process; its output arrives line by line (a progress bar redrawn with \\r
 replaces its last line) and the "@@EVENT {json}" lines (what the analysis has found so far, for the sync
@@ -23,7 +23,7 @@ from pathlib import Path
 PACKAGE_DIR = Path(__file__).resolve().parents[1]  # shotsync/
 CANCELLED = "Cancelled (ShotSync and the ffmpeg processes it was running)."
 _one_at_a_time = threading.Lock()
-_running: list = []  # the job that is running (one at a time, as in the web page)
+_running: list = []  # the job that is running (one at a time)
 
 
 def console_python() -> str:
@@ -57,7 +57,7 @@ def running():
 
 def program_command(args: list):
     """The command that runs ShotSync with these options (the analysis, an export), the folder it runs in,
-    and the error to show instead (None when it can run), as the page's "Run" asked for it."""
+    and the error to show instead (None when it can run)."""
     if not PACKAGE_DIR.is_dir():
         return None, None, ("The program folder is missing: {0}", str(PACKAGE_DIR))
     args = [str(x) for x in args]

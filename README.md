@@ -138,15 +138,25 @@ shotsync/
   audio/             extraction, delay measurement, waveform sync, mixing
   output/            encoded audio, subtitles, MKV, snapshots
   project/           FCP7 XML, FCPXML, OTIO and AAF export, project media
-  ui/                the program window (Qt): analysis view, editor, timeline, sync bar
-  launcher/          what the window works out from the videos, the players, the saved edits
+  ui/                the program window (Qt)
+    analysis/        the main window: videos, sync bar, points to review, outputs and their options
+    editor/          the editor screen: pictures, tools, playing, saving
+    timeline/        the editor's timeline: tracks, drawing, mouse, keys, waveforms
+    data.py          what the window reads from the videos and the saved analysis
+    editing.py       saving the edits in the analysis
+  playback/          the players: audio graph, open decoders, the editor's viewer, the preview window
+  launcher/          the start of the program window (python -m shotsync.launcher)
+  applog.py          the log file (errors and warnings)
   locale/es.json     Spanish translation of the messages
   vendor/aaf2        bundled pyaaf2
 tests/
   test_units.py      fast unit tests
   test_engines.py    end-to-end checks on a generated synthetic case
+  test_ui.py         the windows, without a screen (open, read, edit, save, play)
   test_editmodel.py, test_options.py, test_syncmodel.py
-                     the window's logic against what the former web page gave (tests/fixtures)
+                     the window's logic against results recorded before (tests/fixtures)
+  test_stills.py     the open decoders give the same frames as ffmpeg
+  test_applog.py     the log file
 ```
 
 ## Tests

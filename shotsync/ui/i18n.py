@@ -1,5 +1,5 @@
 """The texts of the Qt interface in the language of the window: written in English in the code, translated
-with ``locale/ui.<language>.json`` (the texts of the interface, taken over from the web page) and, for the
+with ``locale/ui.<language>.json`` (the texts of the interface) and, for the
 messages of the program itself (progress, errors), ``locale/<language>.json``."""
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def language() -> str:
 
 
 def T(text: str, *args) -> str:
-    """``text`` in the language of the interface; {0}, {1}... replaced by ``args``, as the page did."""
+    """``text`` in the language of the interface; {0}, {1}... replaced by ``args``."""
     t = _texts.get(text, text)
     if not args:
         return t
@@ -46,7 +46,7 @@ _patterns_for = [None]
 
 def program_text(text: str) -> str:
     """A line of the program (it always writes in English) in the language of the interface, also those with
-    values in them ("Reading the source: {0} %"), as the page translated the progress labels."""
+    values in them ("Reading the source: {0} %")."""
     t = str(text or "").strip()
     if t in _texts:
         return _texts[t].strip()

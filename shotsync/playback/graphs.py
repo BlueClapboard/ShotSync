@@ -2,7 +2,7 @@
 
 build_graph makes a filter graph (lavfi) that reads the source audio of each range at its offset, with the
 speed (and pitch) correction, and the target audio (or silence) where the source audio does not cover the
-film; the preview window (qtplayer) plays it with ffmpeg from any point. Only the graph itself, a small text
+film; the preview window (player) plays it with ffmpeg from any point. Only the graph itself, a small text
 file in the system temporary folder, is written while it plays.
 
 The preview does not do the fine work of the export (loudness of the target audio in each gap, joins moved

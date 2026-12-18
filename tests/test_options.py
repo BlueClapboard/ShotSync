@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 
 import pytest
-from shotsync.launcher.backend import program_options
 
+from shotsync.ui.data import program_options
 from shotsync.ui.options import EXPORTS, TABS, Options, q
 
 WEB = json.loads((Path(__file__).parent / "fixtures" / "web_options.json").read_text(encoding="utf-8"))

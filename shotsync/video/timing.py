@@ -4,11 +4,11 @@ from bisect import bisect_left
 
 import numpy as np
 
+from ..cuda import gpu, host, on_card
 from ..errors import ShotSyncError
 from ..i18n import _t
 from ..log import log
 from ..utils import ANCHOR_THRESHOLD, progress_bar
-from ..cuda import gpu, host, on_card
 from .reader import Video
 
 

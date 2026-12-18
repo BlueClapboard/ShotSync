@@ -22,10 +22,17 @@ import subprocess
 import numpy as np
 
 from .. import state
-from ..i18n import _t
 from ..cpuuse import section
+from ..i18n import _t
 from ..log import log
-from .alignment import FADE_STEP, TRANSITION_CLEAR_MISMATCH, TRANSITION_MIN_CONTRAST, _hires_similarity, _mostly_black, hires_workers
+from .alignment import (
+    FADE_STEP,
+    TRANSITION_CLEAR_MISMATCH,
+    TRANSITION_MIN_CONTRAST,
+    _hires_similarity,
+    _mostly_black,
+    hires_workers,
+)
 from .hwdec import hw, native
 from .reader import Video
 from .segments import _active, _detail_signature

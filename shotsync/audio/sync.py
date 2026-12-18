@@ -16,7 +16,7 @@ from ..log import log, progress
 from ..utils import duration
 from ..video.reader import Video, cache_file, cache_write
 from .extraction import extract_audio
-from .measure import _measure_one, envelope, measure_delay, measure_windows
+from .measure import _measure_one, envelope, measure_windows
 
 
 def one_offset_per_segment(segs: list, segments: list, fps: float):

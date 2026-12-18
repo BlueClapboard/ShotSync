@@ -1,5 +1,4 @@
-"""The sync bar and the list "To review" of the analysis view, drawn with QPainter as the former web page drew them
-(app.js, style.css): the picture and audio lanes, the time axis, the start marker of the preview, the
+"""The sync bar and the list "To review" of the analysis view, drawn with QPainter: the picture and audio lanes, the time axis, the start marker of the preview, the
 line under the mouse, the playhead, where the running analysis is, three ways to see it and the zoom."""
 
 from __future__ import annotations
@@ -29,7 +28,7 @@ from .widgets import Overlay, Segmented
 
 COLORS = {"ok": theme.OK, "image": theme.IMAGE, "unverified": theme.UNVERIFIED, "targetaudio": theme.TARGET_AUDIO,
           "srcaudio": theme.SOURCE_AUDIO, "diff": theme.DIFF, "seg-a": "#5d6fa8", "seg-b": "#4a5a8c"}  # fmt: skip
-ON_TOP = ("diff", "targetaudio")  # (z-index 1 on the page)
+ON_TOP = ("diff", "targetaudio")  # (drawn over the others)
 CHIP = {"diff": "#d9bf5f", "unverified": "#e58b8b", "image": "#8fbfa3", "audible": "#f0a35a", "ok": "#7fc79c", "found": "#7fb8e6"}
 LANE_H, LANE_GAP, LABEL_W = 28, 6, 74  # (the label column: 64 px + 10 px of gap)
 TOP, AXIS_H = 19, 16
@@ -309,7 +308,7 @@ def legend_item(sw: str, text: str) -> QWidget:
 
 class SyncPanel(QFrame):
     """The panel "Sync": its head (status, summary, the three views, the zoom), the bar, the legend and the
-    preview buttons (as #sync of the page)."""
+    preview buttons."""
 
     def __init__(self, view, model: SyncModel):
         super().__init__()
@@ -353,12 +352,12 @@ class SyncPanel(QFrame):
         lay.addLayout(head)
         self.bar = SyncBar(model)
         lay.addWidget(self.bar)
-        foot = QHBoxLayout()  # (.bar-foot)
+        foot = QHBoxLayout()
         foot.setSpacing(16)
         self.legend = QHBoxLayout()
         self.legend.setSpacing(14)
         foot.addLayout(self.legend, 1)
-        player = QHBoxLayout()  # (.player)
+        player = QHBoxLayout()
         player.setSpacing(4)
         self.play = QPushButton("▶ " + T("Preview"))
         self.play.setStyleSheet(f"QPushButton {{ background:{theme.ACCENT}; border-color:{theme.ACCENT}; color:#ffffff; font-weight:600; padding:2px 9px; font-size:12px; min-height:18px; }}"
@@ -583,7 +582,7 @@ class FramesDialog(Overlay):
         self.closed.connect(self.deleteLater)
 
         def run():
-            from ..launcher.backend import compare_frames
+            from .data import compare_frames
 
             try:
                 r = compare_frames(source, target, t, analysis)

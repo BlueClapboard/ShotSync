@@ -1,11 +1,11 @@
-"""The look of the Qt interface: the same colours, sizes and type as the former web page (style.css, editor.js),
-in one place, as a palette of named colours and a Qt style sheet for the whole window."""
+"""The look of the window: its colours, sizes and type in one place, as a palette of named colours and a Qt
+style sheet for the whole window."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-# the colours of the page (style.css :root)
+# the colours of the window
 BG = "#15171b"
 PANEL = "#1c1f25"
 PANEL2 = "#232831"
@@ -29,7 +29,7 @@ GOOD = "#5fc48a"
 DANGER = "#6e2b2b"
 LINK = "#7fb4ff"
 
-# the editor (editor.js)
+# the editor
 EDITOR = {
     "background": "#1b1b1b",
     "track": "#202020",

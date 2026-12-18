@@ -2,9 +2,9 @@
 
 Nothing is exported or written (only the small text file with the audio graph, in the system temporary
 folder, while it plays):
-- picture: ffmpeg decodes the target from the chosen time and sends the frames, scaled to the window,
-  through a pipe;
-- sound: ffmpeg plays the audio graph of player.build_graph (the source audio of each range at its offset,
+- picture: the open decoder of the target (video/stills, PyAV, on the graphics card when it can) gives the
+  frames from the chosen time, each at its own time; an ffmpeg process through a pipe if PyAV cannot read it;
+- sound: ffmpeg plays the audio graph of graphs.build_graph (the source audio of each range at its offset,
   with the speed and pitch correction, and the target audio or silence where the source audio does not
   cover the film) and sends the samples through another pipe;
 - the sound is the clock: each frame is shown when the sound reaches its time.
@@ -28,7 +28,6 @@ from collections import deque
 from pathlib import Path
 
 import numpy as np
-
 from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
@@ -36,7 +35,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolTip
 
 from ..video import stills
 from ..video.hwdec import hw, native
-from . import player as graphs
+from . import graphs
 
 SR = 48000
 BYTES_PER_SECOND = SR * 2 * 2  # 16-bit stereo
