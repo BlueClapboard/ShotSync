@@ -284,15 +284,30 @@ class Player(QWidget):
         self.mute = (False, True)  # A1 (the synced audio) and A2 (the whole target audio) muted: the editor's M and S
         # the loudest sample of the ranges that play raised over their original level (so that they are
         # lowered just enough not to clip, like the export): read in the background, ready in a moment
-        self.peaks = {}
+        self.peaks, self.peaks_gen = {}, 0
+        self._read_peaks(d)
 
-        def read_peaks():
+    def _read_peaks(self, d: dict) -> None:
+        """The peaks of the raised ranges of d, in the background (the last version asked wins)."""
+        self.peaks_gen += 1
+        gen = self.peaks_gen
+
+        def read():
             try:
-                self.peaks = graphs.raised_peaks(d, source, target)
+                peaks = graphs.raised_peaks(d, self.source, self.target)
             except (OSError, ValueError, KeyError, IndexError):
-                pass
+                return
+            if gen == self.peaks_gen:
+                self.peaks = peaks
 
-        threading.Thread(target=read_peaks, daemon=True).start()
+        threading.Thread(target=read, daemon=True).start()
+
+    def update_data(self, d: dict, t: float) -> None:
+        """The editor's changes: the same player plays the new version from t (paused: the frames at t again,
+        the source frame may have changed). The picture stays on screen; only the sound starts again."""
+        self.d = d
+        self._read_peaks(d)
+        self.start(t)
 
     # --- the two ffmpeg processes
 

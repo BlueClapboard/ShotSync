@@ -536,11 +536,14 @@ class EditorScreen(QWidget):
         self.rebuild.start()
 
     def _replay(self) -> None:
-        """A new player with the edits, at the same point (playing if it was)."""
+        """The player plays the edits from the same point (playing if it was): the same player with the new
+        data, so the pictures stay on screen and nothing is measured again."""
         p = self.player
-        playing = bool(p and not p.paused)
-        t = p.pos if playing else self.model.pos
-        self._new_player(t, playing)
+        if p is None:
+            self._new_player(self.model.pos)
+            return
+        p.update_data(self.player_data(), p.pos if not p.paused else self.model.pos)
+        self._pace()
 
     def _message(self, text: str) -> None:
         self.toast.show_text(text, 4000)
