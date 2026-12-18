@@ -23,6 +23,7 @@ import numpy as np
 
 from .. import state
 from ..cpuuse import section
+from .. import events
 from ..i18n import _t
 from ..log import log
 from .alignment import (
@@ -320,7 +321,17 @@ def extend_segments(segments: list, source: Video, target: Video, ratio: float) 
     mid = {id(t): (t.a0 + t.a1) // 2 for t in segs}
     small = [k for k in gaps if size[k] <= GAP_PARALLEL_MAX]
     big = [k for k in gaps if size[k] > GAP_PARALLEL_MAX]  # one at a time: their frames take more memory
-    work = lambda k: _extend_gap(k, segs, source, target, ratio, mid)  # noqa: E731
+    import threading
+
+    done, lock, total = [0], threading.Lock(), max(len(small) + len(big), 1)
+
+    def work(k):
+        r = _extend_gap(k, segs, source, target, ratio, mid)
+        with lock:
+            done[0] += 1
+            events.progress(_t("extending the segments"), done[0] / total)
+        return r
+
     with ThreadPoolExecutor(hires_workers()) as pool:
         results = list(pool.map(work, small))
     results += [work(k) for k in big]
@@ -494,7 +505,9 @@ def continue_offsets(segments: list, source: Video, target: Video, ratio: float)
     starts where the current offset stops matching. A source frame is never used twice."""
     segs = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
     out, joined, moved = [], 0, 0
+    total = max(len(segs), 1)
     while segs:
+        events.progress(_t("continuing the offsets of the segments"), 1 - len(segs) / total)
         L = segs.pop(0)
         if not segs or all(abs(t.offset_frames - L.offset_frames) < 1e-6 for t in segs[:1]):
             out.append(L)

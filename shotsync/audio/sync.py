@@ -328,7 +328,7 @@ def _start_time(path) -> float:
         return 0.0
 
 
-def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None = None) -> np.ndarray:
+def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None = None, job: dict | None = None) -> np.ndarray:
     """Mono audio at sr Hz with the speed corrected, extracted with ffmpeg: from the copy of the track made
     while reading the video (state.run.audio_copies: a small file instead of the whole video, with exactly
     the same audio) or, if there is none, from the video itself. It is then kept for the next analyses."""
@@ -343,12 +343,16 @@ def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None 
     # read again for it)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         loud = Path(tmp) / "loud.raw"
+        # in the background (job): how far it is, kept for when the analysis waits for it (90 % reading, 10 %
+        # the loudness)
+        rep = (lambda f: job.__setitem__("fraction", 0.9 * f)) if job is not None else None
         if copy:  # measured from the start of the video, not of the copy (see extract_audio, time_origin)
-            data = extract_measure_and_loudness(Path(source), 0, sr, speed, LOUD_SR, loud, label, _start_time(path))
+            data = extract_measure_and_loudness(Path(source), 0, sr, speed, LOUD_SR, loud, label, _start_time(path), rep)
         else:
-            data = extract_measure_and_loudness(path, track, sr, speed, LOUD_SR, loud, label)
+            data = extract_measure_and_loudness(path, track, sr, speed, LOUD_SR, loud, label, report=rep)
         try:
-            save_profile(path, track, speed, loud, audio_info(Path(source) if copy else Path(path), 0 if copy else track)[1])
+            save_profile(path, track, speed, loud, audio_info(Path(source) if copy else Path(path), 0 if copy else track)[1],
+                         (lambda f: job.__setitem__("fraction", 0.9 + 0.1 * f)) if job is not None else None)  # fmt: skip
         except (OSError, ValueError, subprocess.CalledProcessError):
             pass  # (measured later, when it is needed)
     x = np.frombuffer(data, np.float32)
@@ -371,11 +375,11 @@ def prefetch_audio(args: argparse.Namespace, speed_factor: float, sr: int = MEAS
         key = (str(path), track, sr, speed)
         if key in _PREFETCH or _cached_audio(path, track, sr, speed) is not None:
             continue
-        job = {"data": None, "error": None}
+        job = {"data": None, "error": None, "fraction": 0.0}
 
         def run(job=job, path=path, track=track, speed=speed):
             try:
-                job["data"] = _extracted_audio(path, track, sr, speed)
+                job["data"] = _extracted_audio(path, track, sr, speed, job=job)
             except BaseException as e:  # noqa: BLE001 - given back where the audio is used
                 job["error"] = e
 
@@ -394,8 +398,10 @@ def _audio_for_measuring(path, track, sr: int, speed: float, label: str) -> np.n
 
             t0 = time.monotonic()
             progress(_t("  {0}: waiting for its audio...").format(Path(path).name))
-            events.progress(_t("waiting for the audio of {0}").format(Path(path).name), None)
-            job["thread"].join()
+            label = _t("waiting for the audio of {0}").format(Path(path).name)
+            while job["thread"].is_alive():  # (how far the extraction in the background is)
+                events.progress(label, min(job.get("fraction", 0.0), 0.999))
+                job["thread"].join(0.5)
             log.info(_t(" done ({0:.0f} s)").format(time.monotonic() - t0))
         if job["error"] is None:
             log.info(

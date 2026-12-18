@@ -105,7 +105,7 @@ class _step:
         import time
 
         self.t0 = time.monotonic()
-        events.progress(self.label, None)
+        events.progress(self.label, 0.0)
 
     def __exit__(self, *exc):
         import time
@@ -393,6 +393,7 @@ def run() -> None:
         segments = global_alignment(segments, source, target, ratio)
         with _step(_t("extending the segments")):
             segments = extend_segments(segments, source, target, ratio)
+        with _step(_t("continuing the offsets of the segments")):
             segments = continue_offsets(segments, source, target, ratio)
         with _step(_t("checking the motion of the picture")):
             segments = refine_by_motion(segments, source, target, ratio)

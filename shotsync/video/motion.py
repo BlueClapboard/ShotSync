@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import events
 from ..i18n import _t
 from ..log import log
 from .reader import Video
@@ -168,7 +169,8 @@ def refine_by_motion(segments: list, source: Video, target: Video, ratio: float)
             or _frame_evidence(source, ms, b - dr)
         )
 
-    for t in segs:
+    for k_, t in enumerate(segs):
+        events.progress(_t("checking the motion of the picture"), k_ / max(len(segs), 1))
         d0 = int(round(t.offset_frames))
         n_start, n_end = t.n(t.a0, ratio), t.n(t.a1, ratio)
         # decision per window: the segment's offset, or a nearby one whose motion matches while its own does not

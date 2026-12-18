@@ -605,7 +605,8 @@ def differences(segments: list, source: Video, target: Video, ratio: float):
     """Classifies what lies between consecutive common segments."""
     diffs = []
     edges = [None] + segments + [None]
-    for left, right in zip(edges, edges[1:]):
+    for k_, (left, right) in enumerate(zip(edges, edges[1:])):
+        events.progress(_t("looking for the differences"), k_ / max(len(edges) - 1, 1))
         a_start = left.a1 + 1 if left else 0
         a_end = right.a0 - 1 if right else len(source) - 1
         n_start = left.n(left.a1, ratio) + 1 if left else 0

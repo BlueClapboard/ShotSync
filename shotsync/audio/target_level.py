@@ -79,23 +79,28 @@ FRAME = 0.4  # s: the loudness frames (BS.1770 blocks)
 PROFILE_VERSION = 2
 
 
-def _frames(raw: Path, channels: int) -> np.ndarray:
-    """The loudness in 400 ms frames of audio at SR Hz, s16 with its channels, in a file."""
+def _frames(raw: Path, channels: int, report=None) -> np.ndarray:
+    """The loudness in 400 ms frames of audio at SR Hz, s16 with its channels, in a file. report: told how far
+    it is (0-1)."""
     k = _k_weighting(SR)
     x = np.memmap(raw, np.int16, "r")
     x = x[: len(x) // channels * channels].reshape(-1, channels)
     step = int(round(60 / FRAME)) * int(round(FRAME * SR))  # (60 s: a whole number of frames)
-    parts = [_multichannel_loudness(x[i : i + step] / 32768, SR, k) for i in range(0, len(x), step)]
+    parts = []
+    for i in range(0, len(x), step):
+        parts.append(_multichannel_loudness(x[i : i + step] / 32768, SR, k))
+        if report is not None:
+            report(min(1.0, (i + step) / max(len(x), 1)))
     del x  # (the file is closed before it goes)
     return np.concatenate(parts) if parts else np.array([])
 
 
-def save_profile(path, track: int, speed: float, raw: Path, channels: int) -> np.ndarray:
+def save_profile(path, track: int, speed: float, raw: Path, channels: int, report=None) -> np.ndarray:
     """Keeps the loudness of a whole track (see _profile) from its audio at SR Hz (s16, its channels), extracted
     in the same reading as the audio the analysis measures (audio.sync._extracted_audio)."""
     from ..video.reader import cache_write
 
-    l = _frames(Path(raw), channels)
+    l = _frames(Path(raw), channels, report)
     try:
         np.savez(cache_write(Path(path), ".loudness.npz"), l=l, track=int(track or 0), speed=float(speed), sr=SR,
                  version=PROFILE_VERSION)  # fmt: skip

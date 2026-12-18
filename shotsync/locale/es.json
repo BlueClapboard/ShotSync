@@ -406,5 +406,6 @@
  "confirming the ranges between segments": "confirmando los tramos entre segmentos",
  "waiting for the audio of {0}": "esperando al audio de {0}",
  " done ({0:.0f} s)": " hecho ({0:.0f} s)",
- "measuring the loudness of the audio": "midiendo el volumen del audio"
+ "measuring the loudness of the audio": "midiendo el volumen del audio",
+ "continuing the offsets of the segments": "continuando los desfases de los segmentos"
 }

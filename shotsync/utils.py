@@ -102,9 +102,9 @@ def progress_bar(label: str, done: float, total: float, begin_t: float = None) -
     events.progress(label, pct / 100)
 
 
-def ffmpeg_with_progress(cmd: list, label: str, out_dur: float, capture: bool = False):
+def ffmpeg_with_progress(cmd: list, label: str, out_dur: float, capture: bool = False, report=None):
     """Runs ffmpeg showing the percentage (reads its -progress output). Returns the output if capture is
-    set."""
+    set. report: instead of showing it, given to that function (0-1), e.g. for work in the background."""
     import threading
     import time
 
@@ -122,8 +122,11 @@ def ffmpeg_with_progress(cmd: list, label: str, out_dur: float, capture: bool = 
             text_line = line.decode("utf-8", "replace").strip()
             if text_line.startswith("out_time_us=") or text_line.startswith("out_time_ms="):
                 try:
-                    progress_bar(label, int(text_line.split("=")[1]) / 1e6, out_dur, begin_t)
-                    drawn[0] = True
+                    if report is not None:
+                        report(min(1.0, int(text_line.split("=")[1]) / 1e6 / max(out_dur, 1e-6)))
+                    else:
+                        progress_bar(label, int(text_line.split("=")[1]) / 1e6, out_dur, begin_t)
+                        drawn[0] = True
                 except ValueError:
                     pass
             elif text_line and not re.match(
@@ -148,8 +151,9 @@ def ffmpeg_with_progress(cmd: list, label: str, out_dur: float, capture: bool = 
         if errors:  # the reason given by ffmpeg, so that it shows in the log
             log.info(_t("  ffmpeg says: ") + " | ".join(errors[-5:]))
         raise subprocess.CalledProcessError(proc.returncode, cmd, stderr="\n".join(errors))
-    progress_bar(label, 1, 1)
-    log.info("")
+    if report is None:
+        progress_bar(label, 1, 1)
+        log.info("")
     return data
 
 

@@ -140,7 +140,8 @@ def _extract_audio(
 
 
 def extract_measure_and_loudness(path: Path, track: int, sr: int, speed: float, loud_sr: int, loud_file,
-                                 progress_label: str | None = None, time_origin: float | None = None) -> bytes:  # fmt: skip
+                                 progress_label: str | None = None, time_origin: float | None = None,
+                                 report=None) -> bytes:  # fmt: skip
     """In one reading of the file, the two audios the analysis measures: mono at sr Hz (returned, f32, exactly
     as extract_audio(path, track, sr, 1, speed, "f32le")) and, with its own channels at loud_sr Hz, the one
     its loudness is measured on (s16 to loud_file)."""
@@ -156,8 +157,8 @@ def extract_measure_and_loudness(path: Path, track: int, sr: int, speed: float, 
     cmd += ["-i", str(path), "-filter_complex", graph,
             "-map", "[mo]", "-ac", "1", "-f", "f32le", "-",
             "-map", "[lo]", "-f", "s16le", str(loud_file)]  # fmt: skip
-    if progress_label:
-        return ffmpeg_with_progress(cmd, progress_label, duration(path) * speed, capture=True)
+    if progress_label or report is not None:
+        return ffmpeg_with_progress(cmd, progress_label or "", duration(path) * speed, capture=True, report=report)
     return subprocess.run(cmd, capture_output=True, check=True).stdout
 
 
