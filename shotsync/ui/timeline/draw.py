@@ -62,14 +62,19 @@ class TimelineDrawing:
         many = m.sel_list()
         pen = QPen(QColor("#ffffff"), 2)
         if len(many) > 1:
+            dash = QPen(QColor("#ffffff"), 2, Qt.DashLine)
+            dash.setDashPattern([2.5, 2])
             for it in many:
                 row = "picture" if it.kind == "segment" else "source"
-                i = m.model["segments"].index(it.obj) if row == "picture" else m.group_index(it.obj)
-                a, b = m.span(row, i)
+                if it.kind == "gap":
+                    a, b = it.a, it.b
+                else:
+                    i = m.model["segments"].index(it.obj) if row == "picture" else m.group_index(it.obj)
+                    a, b = m.span(row, i)
                 r = rows[row]
                 p = self.round_rect(g, self.x(a) + 1, r["y"] + 1, max(self.x(b) - self.x(a) - 2, 2), r["h"] - 2, 4)
                 g.fillPath(p, rgba("rgba(255,255,255,.10)"))
-                g.setPen(pen)
+                g.setPen(dash if it.kind == "gap" else pen)
                 g.setBrush(Qt.NoBrush)
                 g.drawPath(p)
             return

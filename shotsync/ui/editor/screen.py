@@ -79,6 +79,10 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         pol.setHeightForWidth(True)
         self.tools_box.setSizePolicy(pol)
         bar.addWidget(self.tools_box, 1)
+        self.match_label = QLabel()  # the waveform check of the selected clip
+        self.match_label.setProperty("muted", True)
+        self.match_label.hide()
+        bar.addWidget(self.match_label, 0, Qt.AlignVCenter)
         bar.addWidget(self.pitch_box, 0, Qt.AlignVCenter)
         helpq = QLabel("?")
         helpq.setFixedSize(22, 22)

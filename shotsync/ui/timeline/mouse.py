@@ -212,7 +212,7 @@ class TimelineMouse:
             return
         mod = bool(mods & (Qt.ShiftModifier | Qt.ControlModifier))
         under = self.item_at(x, y)
-        if self.tool == "select" and mod and under and under.kind in ("segment", "clip"):
+        if self.tool == "select" and mod and under and self._selectable(under):
             self.drag = {"x": x, "a": self.a, "moved": False, "toggle": True}
             return
         d = self._start_drag(x, y)
@@ -339,7 +339,13 @@ class TimelineMouse:
             out += [Item("segment", self.m.model["segments"][i]) for i, (a, b, *_r) in enumerate(d["segments"]) if b > t0 and a < t1]
         if hit(rows["source"]) and not self.locked("source"):
             out += [Item("clip", self.m.groups[i]["frags"][0]) for i, (a, b, *_r) in enumerate(d["audio"]) if b > t0 and a < t1]
-        return out
+            out += [Item("gap", track="audio", a=a, b=b) for a, b, k in d["a1gaps"] if not k and b > t0 and a < t1]
+        return sorted(out, key=lambda it: 0 if it.kind == "segment" else 1)
+
+    @staticmethod
+    def _selectable(it) -> bool:
+        """What goes into a selection of several: segments, clips and the ranges with the target audio."""
+        return it.kind in ("segment", "clip") or (it.kind == "gap" and it.track == "audio" and not it.blank)
 
     def mouseReleaseEvent(self, e) -> None:
         x, y = e.position().x(), e.position().y()
@@ -380,7 +386,7 @@ class TimelineMouse:
             return
         if d.get("toggle"):
             it = self.item_at(x, y)
-            if it and it.kind in ("segment", "clip"):
+            if it and self._selectable(it):
                 items = list(self.m.sel_list())
                 k = next((n for n, q in enumerate(items) if q.same(it)), -1)
                 if k >= 0:

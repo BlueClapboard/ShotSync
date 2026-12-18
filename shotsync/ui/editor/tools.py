@@ -45,7 +45,7 @@ class EditorTools:
             items = m.sel_list()
             if len(items) > 1:
                 lk = any(tl.locked("picture" if q.kind == "segment" else "source") for q in items)
-                add("Audio gain…", "G", self.gain_dialog, any(q.kind == "clip" for q in items) and not tl.locked("source"))
+                add("Audio gain…", "G", self.gain_dialog, any(q.kind in ("clip", "gap") for q in items) and not tl.locked("source"))
                 menu.addSeparator()
                 add("Delete (silence)", "Supr", lambda: self._op("remove"), not lk)
                 add("Delete and close the gap", "Mayús+Supr", lambda: self._done(m.ripple_delete()), not lk)
@@ -76,7 +76,6 @@ class EditorTools:
                 add("Delete", "Supr", lambda: self._op("remove"), not locked)
             elif it.kind == "xfade":
                 b = m.xfade_of(it)
-                add("Length…", "", lambda: self._focus("xfade"), not locked)
                 add("Hard cut (0 ms)", "Supr", lambda: self._op("xfset", 0), not locked and b and b["ms"] != 0)
                 a = menu.addAction(f"{T('Automatic')} ({b['auto'] if b else ''} ms)")
                 a.setEnabled(bool(not locked and b and b["user"]))
@@ -114,8 +113,10 @@ class EditorTools:
         s, items = m.sel, m.sel_list()
         if len(items) > 1:
             ns = sum(1 for q in items if q.kind == "segment")
+            nc = sum(1 for q in items if q.kind == "clip")
+            ng = len(items) - ns - nc
             text = T("{0} items selected", len(items)) + (f" · {T('{0} segments', ns)}" if ns else "") + \
-                (f" · {T('{0} audio clips', len(items) - ns)}" if len(items) - ns else "")  # fmt: skip
+                (f" · {T('{0} audio clips', nc)}" if nc else "") + (f" · {T('{0} ranges with the target audio', ng)}" if ng else "")  # fmt: skip
         elif not s:
             text = ""
         elif s.kind == "segment":
@@ -162,8 +163,8 @@ class EditorTools:
         self._tools()
 
     def _tools(self) -> None:
-        """The controls of what is selected: groups of a label and its buttons that wrap onto the next
-        line when they do not fit, and a hint in grey."""
+        """Above the timeline: only the text and colour of the selected marker (everything else is in the
+        right-click menu and on the clips themselves). The waveform check of a clip goes next to the pitch."""
         lay = self.tools_lay
         while lay.count():
             w = lay.takeAt(0).widget()
@@ -206,53 +207,7 @@ class EditorTools:
             lab.setContentsMargins(0, 0, 4, 0)
             add(lab)
 
-        def hint(text):
-            lab = QLabel(T(text))
-            lab.setProperty("muted", True)
-            lay.addWidget(lab)
-            cur[0] = None
-
-        def number(key, value, width, lo, hi, on_set, empty=False):
-            box = QLineEdit("" if value is None or value == "" else f"{value:g}")
-            box.setFixedWidth(width)
-            if empty:
-                box.setPlaceholderText("auto")
-
-            def commit():
-                text = box.text().strip().replace(",", ".")
-                if text == "" and empty:
-                    on_set(None)
-                    return
-                try:
-                    v = float(text)
-                except ValueError:
-                    return
-                on_set(max(lo, min(hi, v)))
-
-            box.editingFinished.connect(lambda: (commit(), self.timeline.setFocus(), self._after()))
-            self.inputs[key] = box
-            add(box)
-            return box
-
-        def gain_controls(text, value):  #
-            group()
-            label(T(text))
-            btn("−1 dB", lambda: self._op("gain", -1), "Ctrl+−")
-            number("gain", value, 58, -20, 20, lambda v: self._op("gainset", v))
-            label("dB")
-            btn("+1 dB", lambda: self._op("gain", 1), "Ctrl++")
-            btn("0 dB", lambda: self._op("gainset", 0), "Back to the original level")
-
-        if len(items) > 1:
-            clips = [q for q in items if q.kind == "clip"]
-            if clips:
-                gs = [float(m.group(q.obj)["frags"][0].get("gain_db") or 0) for q in clips]
-                gain_controls("Gain of the selected clips", gs[0] if all(g == gs[0] for g in gs) else None)
-            group()
-            btn(T("Delete"), lambda: self._op("remove"), "Removes everything selected (Delete)")
-            btn(T("Ripple delete"), lambda: self._done(m.ripple_delete()), "Removes everything selected and closes the gaps (Shift+Delete)")
-            hint("Shift or Ctrl + click adds or takes out an item. Ctrl+Shift+A: select nothing.")
-        elif s is not None and s.kind == "marker":
+        if s is not None and s.kind == "marker" and len(items) <= 1:
             group()
             label(f"{T('Clip marker' if s.clip else 'Marker')} {tc(m.marker_t(s), m.fps)}")
             box = QLineEdit(s.obj.get("text", ""))
@@ -279,72 +234,7 @@ class EditorTools:
                 add(sw)
             group()
             btn(T("Delete"), lambda: self._op("remove"), "Removes the marker (Delete)")
-        elif s is None:
-            hint("Click a segment, an audio clip or a gap to edit it; drag their edges to move them.")
-        elif s.kind == "segment":
-            group()
-            label(T("Picture offset"))
-            btn(f"−1 {T('fr')}", lambda: self._op("slip", -1), "The source picture one frame earlier (Alt+←)")
-            btn(f"+1 {T('fr')}", lambda: self._op("slip", 1), "The source picture one frame later (Alt+→)")
-            group()
-            btn(T("Split"), lambda: self._op("split"), "Splits the segment at the playhead (Ctrl+K)")
-            btn(T("Delete"), lambda: self._op("remove"), "Removes the segment: there, no source picture (Delete)")
-        elif s.kind == "clip":
-            i = m.group_index(s.obj)
-            f = 1 / m.fps
-            group()
-            label(T("Audio offset"))
-            for text, sec, tip in ((f"−1 {T('fr')}", -f, "Alt+←"), ("−10 ms", -0.01, ""), ("−1 ms", -0.001, ""),
-                                   (f"−1 {T('smp')}", -1 / 48000, "One audio sample earlier (1/48000 s)"),
-                                   (f"+1 {T('smp')}", 1 / 48000, "One audio sample later (1/48000 s)"), ("+1 ms", 0.001, ""),
-                                   ("+10 ms", 0.01, ""), (f"+1 {T('fr')}", f, "Alt+→")):  # fmt: skip
-                btn(text, lambda v=sec: self._op("shift", v), tip)
-            gain_controls("Gain", m.d["audio_gain"][i])
-            G = m.group(s.obj)
-            fi, fo = G["frags"][0].get("fade_in"), G["frags"][-1].get("fade_out")
-            group("Crossfade at the start and at the end of the clip, in ms; empty: the usual one")
-            label(T("Fades"))
-            label(T("in"))
-            number("fade_in", fi, 62, 0, 5000, lambda v: self._done(m.op("fade", "in", v)), empty=True)
-            label(T("out"))
-            number("fade_out", fo, 62, 0, 5000, lambda v: self._done(m.op("fade", "out", v)), empty=True)
-            label("ms")
-            btn(T("Fade in"), lambda: self._op("fadetoggle", 0),
-                "Removes the fade in" if fi else "A fade in of 500 ms (or drag the handle at the top left corner of the clip)", sel=bool(fi))  # fmt: skip
-            btn(T("Fade out"), lambda: self._op("fadetoggle", 1),
-                "Removes the fade out" if fo else "A fade out of 500 ms (or drag the handle at the top right corner of the clip)", sel=bool(fo))  # fmt: skip
-            group()
-            btn(T("Split"), lambda: self._op("split"), "Splits the clip at the playhead (Ctrl+K)")
-            btn(T("Delete"), lambda: self._op("remove"), "Removes the clip: there, silence (Delete)")
-            btn(T("Use the target audio"), lambda: self._op("cliptarget"), "Removes the clip: there, the target audio plays")
-            group()
-            cur[0].setSpacing(8)
-            self._match_controls(add, btn)
-        elif s.kind == "xfade":
-            b = m.xfade_of(s)
-            if b:
-                group("Length of the crossfade at this cut, in ms (it starts at the cut)")
-                label(T("Crossfade"))
-                number("xfade", b["ms"], 62, 0, b["max"], lambda v: self._op("xfset", v))
-                label("ms")
-                group()
-                btn(T("Hard cut"), lambda: self._op("xfset", 0), "No crossfade at this cut (Delete)")
-                btn(f"{T('Automatic')} ({b['auto']} ms)", lambda: self._op("xfauto"), "Back to the usual crossfade")
-                hint("Drag the box to change its length.")
-        elif s.kind == "gap" and s.track == "audio" and s.blank:
-            group()
-            btn(T("Use the target audio"), lambda: self._op("target"), "The target audio plays in this range again")
-            btn(T("Use the source audio"), lambda: self._op("fill"), "Fills this range with the source audio, at the offset of the nearest clip")
-            hint("Silence: nothing plays here.")
-        elif s.kind == "gap" and s.track == "audio":
-            gain_controls("Level over the automatic one", m.gap_gain(s))
-            if self.level_ref:
-                label(self._level_text(s))
-            group()
-            btn(T("Use the source audio"), lambda: self._op("fill"), "Fills this range with the source audio, at the offset of the nearest clip")
-            btn(T("Silence"), lambda: self._op("remove"), "Leaves this range silent: no target audio (Delete)")
-        else:
-            hint("No source picture in this range.")
+        self._match_controls()
         self.tools_box.updateGeometry()
 
     def _measure(self) -> None:
@@ -371,9 +261,12 @@ class EditorTools:
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _match_controls(self, add, btn) -> None:
-        mt, s = self.match, self.model.sel
-        if not mt or not s or mt["obj"] is not s.obj:
+    def _match_controls(self) -> None:
+        """The waveform check of the selected clip, next to the pitch list (empty when there is none)."""
+        mt, s, lab = self.match, self.model.sel, self.match_label
+        if not mt or not s or mt["obj"] is not s.obj or len(self.model.sel_list()) > 1:
+            lab.setText("")
+            lab.hide()
             return
         res = mt["res"] or {}
         if mt["pending"]:
@@ -388,11 +281,8 @@ class EditorTools:
                      res["windows"], res["measured"])  # fmt: skip
             if res["high"] - res["low"] > 0.02:
                 text += " · " + T("varies from {0} to {1} ms inside the clip", f"{res['low'] * 1000:+.0f}", f"{res['high'] * 1000:+.0f}")
-        add(QLabel(text))
-        if res.get("ok") and res.get("deviation") is not None and abs(res["deviation"] * 1000) >= 0.5:
-            dv = res["deviation"]
-            btn(T("Adjust ({0} ms)", f"{dv * 1000:+.1f}"), lambda: self._done(self.model.fit(mt["g"][2], dv)),
-                "Applies the offset that matches the waveform best over the whole clip")  # fmt: skip
+        lab.setText(text)
+        lab.show()
 
     def _focus(self, key: str) -> None:
         box = self.inputs.get(key)
@@ -414,8 +304,8 @@ class EditorTools:
         from ...playback.preview import GainDialog
 
         m = self.model
-        if not self.level_ref:  # (an analysis from before the levels were measured: only the level set here)
-            self._focus("gain")
+        if not self.level_ref:  # (an analysis from before the levels were measured)
+            self._message(T("This analysis is from before the loudness was measured: analyse again to set the level of the target audio."))
             return
         lv = self.level_of(gap.a, gap.b)
         if lv is None:
@@ -443,6 +333,59 @@ class EditorTools:
         dlg.exec()
         self._after()
 
+    def _gain_text(self) -> dict:
+        return {"title": T("Audio gain"), "set": T("Set gain to:"), "adjust": T("Adjust gain by:"),
+                "max": T("Normalize max peak to:"), "all": T("Normalize all peaks to:"), "peak": T("Peak amplitude:"),
+                "calc": T("Calculating…"), "ok": T("OK"), "cancel": T("Cancel"), "silence": T("silence"),
+                "nopeak": T("could not be measured"), "comma": i18n.language() == "es"}  # fmt: skip
+
+    def _mixed_gain_dialog(self, clips: list, gaps: list) -> None:
+        """The Audio gain window over source clips and ranges with the target audio at once: the clips by their
+        gain, the ranges by their whole level (what changes goes to the level set here)."""
+        from ...playback.preview import GainDialog
+
+        m, tl = self.model, self.timeline
+        if not self.level_ref:
+            self._message(T("This analysis is from before the loudness was measured: analyse again to set the level of the target audio."))
+            return
+        levels = [self.level_of(g.a, g.b) for g in gaps]
+        if any(lv is None for lv in levels):
+            self._message(T("The level of this range is still being calculated: try again in a moment."))
+            return
+        firsts = [q.obj for q in clips]
+        groups = [m.group(f) for f in firsts]
+        gains = [float(G["frags"][0].get("gain_db") or 0) for G in groups] + [lv["total"] for lv in levels]
+        autos = [lv["total"] - lv["user"] for lv in levels]
+        w = tl.waves["source"]
+        k = self.data.get("audio_speed", 1.0) / (w.speed or self.data.get("audio_speed", 1.0)) if w.mm is not None else 1.0
+        ranges, owner, paths = [], [], []
+        for i, G in enumerate(groups):
+            for x in G["frags"]:
+                ranges.append([(x["start"] - x["A"]) * k, (x["end"] - x["A"]) * k])
+                owner.append(i)
+                paths.append(self.source)
+        for j, g in enumerate(gaps):
+            ranges.append([g.a, g.b])
+            owner.append(len(groups) + j)
+            paths.append(self.target)
+
+        def done(r):
+            if r.get("cancel") or not r.get("gains"):
+                return
+            if not all(m.valid(q) for q in clips + gaps):
+                self._message(T("The clips changed meanwhile: nothing was done."))
+                return
+            out = r["gains"]
+            self._done(m.set_mixed_gains(firsts, out[: len(groups)], gaps, [v - a for v, a in zip(out[len(groups):], autos)]))
+            if r.get("clamped"):
+                self._message(T("Some clips needed more than ±20 dB: they were left at the limit."))
+
+        dlg = GainDialog(self, {"id": 1, "gains": gains, "ranges": ranges, "owner": owner, "paths": paths,
+                                "source": self.source, "target": self.target, "text": self._gain_text()}, done)  # fmt: skip
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.exec()
+        self._after()
+
     def gain_dialog(self) -> None:
         """The Audio gain window (as in Premiere) for the selected source clips."""
         from ...playback.preview import GainDialog
@@ -452,9 +395,15 @@ class EditorTools:
             self._message(T("The track is locked."))
             return
         clips = [q for q in m.sel_list() if q.kind == "clip"]
+        gaps = [q for q in m.sel_list() if q.kind == "gap"]
         if not clips:
-            if m.sel and m.sel.kind == "gap" and m.sel.track == "audio" and not m.sel.blank:
+            if gaps and len(gaps) > 1:
+                self._mixed_gain_dialog([], gaps)
+            elif m.sel and m.sel.kind == "gap" and m.sel.track == "audio" and not m.sel.blank:
                 self._gap_gain_dialog(m.sel)
+            return
+        if gaps:
+            self._mixed_gain_dialog(clips, gaps)
             return
         firsts = [q.obj for q in clips]
         groups = [m.group(f) for f in firsts]

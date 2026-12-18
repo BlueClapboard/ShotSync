@@ -227,7 +227,15 @@ class GainDialog(QDialog):
         try:
             from ..ui.data import clip_peaks
 
-            raw = clip_peaks(self.c.get("source", ""), self.c.get("target", ""), self.c.get("ranges", []))
+            ranges, paths = self.c.get("ranges", []), self.c.get("paths")
+            if paths:  # (ranges of different videos: each one from its own)
+                raw = [None] * len(ranges)
+                for path in dict.fromkeys(paths):
+                    idx = [i for i, p in enumerate(paths) if p == path]
+                    for i, v in zip(idx, clip_peaks(path, self.c.get("target", ""), [ranges[i] for i in idx])):
+                        raw[i] = v
+            else:
+                raw = clip_peaks(self.c.get("source", ""), self.c.get("target", ""), ranges)
         except Exception:  # noqa: BLE001 (shown as not measured)
             raw = None
         self._peaks.emit([raw])

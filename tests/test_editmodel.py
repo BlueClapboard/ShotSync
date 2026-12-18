@@ -209,3 +209,22 @@ def test_a_drag_leaves_silence():
     m.drag(base, m.edge_to, "source", 0, "end", m.snap_time(14.0), False, False)
     m.end_drag(base)
     assert not any(x[0] <= 10.0 < x[1] for x in m.d["a1gaps"])  # (covered again)
+
+
+def test_a_selection_with_clips_and_target_audio():
+    """Source clips and ranges with the target audio selected together: Delete leaves the ranges silent, the gain
+    reaches both (the ranges by their level set here), and moving them moves only the clips."""
+    from shotsync.ui.editmodel import Item
+
+    m = EditModel(analysis(), FPS, DURATION)
+    gap = next(Item("gap", track="audio", a=a, b=b) for a, b, k in m.d["a1gaps"] if not k)
+    clip = Item("clip", m.groups[0]["frags"][0])
+    m.set_multi([clip, gap])
+    assert len(m.sel_list()) == 2 and m.sel_idx(m.sel_list()) == {"picture": [], "source": [0]}
+    m.op("gain", 2)
+    assert m.gap_gain(gap) == 2 and float(m.groups[0]["frags"][0]["gain_db"]) == 2
+    m.set_mixed_gains([clip.obj], [-1.0], [gap], [3.0])
+    assert m.gap_gain(gap) == 3 and float(m.groups[0]["frags"][0]["gain_db"]) == -1
+    m.set_multi([Item("clip", m.groups[0]["frags"][0]), gap])
+    m.op("remove")
+    assert any(k and a <= gap.a + 1e-6 and b >= gap.b - 1e-6 for a, b, k in m.d["a1gaps"])  # (silent now)

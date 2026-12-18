@@ -553,5 +553,7 @@
  "By default the saved analysis of this pair of videos is used. Choose another file here to use a different one (for example, if you replaced the source video with another copy)": "Por defecto se usa el análisis guardado de esta pareja de vídeos. Elige aquí otro fichero para usar uno distinto (por ejemplo, si cambiaste el vídeo de origen por otra copia)",
  "level: calculating…": "nivel: calculando…",
  "automatic {0} dB · set here {1} dB · total {2} dB": "automático {0} dB · ajuste aquí {1} dB · total {2} dB",
- "The level of this range is still being calculated: try again in a moment.": "El nivel de este tramo todavía se está calculando: vuelve a probar en un momento."
+ "The level of this range is still being calculated: try again in a moment.": "El nivel de este tramo todavía se está calculando: vuelve a probar en un momento.",
+ "{0} ranges with the target audio": "{0} tramos con audio del destino",
+ "This analysis is from before the loudness was measured: analyse again to set the level of the target audio.": "Este análisis es anterior a la medición del volumen: vuelve a analizar para ajustar el nivel del audio del destino."
 }

@@ -60,7 +60,11 @@ class Item:
         self.blank, self.i, self.key, self.clip = blank, i, key, clip
 
     def same(self, other) -> bool:
-        return other is not None and self.kind == other.kind and self.obj is other.obj
+        if other is None or self.kind != other.kind:
+            return False
+        if self.kind == "gap":  # (a range with nothing: by its place)
+            return self.track == other.track and abs(self.a - other.a) < 1e-6 and abs(self.b - other.b) < 1e-6
+        return self.obj is other.obj
 
     def __repr__(self) -> str:
         return f"Item({self.kind}, {self.track or ''} {self.a if self.a is not None else ''})"
@@ -293,6 +297,8 @@ class EditModel:
         if it.kind == "clip":
             gi = self.group_index(it.obj)
             return gi >= 0 and self.groups[gi]["frags"][0] is it.obj
+        if it.kind == "gap" and it.track == "audio" and not it.blank:  # (a range with the target audio)
+            return any(not k and abs(a - it.a) < 1e-6 and abs(b - it.b) < 1e-6 for a, b, k in self.d["a1gaps"])
         return False
 
     def sel_range(self, sel: Item | None = None):
@@ -318,11 +324,12 @@ class EditModel:
         return [self.sel] if self.sel and self.sel.kind in ("segment", "clip") and self.valid(self.sel) else []
 
     def sel_idx(self, items) -> dict:
+        """The segments and clips of a selection, by track (the ranges with the target audio do not move)."""
         o = {"picture": [], "source": []}
         for it in items:
             if it.kind == "segment":
                 o["picture"].append(_index(self.model["segments"], it.obj))
-            else:
+            elif it.kind == "clip":
                 o["source"].append(self.group_index(it.obj))
         return o
 
@@ -575,10 +582,14 @@ class EditModel:
         clips = [it for it in items if it.kind == "clip"]
         segs = [it for it in items if it.kind == "segment"]
         if name in ("gain", "gainset"):
-            if not clips:
+            gaps = [it for it in items if it.kind == "gap"]
+            if not clips and not gaps:
                 return None
 
             def run():
+                for it in gaps:  # (the level set here over the automatic one)
+                    now = self.gap_gain(it)
+                    self._set_gap_gain(it, now + args[0] if name == "gain" else args[0])
                 for it in clips:
                     fr = self.group(it.obj)["frags"]
                     now = float(fr[0].get("gain_db") or 0)
@@ -635,6 +646,30 @@ class EditModel:
             user = sum(float(e["gain_db"]) for e in self.model["gap_gains"] if a <= e["t"] < b)
             out.append((a, b, side(left), side(right), user, a <= 1e-6 or b >= self.duration - 1e-6))
         return out
+
+    def _set_gap_gain(self, gap: Item, v: float) -> None:
+        v = jround(max(-GAIN_LIMIT, min(GAIN_LIMIT, v)) * 10) / 10
+        M = self.model
+        M["gap_gains"] = [e for e in M["gap_gains"] if not (gap.a <= e["t"] < gap.b)]
+        if v:
+            M["gap_gains"].append({"t": (gap.a + gap.b) / 2, "gain_db": v})
+
+    def set_mixed_gains(self, clips: list, values: list, gaps: list, gap_values: list):
+        """The Audio gain window over clips and ranges with the target audio at once (one step to undo): each
+        clip (its first piece) to its gain, each range to its level set here (dB)."""
+
+        def run():
+            for first, v in zip(clips, values):
+                for x in self.group(first)["frags"]:
+                    if v:
+                        x["gain_db"] = v
+                    else:
+                        x.pop("gain_db", None)
+                    x["edited"] = True
+            for gap, v in zip(gaps, gap_values):
+                self._set_gap_gain(gap, v)
+
+        return self.do(run)
 
     def gap_gain(self, gap: Item) -> float:
         return sum(float(e["gain_db"]) for e in self.model["gap_gains"] if gap.a <= e["t"] < gap.b)
@@ -1123,8 +1158,13 @@ class EditModel:
         items = self.sel_list()
 
         def run():
+            if not ripple:  # (the ranges with the target audio: silence)
+                for it in items:
+                    if it.kind == "gap":
+                        self.blank_add(it.a, it.b)
+                self.derive()
             for row in ("picture", "source"):
-                mine = [it for it in items if (it.kind == "segment") == (row == "picture")]
+                mine = [it for it in items if it.kind != "gap" and (it.kind == "segment") == (row == "picture")]
 
                 def at(it):
                     i = _index(self.model["segments"], it.obj) if row == "picture" else self.group_index(it.obj)
