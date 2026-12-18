@@ -1242,6 +1242,9 @@ def main(argv=None) -> int:
     ap.add_argument("--analysis", default="")
     ap.add_argument("--lang", default="es")
     a = ap.parse_args(argv)
+    from .. import applog
+
+    applog.start()
     i18n.set_language(a.lang)
     from ..launcher.backend import analysis_model
 

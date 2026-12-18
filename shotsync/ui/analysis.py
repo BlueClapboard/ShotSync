@@ -616,6 +616,10 @@ class LogDialog(Overlay):
         acts.setSpacing(8)
         self.errors = muted("", "error")
         acts.addWidget(self.errors, 1)
+        file = QPushButton(T("Log file"))  # (the program's own log: errors and warnings, applog)
+        file.setToolTip(T("Opens the folder of the program's log file (errors and warnings), to send it if something goes wrong"))
+        file.clicked.connect(self.open_file)
+        acts.addWidget(file)
         copy = QPushButton(T("Copy command"))
         copy.clicked.connect(self.copy)
         acts.addWidget(copy)
@@ -667,6 +671,15 @@ class LogDialog(Overlay):
             lines += max(1, n)
         h = lines * fm.lineSpacing() + 2 * doc.documentMargin() + 12
         self.cmd.setFixedHeight(int(min(self.panel.height() * 0.45, max(34, h))))
+
+    def open_file(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        from .. import applog
+
+        applog.folder().mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(applog.folder())))
 
     def copy(self) -> None:
         QGuiApplication.clipboard().setText(self.cmd.toPlainText())
@@ -1546,6 +1559,10 @@ def pyav_ready() -> bool:
         return True
     from PySide6.QtWidgets import QMessageBox
 
+    from .. import applog
+
+    applog.error("PyAV is not installed in %s (Python %s)", sys.executable, sys.version.split()[0])
+
     if sys.version_info < (3, 12):
         text = T("ShotSync needs PyAV (the av package), which needs Python 3.12 or later; this Python is {1}.\n\nInstall Python 3.12 or later, then: pip install -r requirements.txt", command, f"{sys.version_info.major}.{sys.version_info.minor}")
     else:
@@ -1564,8 +1581,12 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="shotsync.launcher", description="ShotSync window")
     ap.add_argument("--lang", default="", help="en or es (default: the one chosen last time)")
     a = ap.parse_args(argv)
+    from .. import applog
+
+    applog.start()
     for program in ("ffmpeg", "ffprobe"):
         if not shutil.which(program):
+            applog.error("%s not found in the PATH", program)
             print(f"{program} not found in the PATH", file=sys.stderr)
             return 1
     if os.name == "nt":  # its own entry in the taskbar, with its icon (not grouped with Python's)

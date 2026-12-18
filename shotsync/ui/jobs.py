@@ -141,6 +141,11 @@ class Job:
             self.code = -1
         finally:
             self.proc = None
+            if self.code not in (0, None) and not self.cancelled:  # (in the log file: to find out later why)
+                from .. import applog
+
+                applog.error("Job ended with code %s: %s\n  %s", self.code, " ".join(self.cmd),
+                             "\n  ".join(self.lines[-30:]))  # fmt: skip
             with _one_at_a_time:
                 if self in _running:
                     _running.remove(self)

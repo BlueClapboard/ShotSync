@@ -4,7 +4,6 @@ import os
 import subprocess
 import sys
 import traceback
-from pathlib import Path
 
 
 class _Tail:
@@ -42,20 +41,22 @@ def _without_console() -> bool:
 
 
 def _report(message: str) -> None:
-    """The program could not start: the message in a small window and in 'shotsync_error.txt' next to the
-    program."""
-    try:
-        (Path(__file__).resolve().parents[2] / "shotsync_error.txt").write_text(message, encoding="utf-8")
-    except OSError:
-        pass
+    """The program could not start: the message in the log (applog) and in a small window that says where the
+    log is."""
+    from .. import applog
+
+    applog.error("ShotSync could not start:\n%s", message)
     if os.name == "nt":
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, message[-1500:], "ShotSync", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, message[-1500:] + f"\n\n{applog.path()}", "ShotSync", 0x10)
 
 
 if __name__ == "__main__":
     quiet = _without_console()
+    from .. import applog
+
+    applog.start()
     from ..ui.analysis import main
 
     try:

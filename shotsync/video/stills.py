@@ -76,6 +76,9 @@ def reader(path: str) -> StillReader | None:
     try:
         r = StillReader(key)
     except Exception:  # noqa: BLE001 - a format or a file PyAV cannot open: ffmpeg reads it
+        from .. import applog
+
+        applog.log.warning("PyAV could not open %s: ffmpeg reads it", key, exc_info=True)
         with _LOCK:
             _BROKEN.add(key)
         return None
@@ -90,6 +93,9 @@ def reader(path: str) -> StillReader | None:
 def broken(path: str) -> None:
     """PyAV failed while reading this video: it is closed and ffmpeg reads it from now on."""
     key = str(path)
+    from .. import applog
+
+    applog.log.warning("PyAV could not read %s: ffmpeg reads it from now on", key, exc_info=sys.exc_info()[0] is not None)
     with _LOCK:
         _BROKEN.add(key)
         r = _READERS.pop(key, None)
