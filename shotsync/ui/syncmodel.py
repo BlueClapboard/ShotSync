@@ -273,6 +273,6 @@ class SyncModel:
                                "what": T("The audio has nothing in common to measure; the offset of the picture is used ({0})", dur(x["b"] - x["a"]))})  # fmt: skip
         for f in self.found:
             a, b = f[0], f[1]
-            items.append({"a": a, "b": b, "cls": "found", "type": T("Recovered audio"),
+            items.append({"a": a, "b": b, "cls": "found", "type": T("Audio with no picture"),
                           "what": T("Source audio with no matching picture, placed here because its waveform matches the target's ({0}). Listen to it", dur(b - a))})  # fmt: skip
         return sorted(items, key=lambda x: x["a"]), sorted(hidden, key=lambda x: x["a"])
