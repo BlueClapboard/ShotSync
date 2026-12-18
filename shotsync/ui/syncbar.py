@@ -29,7 +29,7 @@ from .widgets import Overlay, Segmented
 COLORS = {"ok": theme.OK, "image": theme.IMAGE, "unverified": theme.UNVERIFIED, "targetaudio": theme.TARGET_AUDIO,
           "srcaudio": theme.SOURCE_AUDIO, "diff": theme.DIFF, "seg-a": "#5d6fa8", "seg-b": "#4a5a8c"}  # fmt: skip
 ON_TOP = ("diff", "targetaudio")  # (drawn over the others)
-CHIP = {"diff": "#d9bf5f", "unverified": "#e58b8b", "image": "#8fbfa3", "audible": "#f0a35a", "ok": "#7fc79c", "found": "#7fb8e6"}
+CHIP = {"diff": "#d9bf5f", "unverified": "#e58b8b", "image": "#8fbfa3", "audible": "#f0a35a", "ok": "#7fc79c", "found": "#7fc79c"}  # (found: the green of the synced audio)
 LANE_H, LANE_GAP, LABEL_W = 28, 6, 74  # (the label column: 64 px + 10 px of gap)
 TOP, AXIS_H = 19, 16
 MIN_SPAN = 2.0  # seconds shown at most zoom
