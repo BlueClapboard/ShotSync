@@ -238,7 +238,10 @@ class GainDialog(QDialog):
                 raw = clip_peaks(self.c.get("source", ""), self.c.get("target", ""), ranges)
         except Exception:  # noqa: BLE001 (shown as not measured)
             raw = None
-        self._peaks.emit([raw])
+        try:
+            self._peaks.emit([raw])
+        except RuntimeError:  # (the window was closed before the measuring ended: nobody to tell)
+            pass
 
     def _got_peaks(self, box: list) -> None:
         raw = box[0]

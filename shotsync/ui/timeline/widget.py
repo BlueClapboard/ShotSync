@@ -243,6 +243,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, QWidget):
         """After an edit: its message, if it could not be done; else the player plays the new version."""
         if isinstance(msg, str):
             self.message.emit(T(msg))
+        self.track_sel = None  # (what the tool A would move: found again when the mouse moves)
         self.edited.emit()
         self.selection_changed.emit()
         self.update()

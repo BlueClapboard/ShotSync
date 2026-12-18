@@ -57,6 +57,8 @@ class TimelineDrawing:
             r = rows[row]
             items = m.d["segments"] if row == "picture" else m.d["audio"]
             for i in idx:
+                if not 0 <= i < len(items):  # (an edit changed the clips meanwhile)
+                    continue
                 a, b = items[i][0], items[i][1]
                 g.fillPath(self.round_rect(g, self.x(a) + 1, r["y"] + 2, max(self.x(b) - self.x(a) - 2, 2), r["h"] - 4), rgba("rgba(255,255,255,.14)"))
         many = m.sel_list()
