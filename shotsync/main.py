@@ -905,7 +905,7 @@ def run() -> None:
     mkv_audio = args.audio
     if args.final_audio is not None:
         log.info(_t("\nEncoding the audio..."))
-        encode_audio(args.audio, args.codec, args.bitrate, args.bits, args, args.final_audio)
+        encode_audio(args.audio, args.codec, args.bitrate, args.bits, args, args.final_audio, args.flac_level)
         log.info(_t("  synced audio: {0}").format(args.final_audio))
     if args.mkv:
         codec_mkv, bitrate_mkv, bits_mkv = args.codec_mkv, args.bitrate_mkv, args.bits_mkv
@@ -916,6 +916,7 @@ def run() -> None:
             args.final_audio is not None
             and codec_mkv == args.codec
             and (bits_mkv == args.bits if lossless else bitrate_mkv == args.bitrate)
+            and (codec_mkv != "flac" or args.flac_level_mkv == args.flac_level)
         ):
             mkv_audio = args.final_audio  # already done the same way for the separate audio
         else:
@@ -927,6 +928,7 @@ def run() -> None:
                 bits_mkv,
                 args,
                 temp_dir(args) / ("mkv_audio" + CODECS[codec_mkv]["ext"]),
+                args.flac_level_mkv,
             )
     if args.mkv:
         log.info(_t("\nCreating the final MKV..."))

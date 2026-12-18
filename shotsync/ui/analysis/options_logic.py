@@ -44,7 +44,7 @@ class WindowOptions:
 
     def render(self, d: str) -> None:
         for r in self.all_rows():
-            if r.d == d:
+            if r.d == d or d in getattr(r, "ds", ()):  # (a compact head shows several options)
                 r.render()
 
     def changed(self, d: str, value, render: bool) -> None:
@@ -55,6 +55,9 @@ class WindowOptions:
             o.set_value(d, value)
         if render:
             self.render(d)
+            if d in ("codec", "codec_mkv", "source_track", "audio_language"):  # (their bitrates, the MKV tracks)
+                for k in ("bitrate", "bitrate_mkv", "mkv_subs"):
+                    self.render(k)
             if d == "project_format":
                 self._project_path()
             if any(d in e["opts"] for e in EXPORTS):
@@ -123,6 +126,24 @@ class WindowOptions:
         self.update_exports()
         self.refresh()
 
+    # --- the tracks of the MKV
+    def mkv_set(self, track_id: str, key: str, value, render: bool) -> None:
+        self.opts.mkv_set(track_id, key, value)
+        if render:  # (not while a name is typed)
+            self.render("mkv_subs")
+            self.update_exports()
+        self.refresh()
+
+    def mkv_move(self, ids: list) -> None:
+        self.opts.mkv_move(ids)
+        self.refresh()
+
+    def mkv_reset(self) -> None:
+        self.opts.mkv_reset()
+        self.render("mkv_subs")
+        self.update_exports()
+        self.refresh()
+
     def sub_ticked(self, which: str, key: str, on: bool) -> None:
         self.opts.toggle_sub(which, key, on)
         self.update_exports()
@@ -147,7 +168,7 @@ class WindowOptions:
         if self.options_dlg is not None and self.options_dlg.isVisible():
             for r in self.options_dlg.rows:
                 r.set_off(not self.opts.is_active(r.d))
-                if r.d in SUB_LISTS:
+                if r.d in SUB_LISTS and r.d != "mkv_subs":  # (the MKV tracks: drawn again when they change)
                     r.render()
 
     def render_all(self) -> None:

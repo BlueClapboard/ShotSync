@@ -47,7 +47,9 @@ def _kbps(text: str) -> int:
     return int(float(t[:-1]) * 1000) if t.endswith("m") else int(float(t.rstrip("k")))
 
 
-def encode_audio(wav: Path, codec: str, bitrate, bits: int, args: argparse.Namespace, target: Path) -> Path:
+def encode_audio(
+    wav: Path, codec: str, bitrate, bits: int, args: argparse.Namespace, target: Path, flac_level: int = 5
+) -> Path:
     """Encodes the WAV master (or converts its bit depth), keeping the channels of the source audio. bits:
     bit depth of the result if it is WAV or FLAC (the master may have more: it is reduced with dither)."""
     info = CODECS[codec]
@@ -70,7 +72,7 @@ def encode_audio(wav: Path, codec: str, bitrate, bits: int, args: argparse.Names
             target if target.suffix.lower() in (".wav", ".flac") else target.with_suffix(".wav"), bits
         )
     elif codec == "flac":
-        cmd += ["-c:a", "flac", "-sample_fmt", "s16" if bits == 16 else "s32", "-compression_level", "8"]
+        cmd += ["-c:a", "flac", "-sample_fmt", "s16" if bits == 16 else "s32", "-compression_level", str(flac_level)]
     else:
         kb = (
             _kbps(bitrate)

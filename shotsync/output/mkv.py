@@ -31,6 +31,91 @@ def find_mkvmerge():
     return None
 
 
+TARGET_KINDS = {"video": "v", "audio": "a", "subtitles": "s"}  # mkvmerge type -> letter of the track id
+
+
+def parse_tracks(text) -> list:
+    """--mkv-tracks: the tracks of the MKV in order, [{id, on, name, lang, default, forced}] (only id is
+    required). ids: tv<n>, ta<n>, ts<n> = video/audio/subtitle track n of the target (counted by kind); sync =
+    the synced audio; s<n>, f<n>, t<n> = the synced subtitles (as --mkv-subs)."""
+    if not text:
+        return []
+    try:
+        items = json.loads(text)
+    except ValueError as e:
+        raise ShotSyncError(_t("--mkv-tracks is not valid JSON: {0}").format(e))
+    if not isinstance(items, list) or not all(isinstance(x, dict) and x.get("id") for x in items):
+        raise ShotSyncError(_t("--mkv-tracks must be a list of tracks, each with its id"))
+    return items
+
+
+def _flags(spec: dict, n: int, name=None, language=None, default=None, forced=None) -> list:
+    """mkvmerge options of track n of one input: what the layout says, otherwise the values given (None:
+    leave the input's own)."""
+    name = spec.get("name", name)
+    language = spec.get("lang", language)
+    default = spec.get("default", default)
+    forced = spec.get("forced", forced)
+    out = []
+    if language:
+        out += ["--language", f"{n}:{language}"]
+    if name is not None:
+        out += ["--track-name", f"{n}:{name}"]
+    if forced is not None:
+        out += ["--forced-display-flag", f"{n}:{'yes' if forced else 'no'}"]
+    if default is not None:
+        out += ["--default-track-flag", f"{n}:{'yes' if default else 'no'}"]
+    return out
+
+
+def mkv_command(mkvmerge, out: Path, target_path, target_tracks: list, audio, pa: dict, subs, layout: list) -> list:
+    """The mkvmerge command. By default: target video, synced audio, synced subtitles, target audio, target
+    subtitles, the rest of the target (its chapters, fonts and tags always stay). The layout (--mkv-tracks)
+    changes the order, leaves tracks out and sets their name, language and flags; a track it does not name
+    keeps its default place and values."""
+    spec = {x["id"]: x for x in layout}
+    count, tid = {}, {}  # target tracks: their id in the layout -> mkvmerge track id
+    for t in target_tracks:
+        k = TARGET_KINDS.get(t.get("type"))
+        if k:
+            tid[t["id"]] = f"t{k}{count.get(k, 0)}"
+            count[k] = count.get(k, 0) + 1
+    kept = {t["id"] for t in target_tracks if spec.get(tid.get(t["id"]), {}).get("on", True)}
+
+    cmd = [mkvmerge, "-o", str(out)]
+    # 1) The target: the tracks left out, and the flags of the ones kept (its audio stops being default).
+    for kind, option in (("video", "--video-tracks"), ("audio", "--audio-tracks"), ("subtitles", "--subtitle-tracks")):
+        ids = [t["id"] for t in target_tracks if t.get("type") == kind]
+        if ids and any(i not in kept for i in ids):
+            keep = [str(i) for i in ids if i in kept]
+            cmd += [option, ",".join(keep)] if keep else ["--no-" + ("subtitles" if kind == "subtitles" else kind)]
+    for t in target_tracks:
+        if t["id"] in kept and t["id"] in tid:
+            cmd += _flags(spec.get(tid[t["id"]], {}), t["id"], default=False if t.get("type") == "audio" else None)
+    cmd.append(str(target_path))
+    # 2) The synchronised audio (default track unless the layout says otherwise).
+    cmd += _flags(spec.get("sync", {}), 0, pa["title"] or "Synced source", pa["language"], True)
+    cmd.append(str(audio))
+    # 3) The synchronised subtitles (the text ones written as UTF-8; an .idx brings its .sub).
+    subs = [(f, p) for f, p in subs if spec.get(p.get("id"), {}).get("on", True)]
+    for f, p in subs:
+        if Path(f).suffix.lower() not in (".sup", ".idx"):  # (picture subtitles have no text)
+            cmd += ["--sub-charset", "0:UTF-8"]
+        cmd += _flags(spec.get(p.get("id"), {}), 0, p["title"] or None, p["language"], p["default"], p["forced"])
+        cmd.append(str(f))
+    # 4) Track order. File 0 = target, 1 = audio, 2.. = subtitles.
+    place = {tid[t["id"]]: f"0:{t['id']}" for t in target_tracks if t["id"] in kept and t["id"] in tid}
+    place["sync"] = "1:0"
+    for k, (_f, p) in enumerate(subs):
+        place[p.get("id") or f"sub{k}"] = f"{k + 2}:0"
+    default = [i for i in place if i.startswith("tv")] + ["sync"] + [p.get("id") or f"sub{k}" for k, (_f, p) in enumerate(subs)]
+    default += [i for i in place if i.startswith("ta")] + [i for i in place if i.startswith("ts")]
+    chosen = [x["id"] for x in layout if x["id"] in place]
+    order = [place[i] for i in chosen] + [place[i] for i in default if i not in chosen]
+    order += [f"0:{t['id']}" for t in target_tracks if t["id"] not in tid]  # (other kinds: always at the end)
+    return cmd + ["--track-order", ",".join(order)]
+
+
 def create_mkv(out: Path, target: Video, audio: Path, args: argparse.Namespace, subs) -> None:
     """Final MKV with mkvmerge: everything from the target (video, audio, subtitles, chapters, fonts, tags)
     + the synchronised audio + the synchronised subtitles, with language, title and forced flag copied
@@ -49,46 +134,8 @@ def create_mkv(out: Path, target: Video, audio: Path, args: argparse.Namespace, 
     if args.audio_language:
         pa["language"] = args.audio_language
 
-    cmd = [mkvmerge, "-o", str(out)]
-    # 1) The whole target; its audio tracks stop being default (the source audio will be).
-    for t in info.get("tracks", []):
-        if t.get("type") == "audio":
-            cmd += ["--default-track-flag", f"{t['id']}:no"]
-    cmd.append(str(target.path))
-    # 2) The synchronised audio.
-    cmd += [
-        "--language",
-        f"0:{pa['language']}",
-        "--track-name",
-        f"0:{pa['title'] or 'Synced source'}",
-        "--default-track-flag",
-        "0:yes",
-        str(audio),
-    ]
-    # 3) The synchronised subtitles (the text ones written as UTF-8; an .idx brings its .sub).
-    for f, p in subs:
-        if Path(f).suffix.lower() not in (".sup", ".idx"):  # (picture subtitles have no text)
-            cmd += ["--sub-charset", "0:UTF-8"]
-        cmd += ["--language", f"0:{p['language']}"]
-        if p["title"]:
-            cmd += ["--track-name", f"0:{p['title']}"]
-        cmd += [
-            "--forced-display-flag",
-            f"0:{'yes' if p['forced'] else 'no'}",
-            "--default-track-flag",
-            f"0:{'yes' if p['default'] else 'no'}",
-            str(f),
-        ]
-    # 4) Track order: target video, synchronised audio (from the source), target audio, synchronised subtitles
-    # (from the source or added manually), target subtitles. File 0 = target, 1 = audio, 2.. = subtitles.
-    target_tracks = info.get("tracks", [])
-    order = [f"0:{t['id']}" for t in target_tracks if t.get("type") == "video"]
-    order.append("1:0")
-    order += [f"0:{t['id']}" for t in target_tracks if t.get("type") == "audio"]
-    order += [f"{k + 2}:0" for k in range(len(subs))]
-    order += [f"0:{t['id']}" for t in target_tracks if t.get("type") == "subtitles"]
-    order += [f"0:{t['id']}" for t in target_tracks if t.get("type") not in ("video", "audio", "subtitles")]
-    cmd += ["--track-order", ",".join(order)]
+    layout = parse_tracks(getattr(args, "mkv_tracks", None))
+    cmd = mkv_command(mkvmerge, out, target.path, info.get("tracks", []), audio, pa, subs, layout)
     log.info("  " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
     # --gui-mode: mkvmerge reports progress with lines like "#GUI#progress 45%"
     import time

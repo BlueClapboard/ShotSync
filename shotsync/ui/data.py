@@ -73,7 +73,12 @@ def probe(path: Path, language: str = "en") -> dict:
             num, den = (s.get("avg_frame_rate") or s.get("r_frame_rate") or "0/1").split("/")
             fps = float(num) / float(den) if float(den) else 0
             video = dict(
-                codec=s.get("codec_name"), width=s.get("width"), height=s.get("height"), fps=round(fps, 3)
+                codec=s.get("codec_name"),
+                width=s.get("width"),
+                height=s.get("height"),
+                fps=round(fps, 3),
+                language=tags.get("language", "und"),
+                title=tags.get("title", ""),
             )
         elif s["codec_type"] == "audio":
             audio.append(
@@ -83,6 +88,7 @@ def probe(path: Path, language: str = "en") -> dict:
                     channels=s.get("channels"),
                     language=tags.get("language", "und"),
                     title=tags.get("title", ""),
+                    default=bool(s.get("disposition", {}).get("default")),
                 )
             )
         elif s["codec_type"] == "subtitle":
@@ -96,6 +102,7 @@ def probe(path: Path, language: str = "en") -> dict:
                     language=tags.get("language", "und"),
                     title=tags.get("title", ""),
                     forced=bool(s.get("disposition", {}).get("forced")),
+                    default=bool(s.get("disposition", {}).get("default")),
                 )
             )
     return dict(

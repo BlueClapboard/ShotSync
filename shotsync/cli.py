@@ -178,7 +178,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="mkv_subs",
         metavar="LIST",
         help=_t(
-            "subtitles to put in the MKV, separated by commas: s<n> = embedded track n of the source, f<n> = the n-th --sub file, t<n> = the n-th --target-sub file (e.g. s0,f1). Without it: all of them. Empty (\"\"): none. The target's own subtitles always stay in the MKV"
+            "subtitles to put in the MKV, separated by commas: s<n> = embedded track n of the source, f<n> = the n-th --sub file, t<n> = the n-th --target-sub file (e.g. s0,f1). Without it: all of them. Empty (\"\"): none. The target's own subtitles stay in the MKV (unless --mkv-tracks leaves them out)"
         ),
     )
     p.add_argument(
@@ -396,5 +396,31 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[16, 24],
         default=16,
         help=_t("bit depth of the MKV audio if it is WAV or FLAC (default 16)"),
+    )
+    p.add_argument(
+        "--flac-level",
+        type=int,
+        choices=list(range(13)),
+        default=5,
+        metavar="0-12",
+        help=_t(
+            "FLAC compression level of the separate synced audio file (0 = fastest, 12 = smallest; default 5). The sound is the same at every level"
+        ),
+    )
+    p.add_argument(
+        "--flac-level-mkv",
+        type=int,
+        choices=list(range(13)),
+        default=5,
+        metavar="0-12",
+        help=_t("FLAC compression level of the MKV audio (0 = fastest, 12 = smallest; default 5)"),
+    )
+    p.add_argument(
+        "--mkv-tracks",
+        dest="mkv_tracks",
+        metavar="JSON",
+        help=_t(
+            'tracks of the final MKV in order, as JSON: [{"id": "tv0"}, {"id": "sync", "name": "Spanish"}, {"id": "ta1", "on": false}, ...]. ids: tv<n>, ta<n>, ts<n> = video, audio, subtitle track n of the target; sync = the synced audio; s<n>, f<n>, t<n> = the synced subtitles (as --mkv-subs). Each one can carry on (include it), name, lang, default and forced. Without it: target video, synced audio, synced subtitles, target audio, target subtitles'
+        ),
     )
     return p

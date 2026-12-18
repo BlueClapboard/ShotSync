@@ -6,13 +6,14 @@ before (tests/fixtures)."""
 from __future__ import annotations
 
 import copy
+import json
 import re
 
 from .i18n import T
 
 # --- where each option is shown
-EXPORTS = [{'d': 'mkv', 'title': 'Synced MKV', 'opts': ['mkv', 'mkv_subs', 'codec_mkv', 'bitrate_mkv', 'bits_mkv']},
- {'d': 'audio', 'title': 'Synced audio', 'opts': ['audio', 'codec', 'bitrate', 'bits']},
+EXPORTS = [{'d': 'mkv', 'title': 'Synced MKV', 'opts': ['mkv', 'codec_mkv', 'bitrate_mkv', 'bits_mkv', 'flac_level_mkv', 'mkv_subs']},
+ {'d': 'audio', 'title': 'Synced audio', 'opts': ['audio', 'codec', 'bitrate', 'bits', 'flac_level']},
  {'d': 'subs_output', 'title': 'Synced subtitles', 'opts': ['subs_output', 'srt_subs']},
  {'d': 'project',
   'title': 'Project for editing applications',
@@ -38,7 +39,7 @@ TABS = [('Input', ['analysis', 'audio_language']),
  ('Reports', ['csv', 'snapshots']),
  ('Performance', ['hw_decode', 'gpu_compute', 'priority'])]
 ON_CARDS = ['source', 'target', 'source_track', 'target_track', 'external_subs_only', 'sub', 'target_sub', 'pitch']
-HIDDEN = ['analysis_only', 'subs']
+HIDDEN = ['analysis_only', 'subs', 'mkv_tracks']
 LABELS = {'hw_decode': 'Hardware decoding',
  'gpu_compute': 'GPU calculations (CUDA)',
  'priority': 'Analysis priority',
@@ -69,7 +70,9 @@ LABELS = {'hw_decode': 'Hardware decoding',
  'bitrate_mkv': 'Audio bitrate',
  'bits_mkv': 'Bit depth',
  'bits': 'Bit depth',
- 'mkv_subs': 'Subtitles to include',
+ 'mkv_subs': 'Tracks of the MKV',
+ 'flac_level': 'FLAC compression level',
+ 'flac_level_mkv': 'FLAC compression level',
  'srt_subs': 'Subtitles to export',
  'subs': 'Sync the source embedded subtitles',
  'sub': 'Source external subtitles',
@@ -134,6 +137,8 @@ CHOICE_NAMES = {
     'project_bits': {'16': '16 bits', '24': '24 bits', '32': '32-bit floating point'},
     'bits': {'16': '16 bits', '24': '24 bits'},
     'bits_mkv': {'16': '16 bits', '24': '24 bits'},
+    'flac_level': {'0': '0 (fastest)', '5': '5 (default)', '12': '12 (smallest)'},
+    'flac_level_mkv': {'0': '0 (fastest)', '5': '5 (default)', '12': '12 (smallest)'},
     'ivtc': {'auto': 'Automatic', 'yes': 'Yes', 'no': 'No'},
 }
 DIALOGS = {'source': 'video',
@@ -190,10 +195,50 @@ DEPENDS = {
     "bits": lambda V: V.get("codec") in NO_BITRATE,
     "bitrate_mkv": lambda V: V.get("codec_mkv") not in NO_BITRATE,
     "bits_mkv": lambda V: V.get("codec_mkv") in NO_BITRATE,
+    "flac_level": lambda V: V.get("codec") == "flac",
+    "flac_level_mkv": lambda V: V.get("codec_mkv") == "flac",
     "target_track": lambda V: bool(V.get("waveform_sync")),
     "correct_drift": lambda V: bool(V.get("waveform_sync")),
 }
 EXPORT_MAIN = [e["d"] for e in EXPORTS]
+# the bitrates offered for each codec (kb/s); the first entry of the list is the automatic one, with its value
+BITRATES = {
+    "ac3": [192, 224, 256, 320, 384, 448, 512, 576, 640],
+    "eac3": [192, 256, 384, 448, 640, 768, 1024, 1536],
+    "aac": [96, 128, 160, 192, 256, 320, 384, 448, 512],
+    "opus": [64, 96, 128, 160, 192, 256, 320, 384, 448, 510],
+    "mp3": [128, 160, 192, 224, 256, 320],
+}
+BITRATE_CODEC = {"bitrate": "codec", "bitrate_mkv": "codec_mkv"}
+# languages offered for the tracks of the MKV (ISO 639-2, as mkvmerge writes them); any other can be typed
+LANGUAGE_CODES = ["und", "spa", "eng", "fre", "ger", "ita", "por", "cat", "baq", "glg", "jpn", "chi", "kor", "rus",
+                  "dut", "swe", "nor", "dan", "fin", "pol", "cze", "hun", "gre", "tur", "ara", "heb", "hin", "tha",
+                  "vie", "ind", "rum", "bul", "hrv", "srp", "slv", "slo", "ukr", "per", "lat", "zxx"]  # fmt: skip
+
+
+CODEC_NAMES = {"h264": "H.264", "hevc": "HEVC", "mpeg2video": "MPEG-2", "av1": "AV1", "vc1": "VC-1", "subrip": "SRT",
+               "ass": "ASS", "ssa": "SSA", "webvtt": "WebVTT", "mov_text": "Text", "hdmv_pgs_subtitle": "PGS",
+               "dvd_subtitle": "VobSub", "dvb_subtitle": "DVB", "truehd": "TrueHD", "eac3": "E-AC3", "dts": "DTS"}  # fmt: skip
+
+
+def codec_name(codec) -> str:
+    """A codec as people know it (subrip -> SRT, dvd_subtitle -> VobSub...)."""
+    c = str(codec or "")
+    return CODEC_NAMES.get(c.lower(), c.upper())
+
+
+def auto_bitrate(codec: str, channels) -> int | None:
+    """The bitrate the program chooses by itself for this codec and channel count (as audio_export does)."""
+    from ..output.audio_export import CODECS
+
+    info = CODECS.get(codec) or {}
+    br = info.get("br")
+    if not br:
+        return None
+    n = max(1, int(channels or 2))
+    if info.get("maxch"):
+        n = min(n, info["maxch"])
+    return br.get(n, br[max(k for k in br if k <= n)] if any(k <= n for k in br) else min(br.values()))
 FORMAT_FOLDERS = {"fcp7xml": "FCP7XML", "fcpxml": "FCPXML", "otio": "OTIO", "aaf": "AAF"}
 AUDIO_EXT = {"wav": ".wav", "flac": ".flac", "ac3": ".ac3", "eac3": ".eac3", "aac": ".m4a", "opus": ".opus", "mp3": ".mp3"}
 
@@ -268,6 +313,7 @@ class Options:
         self.order = [o["dest"] for o in options]
         self.V = {d: initial_value(o) for d, o in self.opts.items()}
         self.V["subs_off"] = {"mkv": [], "srt": []}
+        self.V["mkv_layout"] = {"order": [], "edit": {}}
         self.info = {"source": None, "target": None}  # what data.probe read of each video
         self.has_analysis = False
         self.auto_project = None
@@ -313,6 +359,7 @@ class Options:
         for d in self.order:
             self.V[d] = initial_value(self.opts[d])
         self.V["subs_off"] = {"mkv": [], "srt": []}
+        self.V["mkv_layout"] = {"order": [], "edit": {}}
         self.V["source"], self.V["target"] = a, n
 
     def load(self, g: dict | None) -> None:
@@ -328,6 +375,9 @@ class Options:
         so = V.get("subs_off")
         if not isinstance(so, dict) or not isinstance(so.get("mkv"), list) or not isinstance(so.get("srt"), list):
             V["subs_off"] = {"mkv": [], "srt": []}
+        lay = V.get("mkv_layout")
+        if not isinstance(lay, dict) or not isinstance(lay.get("order"), list) or not isinstance(lay.get("edit"), dict):
+            V["mkv_layout"] = {"order": [], "edit": {}}
         if not (g and g.get("pitch_default_keep")):
             V["pitch"] = "keep"
         V["pitch_default_keep"] = True
@@ -370,6 +420,85 @@ class Options:
         if not on:
             off.append(key)
         self.V["subs_off"][which] = off
+
+    # --- tracks of the MKV: the target's, the synced audio and the synced subtitles, in order
+    def mkv_items(self) -> list:
+        """The tracks of the MKV in their order, each {id, kind, source, codec, name, lang, default, forced, on}.
+        By default: target video, synced audio, synced subtitles, target audio, target subtitles; the order and
+        values changed by hand (V.mkv_layout) on top. The synced subtitles are ticked with subs_off['mkv']."""
+        src, dst = self.info.get("source") or {}, self.info.get("target") or {}
+        items = []
+        v = dst.get("video")
+        if v:
+            items.append({"id": "tv0", "kind": "Video", "source": False, "codec": codec_name(v.get("codec")),
+                          "name": v.get("title") or "", "lang": v.get("language") or "und", "default": True, "forced": False})
+        audio = src.get("audio") or []
+        try:
+            a = audio[int(self.V.get("source_track") or 0)]
+        except (ValueError, IndexError):
+            a = {}
+        codec = self.V.get("codec_mkv") or "wav"
+        given = self.V.get("audio_language")
+        given = str(given.get("val") or "").strip() if isinstance(given, dict) and given.get("on") else ""
+        items.append({"id": "sync", "kind": "Audio", "source": True, "codec": f"{codec.upper()} {a.get('channels') or ''}ch".strip(),
+                      "name": a.get("title") or "Synced source", "lang": given or a.get("language") or "und",
+                      "default": True, "forced": False})
+        off = self.V["subs_off"].get("mkv") or []
+        track = {s["n"]: s for s in src.get("sub_tracks") or []}
+        for it in self.sub_items():
+            if not it["text"]:
+                continue
+            s = track.get(int(it["key"][2:])) if it["key"].startswith("s:") else None
+            if s is not None:
+                name, lang, forced, codec = s.get("title") or "", s.get("language") or "und", bool(s.get("forced")), codec_name(s.get("codec"))
+            else:
+                path, lang, forced = split_sub(it["key"].split(":", 1)[1])
+                name, codec = re.sub(r"\.[^.\\/]*$", "", file_name(path)), codec_name(path.rsplit(".", 1)[-1])
+                lang = lang or "und"
+            items.append({"id": it["id"], "kind": "Subtitles", "source": True, "codec": codec, "name": name, "lang": lang,
+                          "default": False, "forced": forced, "on": it["key"] not in off, "sub_key": it["key"]})
+        for i, t in enumerate(dst.get("audio") or []):
+            items.append({"id": f"ta{i}", "kind": "Audio", "source": False,
+                          "codec": f"{codec_name(t.get('codec'))} {t.get('channels') or ''}ch".strip(),
+                          "name": t.get("title") or "", "lang": t.get("language") or "und", "default": False, "forced": False})
+        for i, t in enumerate(dst.get("sub_tracks") or []):
+            items.append({"id": f"ts{i}", "kind": "Subtitles", "source": False, "codec": codec_name(t.get("codec")),
+                          "name": t.get("title") or "", "lang": t.get("language") or "und",
+                          "default": bool(t.get("default")), "forced": bool(t.get("forced"))})
+        lay = self.V.get("mkv_layout") or {"order": [], "edit": {}}
+        for it in items:
+            it.setdefault("on", True)
+            it.update({k: v for k, v in (lay["edit"].get(it["id"]) or {}).items() if k in ("name", "lang", "default", "forced", "on")})
+        pos = {i: k for k, i in enumerate(lay["order"])}
+        order = {it["id"]: k for k, it in enumerate(items)}  # (the default order)
+        return sorted(items, key=lambda it: (0, pos[it["id"]]) if it["id"] in pos else (1, order[it["id"]]))
+
+    def mkv_set(self, track_id: str, key: str, value) -> None:
+        """A value of one track changed by hand (on, name, lang, default, forced)."""
+        it = next((x for x in self.mkv_items() if x["id"] == track_id), None)
+        if it is None:
+            return
+        if key == "on" and it.get("sub_key"):  # a synced subtitle: ticked like in the other outputs
+            self.toggle_sub("mkv", it["sub_key"], bool(value))
+            return
+        self.V["mkv_layout"]["edit"].setdefault(track_id, {})[key] = value
+
+    def mkv_move(self, ids: list) -> None:
+        """The new order of the tracks (their ids)."""
+        self.V["mkv_layout"]["order"] = list(ids)
+
+    def mkv_reset(self) -> None:
+        """Back to the default order and values (the synced subtitles all ticked)."""
+        self.V["mkv_layout"] = {"order": [], "edit": {}}
+        self.V["subs_off"]["mkv"] = []
+
+    def mkv_tracks_arg(self) -> str | None:
+        """--mkv-tracks for the program, or None when nothing was changed by hand."""
+        lay = self.V.get("mkv_layout") or {}
+        if not lay.get("order") and not lay.get("edit"):
+            return None
+        keys = ("on", "name", "lang", "default", "forced")
+        return json.dumps([{"id": it["id"], **{k: it[k] for k in keys}} for it in self.mkv_items()], ensure_ascii=False)
 
     # --- export cards
     def export_summary(self, d: str) -> str:
@@ -454,6 +583,8 @@ class Options:
             back.append(k)
         if d == "source" and "audio_language" in self.opts:
             self.V["audio_language"] = initial_value(self.opts["audio_language"])
+        if "mkv_layout" in self.V:  # (other videos, other tracks)
+            self.V["mkv_layout"] = {"order": [], "edit": {}}
         a = self.V.get("analysis")
         if a and (a["on"] or str(a["val"]).strip()):
             self.V["analysis"] = {"on": False, "val": ""}
@@ -510,6 +641,10 @@ class Options:
             c = self.sub_choice(which)
             if c is not None:
                 args += [self.opts[d]["flag"], c]
+        if "mkv" in chosen and "mkv_tracks" in self.opts:
+            t = self.mkv_tracks_arg()
+            if t is not None:
+                args += [self.opts["mkv_tracks"]["flag"], t]
         if mode == "analyse":
             args.append(self.opts["analysis_only"]["flag"])
         elif self.has_analysis:

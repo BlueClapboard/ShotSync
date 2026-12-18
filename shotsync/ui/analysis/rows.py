@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
 from .. import theme
 from ..i18n import T
 from ..options import (
+    BITRATE_CODEC,
+    BITRATES,
     CHOICE_NAMES,
     DIALOGS,
     EXPORT_MAIN,
@@ -29,6 +31,7 @@ from ..options import (
     ON_CARDS,
     SUB_LISTS,
     TRACKS,
+    auto_bitrate,
     file_name,
     kind_of,
     split_sub,
@@ -66,13 +69,21 @@ class OptionRow(QWidget):
             head.addWidget(name)
             head.addStretch(1)
             if o.get("flag"):
-                head.addWidget(muted(o["flag"], "flag"))
+                head.addWidget(muted("--mkv-tracks" if d == "mkv_subs" else o["flag"], "flag"))
             self.lay.addLayout(head)
         line = QHBoxLayout()
         line.setSpacing(6)
         self.lay.addLayout(line)
         c, val = kind_of(o), V[d]
-        if d in SUB_LISTS:
+        if d == "mkv_subs":  # the MKV: all its tracks (the synced subtitles among them)
+            from .mkvtracks import MkvTracks
+
+            self.lay.addWidget(MkvTracks(v))
+            self.set_off(not v.opts.is_active(d))
+            return
+        if d in BITRATE_CODEC:  # a list of the usual bitrates, the automatic one first with its value
+            line.addWidget(self._bitrate(val), 1)
+        elif d in SUB_LISTS:
             self._sub_list(SUB_LISTS[d])
         elif d == "pitch":  # under the Export title: the choice alone
             line.addWidget(self._combo(val), 1)
@@ -142,6 +153,40 @@ class OptionRow(QWidget):
             box.addItem(T(names.get(x, x)), x)
         box.setCurrentIndex(max(0, box.findData(str(val))))
         box.activated.connect(lambda _i: self.view.changed(d, box.currentData(), render=True))
+        return box
+
+    def _bitrate(self, val) -> QComboBox:
+        v, d = self.view, self.d
+        codec = v.opts.V.get(BITRATE_CODEC[d])
+        audio = (v.opts.info.get("source") or {}).get("audio") or []
+        try:
+            channels = audio[int(v.opts.V.get("source_track") or 0)].get("channels")
+        except (ValueError, IndexError):
+            channels = None
+        auto = auto_bitrate(codec, channels)
+        box = combo(full=True)
+        box.addItem(T("Automatic ({0} kbps)", auto) if auto else T("Automatic"), "")
+        rates = list(BITRATES.get(codec, []))
+        try:
+            mine = int(float(str(val["val"]).lower().rstrip("kbps/ ").rstrip("k"))) if val["on"] and str(val["val"]).strip() else None
+        except ValueError:
+            mine = None
+        if mine and mine not in rates:  # (a value given by hand earlier: kept)
+            rates = sorted(rates + [mine])
+        for r in rates:
+            box.addItem(f"{r} kbps", f"{r}k")
+        box.setCurrentIndex(max(0, box.findData(f"{mine}k")) if mine else 0)
+
+        def chosen(_i: int) -> None:
+            value = box.currentData()
+            if value:
+                v.opts.V[d]["val"] = value
+                v.switched(d, True)
+            else:
+                v.switched(d, False)
+            v.update_exports()  # (the summary on the card)
+
+        box.activated.connect(chosen)
         return box
 
     def _tracks(self, val) -> QWidget:

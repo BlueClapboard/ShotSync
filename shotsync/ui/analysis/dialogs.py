@@ -23,10 +23,14 @@ from .. import theme
 from ..i18n import T
 from ..widgets import FlowLayout, Overlay
 from .common import clear, muted
+from .compact import FORMAT, CompactHead
 from .rows import OptionRow
 
 if TYPE_CHECKING:
     from .window import AnalysisView
+
+
+FULL_WIDTH = {"mkv_subs"}  # options drawn across both columns (the tracks of the MKV)
 
 
 class RowsOverlay(Overlay):
@@ -62,12 +66,23 @@ class RowsOverlay(Overlay):
             n = 1
         cols = self.columns if self.panel_w >= 2 * 380 + 28 + 44 else 1
         self.rows = []
-        for k, d in enumerate([d for d in ds if d in self.view.opts.opts]):
+        k = 0
+        for d in [d for d in ds if d in self.view.opts.opts]:
             # (a line above every row; in the drawer, not above the first one)
-            r = OptionRow(self.view, d, line=self.columns > 1 or k > 0)
+            if d == "mkv_subs":  # (the MKV tracks: the table alone, no title)
+                r = OptionRow(self.view, d, card=True)
+                r.setContentsMargins(0, 12, 0, 4)
+            else:
+                r = OptionRow(self.view, d, line=self.columns > 1 or k > 0)
             self.rows.append(r)
-            self.body.addWidget(r, n + k // cols, k % cols, Qt.AlignTop)
-        self.body.setRowStretch(n + (len(self.rows) + cols - 1) // cols, 1)
+            if d in FULL_WIDTH:  # (a row of its own, across the columns)
+                k += (cols - k % cols) % cols
+                self.body.addWidget(r, n + k // cols, 0, 1, cols, Qt.AlignTop)
+                k += cols
+            else:
+                self.body.addWidget(r, n + k // cols, k % cols, Qt.AlignTop)
+                k += 1
+        self.body.setRowStretch(n + (k + cols - 1) // cols, 1)
         if self.isVisible():
             self.place()
 
@@ -93,7 +108,9 @@ class OptionsDialog(RowsOverlay):
     """The options of one output: its rows in two columns, "Export this output" and Done."""
 
     def __init__(self, view: AnalysisView, e: dict):
-        super().__init__(view, T(e["title"]), 900, columns=2)
+        compact = e["d"] in FORMAT  # the MKV and the audio: a compact head (and the MKV, its tracks)
+        width = {"mkv": 1100, "audio": 780}.get(e["d"], 900)
+        super().__init__(view, T(e["title"]), width, columns=1 if compact else 2)
         self.e = e
         enable = QWidget()
         enable.setObjectName("enable")
@@ -106,7 +123,11 @@ class OptionsDialog(RowsOverlay):
         self.enable.setChecked(bool(view.opts.V[e["d"]]["on"]))
         self.enable.toggled.connect(lambda c: view.switched(e["d"], c))
         el.addWidget(self.enable)
-        self.top.addWidget(enable)
+        if compact:  # (its own "Export" box takes the place of this one)
+            self.head = CompactHead(view, self, e["d"])
+            self.top.addWidget(self.head)
+        else:
+            self.top.addWidget(enable)
         foot = QWidget()
         foot.setObjectName("foot")
         foot.setAttribute(Qt.WA_StyledBackground, True)
@@ -120,7 +141,11 @@ class OptionsDialog(RowsOverlay):
         done.clicked.connect(self.close_overlay)
         fl.addWidget(done)
         self.lay.addWidget(foot)
-        self.fill(e["opts"])
+        if compact:
+            self.fill(["mkv_subs"] if e["d"] == "mkv" else [])
+            self.rows.insert(0, self.head)  # (drawn again with the others when one of its options changes)
+        else:
+            self.fill(e["opts"])
 
     def foot_h(self) -> int:
         return 62
