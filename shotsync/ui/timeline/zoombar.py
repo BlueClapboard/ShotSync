@@ -19,7 +19,7 @@ class ZoomBar(QWidget):
         super().__init__(parent)
         self.tl, self.drag = timeline, None
         self.setFixedHeight(19)
-        self.setToolTip(T("The part of the film shown: drag it to move, drag its ends to zoom; double click: the whole film (\\)"))
+        self.setToolTip(T("The part of the video shown: drag it to move, drag its ends to zoom; double click: show all (\\)"))
         timeline.view_changed.connect(self.update)
 
     def _thumb(self):

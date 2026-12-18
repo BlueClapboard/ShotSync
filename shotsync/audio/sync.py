@@ -477,7 +477,7 @@ def audio_engine(
     noise_edge = _noise_level(x_src, x_dst, jobs, int(2 * sr), max_lag, sr, total)
     # an offset is the same if it is less than half a frame away: edits change it by whole frames
     same = 0.5 / fps
-    log.info(_t("  audio noise level of this film (reliability of a wrong offset): {0:.1f}").format(noise))
+    log.info(_t("  audio noise level of this video (reliability of a wrong offset): {0:.1f}").format(noise))
     log.info(_t("  ... and of the 2 s chunks that place the edges of the audio outside the picture: {0:.1f}").format(noise_edge))
     state.run.measure_audio["noise"] = noise
     state.run.measure_audio["noise_edge"] = noise_edge
@@ -569,7 +569,7 @@ def audio_engine(
             audio_speed = speed_factor / (1 - k_right)
             log.info(
                 _t(
-                    "  the source audio seems to drift {0:+.2f} ms per minute, the same in every segment ({1:+.0f} ms over the whole film): the audio sync is repeated with its speed corrected to x{2:.7f} to check it"
+                    "  the source audio seems to drift {0:+.2f} ms per minute, the same in every segment ({1:+.0f} ms over the whole video): the audio sync is repeated with its speed corrected to x{2:.7f} to check it"
                 ).format(k_right * 60000, k_right * total * 1000, 1 / audio_speed)
             )
             kept = dict(state.run.measure_audio)
@@ -776,7 +776,7 @@ def audio_drift(per_segment, A_segment, vis, total_duration: float, noise: float
     e0, eg, es = deviation(segs, [0.0] * len(segs)), deviation(segs, [g] * len(segs)), deviation(segs, own)
     if e0 - eg <= (e0 - es) / 2:
         return 0.0, (
-            _t("it is not the same over the whole film (per segment: ")
+            _t("it is not the same over the whole video (per segment: ")
             + ", ".join(f"{k * 60000:+.2f}" for k in own)
             + _t(" ms per minute)")
         )

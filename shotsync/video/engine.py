@@ -435,7 +435,7 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
     if covered_list[0]:
         log.info(
             _t(
-                "  {0} frames in the ranges between segments and at the ends of the film covered frame by frame (shots with a dropped or repeated frame in the source)"
+                "  {0} frames in the ranges between segments and at the ends of the video covered frame by frame (shots with a dropped or repeated frame in the source)"
             ).format(covered_list[0])
         )
     # the same frame-by-frame extension rules, to extend the shots of different length

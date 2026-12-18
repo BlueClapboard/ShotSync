@@ -630,7 +630,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
     NO_OFFSET = None
     chance = _chance_level(T, segs, source, target, ratio, U)
     log.info(
-        _t("  chance level of this film (what a wrong offset wins by chance in a shot): {0:.1f} matching frames").format(
+        _t("  chance level of this video (what a wrong offset wins by chance in a shot): {0:.1f} matching frames").format(
             chance / (1 - U)
         )
     )

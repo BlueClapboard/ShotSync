@@ -84,11 +84,16 @@ TEXTS_ES = {
     "Previous frame (,)": "Fotograma anterior (,)",
     "Play / pause (space)": "Reproducir / pausa (espacio)",
     "With pitch correction": "Con corrección de pitch",
+    "Zoom out": "Alejar",
+    "Zoom in": "Acercar",
+    "Show all": "Ver todo",
+    "Show all of it in the bar": "Ver todo en la barra",
+    "wheel over the bar: zoom; drag: move": "rueda sobre la barra: zoom; arrastrar: mover",
     "Without pitch correction": "Sin corrección de pitch",
     "Listen to the source audio with or without pitch correction. It only changes here: the editor and the export use the option of the main window": "Escuchar el audio del origen con o sin corrección de tono. Solo cambia aquí: el editor y la exportación usan la opción de la ventana principal",
     "Without correction: {0} cents": "Sin corrección: {0} cents",
     "Same speed: same pitch": "Misma velocidad: mismo tono",
-    "How much the pitch changes without correction in this film (a semitone is 100 cents; under about 5 cents it cannot be heard)": "Cuánto cambia el tono sin corrección en esta película (un semitono son 100 cents; por debajo de unos 5 cents no se oye)",
+    "How much the pitch changes without correction in this video (a semitone is 100 cents; under about 5 cents it cannot be heard)": "Cuánto cambia el tono sin corrección en este vídeo (un semitono son 100 cents; por debajo de unos 5 cents no se oye)",
     "Next frame (.)": "Fotograma siguiente (.)",
     "Forward 10 s (→)": "Adelante 10 s (→)",
     "Forward 1 min (↑)": "Adelante 1 min (↑)",
@@ -130,29 +135,52 @@ def sync_lanes(d: dict, T) -> tuple:
 
 
 class SyncBar(QWidget):
-    """The two lanes of the Sync panel (picture and audio) with the playhead: click or drag to move."""
+    """The two lanes of the Sync panel (picture and audio) with the playhead. Click: play from there; wheel:
+    zoom at the mouse; drag (zoomed in): move the part shown. While playing, the part shown follows the
+    playhead."""
 
     LANE, GAP, LABEL = 28, 6, 64
+    MIN_SPAN = 2.0  # seconds shown at most zoom
 
     def __init__(self, d: dict, T, on_seek):
         super().__init__()
         self.T = T
         self.D, self.pic, self.aud = sync_lanes(d, T)
         self.on_seek, self.pos, self.dragging = on_seek, 0.0, False
+        self.view = None  # (a, b) in seconds, None: all of it
+        self.press = None  # (x, view) where a click or a drag started
         self.setFixedHeight(2 * self.LANE + self.GAP)
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
 
+    def span(self):
+        return self.view if self.view else (0.0, self.D)
+
     def _x(self, t: float) -> float:
-        x0 = self.LABEL + 10
-        return x0 + (self.width() - x0) * max(0.0, min(1.0, t / self.D))
+        x0, (a, b) = self.LABEL + 10, self.span()
+        return x0 + (self.width() - x0) * (t - a) / max(1e-9, b - a)
 
     def _t(self, x: float) -> float:
-        x0 = self.LABEL + 10
-        return max(0.0, min(self.D, (x - x0) / max(1, self.width() - x0) * self.D))
+        x0, (a, b) = self.LABEL + 10, self.span()
+        return max(0.0, min(self.D, a + (x - x0) / max(1, self.width() - x0) * (b - a)))
 
-    def set_pos(self, t: float) -> None:
+    def zoom_at(self, t: float, factor: float) -> None:
+        a, b = self.span()
+        span = min(self.D, max(self.MIN_SPAN, (b - a) * factor))
+        a = max(0.0, min(self.D - span, t - (t - a) * (span / (b - a))))
+        self.view = None if span >= self.D - 1e-6 else (a, a + span)
+        self.update()
+
+    def show_all(self) -> None:
+        self.view = None
+        self.update()
+
+    def set_pos(self, t: float, follow: bool = False) -> None:
         self.pos = t
+        if follow and self.view and not (self.view[0] <= t <= self.view[1]):  # (playing: the view jumps on)
+            span = self.view[1] - self.view[0]
+            a = max(0.0, min(self.D - span, t - span * 0.1))
+            self.view = (a, a + span)
         self.update()
 
     def paintEvent(self, _):
@@ -162,6 +190,7 @@ class SyncBar(QWidget):
         f.setPointSizeF(8.5)
         p.setFont(f)
         x0 = self.LABEL + 10
+        lo, hi = self.span()
         for row, (name, bars) in enumerate(((self.T("Picture"), self.pic), (self.T("Audio"), self.aud))):
             y = row * (self.LANE + self.GAP)
             p.setPen(QColor("#9aa1ad"))
@@ -172,30 +201,46 @@ class SyncBar(QWidget):
             p.setClipPath(path)
             p.fillPath(path, QColor("#262b33"))
             for a, b, cls, _ in bars:
+                if b < lo or a > hi:
+                    continue
                 xa, xb = self._x(a), self._x(b)
                 p.fillRect(QRectF(xa, y, max(xb - xa, 1.0), self.LANE), QColor(COLORS[cls]))
             p.restore()
-        p.fillRect(QRectF(self._x(self.pos) - 1, 0, 2, self.height()), QColor(EDITOR["playhead"]))  # same blue as the editor
+        if lo <= self.pos <= hi:
+            p.fillRect(QRectF(self._x(self.pos) - 1, 0, 2, self.height()), QColor(EDITOR["playhead"]))  # same blue as the editor
+
+    def wheelEvent(self, e):
+        if e.position().x() > self.LABEL:
+            self.zoom_at(self._t(e.position().x()), 0.8 if e.angleDelta().y() > 0 else 1.25)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and e.position().x() > self.LABEL:
-            self.dragging = True
-            self.set_pos(self._t(e.position().x()))
+            self.press = (e.position().x(), self.view)
 
     def mouseMoveEvent(self, e):
         x, y = e.position().x(), e.position().y()
-        if self.dragging:
-            self.set_pos(self._t(x))
+        if self.press is not None and self.press[1] and abs(x - self.press[0]) > 4:  # zoomed in: move the view
+            self.dragging = True
+            self.setCursor(Qt.ClosedHandCursor)
+            (a, b), x_from = self.press[1], self.press[0]
+            span = b - a
+            na = max(0.0, min(self.D - span, a - (x - x_from) / max(1, self.width() - self.LABEL - 10) * span))
+            self.view = (na, na + span)
+            self.update()
             return
         t = self._t(x)
         bars = self.pic if y < self.LANE + self.GAP / 2 else self.aud
         tip = next((text for a, b, _, text in reversed(bars) if a <= t <= b), "") if x > self.LABEL else ""
         QToolTip.showText(e.globalPosition().toPoint(), tip, self)
 
-    def mouseReleaseEvent(self, _):
-        if self.dragging:
-            self.dragging = False
+    def mouseReleaseEvent(self, e):
+        moved = self.dragging
+        self.dragging = False
+        self.setCursor(Qt.PointingHandCursor)
+        if self.press is not None and not moved:  # a click: play from there
+            self.set_pos(self._t(e.position().x()))
             self.on_seek(self.pos)
+        self.press = None
 
 
 class Picture(QWidget):
@@ -268,6 +313,15 @@ class Player(QWidget):
             buttons.addWidget(b)
         buttons.addSpacing(10)
         buttons.addWidget(self.time)
+        buttons.addSpacing(10)
+        for text, tip, fn in (("−", "Zoom out", lambda: self.bar.zoom_at(self.bar.pos, 2)),
+                              ("+", "Zoom in", lambda: self.bar.zoom_at(self.bar.pos, 0.5)),
+                              (self.T("Show all"), "Show all of it in the bar", self.bar.show_all)):  # fmt: skip
+            b = QPushButton(text)
+            b.setToolTip(self.T(tip) + " · " + self.T("wheel over the bar: zoom; drag: move"))
+            b.clicked.connect(fn)
+            b.setFocusPolicy(Qt.NoFocus)
+            buttons.addWidget(b)
         buttons.addStretch(1)
         # the same choice as the window's "Pitch of the source audio", but only for this player: to compare by ear
         self.pitch_box = QComboBox()
@@ -279,7 +333,7 @@ class Player(QWidget):
         self.pitch_box.activated.connect(lambda _i: self.set_keep_pitch(self.pitch_box.currentData()))
         self.pitch_info = QLabel(pitch_note(d, self.T, language))
         self.pitch_info.setObjectName("info")
-        self.pitch_info.setToolTip(self.T("How much the pitch changes without correction in this film (a semitone is 100 cents; under about 5 cents it cannot be heard)"))
+        self.pitch_info.setToolTip(self.T("How much the pitch changes without correction in this video (a semitone is 100 cents; under about 5 cents it cannot be heard)"))
         buttons.addWidget(self.pitch_info)
         buttons.addWidget(self.pitch_box)
         panel = QFrame()
@@ -646,7 +700,7 @@ class Player(QWidget):
         self.advance()
         self.time.setText(tc(self.pos))
         if not self.bar.dragging:
-            self.bar.set_pos(self.pos)
+            self.bar.set_pos(self.pos, follow=not self.paused)
         self.play_button.setText("▶" if self.paused else "❚❚")
 
     def advance(self) -> None:

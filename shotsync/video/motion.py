@@ -155,7 +155,7 @@ def refine_by_motion(segments: list, source: Video, target: Video, ratio: float)
         return segments
     w = np.array(wrong)
     chance = float(np.quantile(w, 0.99) if len(w) >= 100 else w.max())
-    log.info(_t("  chance level of the motion in this film (what a wrong place reaches): {0:.2f}").format(chance))
+    log.info(_t("  chance level of the motion in this video (what a wrong place reaches): {0:.2f}").format(chance))
 
     out, fixed, unproven = [], 0, 0
 

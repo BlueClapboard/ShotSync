@@ -319,7 +319,7 @@ def run() -> None:
         with section(_t("comparing the signatures (coarse map)")):
             coarse = global_anchors(source, target)
         if len(coarse) < 5:
-            raise ShotSyncError(_t("Not enough matches found. Is it the same film?"))
+            raise ShotSyncError(_t("Not enough matches found. Is it the same video?"))
         if args.speed == "auto":
             speed_factor, how = time_scale(coarse, source.fps, target.fps)
         else:
