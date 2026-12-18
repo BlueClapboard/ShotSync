@@ -1,4 +1,5 @@
-"""Retiming of text subtitles (SRT, ASS, VTT) from the source timeline to the target timeline."""
+"""Retiming of subtitles from the source timeline to the target timeline: text ones (SRT, ASS, VTT) here,
+picture ones (PGS, VobSub) in bitmap_subs with the same rule."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from ..i18n import _t
 from ..log import log
 from ..utils import list_tracks
 from ..video.reader import Video
+from . import bitmap_subs
 
 TEXT_SUBS = {
     "subrip": "srt",
@@ -128,7 +130,7 @@ def external_sub_info(path: Path):
     accepts 'file.srt:language[:forced]' in the option itself."""
     text = str(path)
     language, forced = None, None
-    m = re.match(r"^(.*\.(?:srt|ass|ssa|vtt))(?::([a-zA-Z]{2,3}))?(?::(forced))?$", text, re.I)
+    m = re.match(r"^(.*\.(?:srt|ass|ssa|vtt|sup|idx))(?::([a-zA-Z]{2,3}))?(?::(forced))?$", text, re.I)
     if m:
         path = Path(m.group(1))
         language = m.group(2)
@@ -188,6 +190,28 @@ def read_text(path: Path) -> str:
     return data.decode("utf-8", "replace")
 
 
+def _retime_bitmap(kind: str, get, out: Path) -> tuple:
+    """Retimes a picture subtitle ('sup' or 'idx') read by get() and writes it to out (and the .sub next to
+    an .idx). Returns (count, dropped)."""
+    if kind == "sup":
+        data, n, dropped = bitmap_subs.retime_sup(get(), retime)
+        out.write_bytes(data)
+        return n, dropped
+    header, streams = get()
+    streams, n, dropped = bitmap_subs.retime_vobsub(header, streams, retime)
+    bitmap_subs.write_vobsub(out, header, streams)
+    return n, dropped
+
+
+def _copy_bitmap(path: Path, out: Path) -> None:
+    """A picture subtitle that already matches the target, copied as it is (an .idx with its .sub)."""
+    import shutil
+
+    shutil.copyfile(path, out)
+    if path.suffix.lower() == ".idx":
+        shutil.copyfile(path.with_suffix(".sub"), out.with_suffix(".sub"))
+
+
 def sync_subtitles(
     segments: list,
     source: Video,
@@ -199,7 +223,7 @@ def sync_subtitles(
     already_synced=(),
     folder_of=None,
 ):
-    """Retimes the source text subtitles (embedded and/or external files) to the target. Returns a list of
+    """Retimes the source subtitles, text or picture (embedded and/or external files) to the target. Returns a list of
     (file, track info); the track info has its id: 's<n>' embedded track n, 'f<n>' the n-th external file,
     't<n>' the n-th file already synced with the target. folder_of(id): the folder where that one is written,
     or None to leave it out (by default: folder, all of them)."""
@@ -230,11 +254,22 @@ def sync_subtitles(
             continue
         ext = TEXT_SUBS.get(p["codec"])
         name_ = f"{base}.sub{p['n']}.{p['language']}" + (".forced" if p["forced"] else "")
+        kind = bitmap_subs.BITMAP_SUBS.get(p["codec"])
+        if kind:  # picture subtitles (PGS, VobSub): only their times change
+            out = dest / f"{name_}.{kind}"
+            if kind == "sup":
+                get = lambda n=p["n"]: bitmap_subs.extract_sup(source.path, n)  # noqa: E731
+            else:
+                get = lambda n=p["n"]: bitmap_subs.read_vobsub(source.path, f"s:{n}")  # noqa: E731
+            n, desc = _retime_bitmap(kind, get, out)
+            report(out, p, n, desc)
+            done_list.append((out, p))
+            continue
         if not ext:
             log.info(
-                _t(
-                    "  track {0} ({1}, {2}): bitmap subtitles (PGS/VobSub) cannot be retimed in parts. Convert them to SRT with OCR first (e.g. Subtitle Edit)."
-                ).format(p["n"], p["language"], p["codec"])
+                _t("  track {0} ({1}, {2}): this kind of subtitles cannot be retimed, skipped").format(
+                    p["n"], p["language"], p["codec"]
+                )
             )
             continue
         text = subprocess.run(
@@ -268,6 +303,19 @@ def sync_subtitles(
             log.info(_t("  {0}: does not exist, skipped").format(path))
             continue
         ext = path.suffix.lower().lstrip(".")
+        if ext in ("sup", "idx"):  # picture subtitles: only their times change
+            if ext == "idx" and not path.with_suffix(".sub").exists():
+                log.info(_t("  {0}: its .sub (the pictures) is not next to it, skipped").format(path))
+                continue
+            out = dest / f"{base}.{path.stem}.{ext}"
+            if ext == "sup":
+                get = lambda path=path: path.read_bytes()  # noqa: E731
+            else:
+                get = lambda path=path: bitmap_subs.read_vobsub(path)  # noqa: E731
+            n, desc = _retime_bitmap(ext, get, out)
+            report(out, p, n, desc)
+            done_list.append((out, p))
+            continue
         if ext in ("ass", "ssa"):
             text, ext = read_text(path), "ass"
         elif ext == "srt":
@@ -293,6 +341,19 @@ def sync_subtitles(
             log.info(_t("  {0}: does not exist, skipped").format(path))
             continue
         ext = path.suffix.lower().lstrip(".")
+        if ext in ("sup", "idx"):
+            if ext == "idx" and not path.with_suffix(".sub").exists():
+                log.info(_t("  {0}: its .sub (the pictures) is not next to it, skipped").format(path))
+                continue
+            out = dest / f"{base}.{path.stem}.{ext}"
+            _copy_bitmap(path, out)
+            log.info(
+                _t("  {0} ({1}{2}): already matches the target, added unchanged -> {3}").format(
+                    path.name, p["language"], _t(", forced") if p["forced"] else "", out.name
+                )
+            )
+            done_list.append((out, p))
+            continue
         if ext in ("ass", "ssa", "srt"):
             text, ext = read_text(path), ("srt" if ext == "srt" else "ass")
         else:
@@ -320,6 +381,9 @@ def project_subtitles(base: Path, subs) -> list:
     done_list, used = [], set()
     for path, p in subs:
         path = Path(path)
+        if path.suffix.lower() in (".sup", ".idx"):
+            log.info(_t("  {0}: picture subtitles are not added to the project (editors do not import them)").format(path.name))
+            continue
         name_ = f"{p.get('language') or 'und'}" + (".forced" if p.get("forced") else "")
         target, k = Path(f"{base}.{name_}{path.suffix}"), 2
         while target in used:

@@ -65,9 +65,11 @@ def create_mkv(out: Path, target: Video, audio: Path, args: argparse.Namespace, 
         "0:yes",
         str(audio),
     ]
-    # 3) The synchronised subtitles (written as UTF-8).
+    # 3) The synchronised subtitles (the text ones written as UTF-8; an .idx brings its .sub).
     for f, p in subs:
-        cmd += ["--sub-charset", "0:UTF-8", "--language", f"0:{p['language']}"]
+        if Path(f).suffix.lower() not in (".sup", ".idx"):  # (picture subtitles have no text)
+            cmd += ["--sub-charset", "0:UTF-8"]
+        cmd += ["--language", f"0:{p['language']}"]
         if p["title"]:
             cmd += ["--track-name", f"0:{p['title']}"]
         cmd += [

@@ -18,7 +18,7 @@ from pathlib import Path
 
 PACKAGE_DIR = Path(__file__).resolve().parent.parent  # the program: python <package folder> ...
 ROOT_DIR = PACKAGE_DIR.parent
-SUBTITLE_PATTERNS = "*.srt *.ass *.ssa *.vtt"
+SUBTITLE_PATTERNS = "*.srt *.ass *.ssa *.vtt *.sup *.idx"
 VIDEO_PATTERNS = "*.mkv *.mp4 *.m2ts *.mts *.ts *.avi *.vob *.mov *.mpg *.mpeg *.m4v *.wmv *.webm"
 
 
@@ -61,7 +61,10 @@ def probe(path: Path, language: str = "en") -> dict:
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip() or tr("ffprobe could not read the file", language))
     d = json.loads(r.stdout)
+    from ..output.bitmap_subs import BITMAP_SUBS
     from ..output.subtitles import TEXT_SUBS
+
+    syncable = set(TEXT_SUBS) | set(BITMAP_SUBS)  # text, PGS and VobSub (not DVB, XSUB...)
 
     video, audio, subs, text_subs, sub_tracks = None, [], 0, 0, []
     for s in d.get("streams", []):
@@ -84,12 +87,12 @@ def probe(path: Path, language: str = "en") -> dict:
             )
         elif s["codec_type"] == "subtitle":
             subs += 1
-            text_subs += s.get("codec_name") in TEXT_SUBS  # the ones that can be synced (not bitmaps)
+            text_subs += s.get("codec_name") in syncable  # the ones that can be synced
             sub_tracks.append(
                 dict(
                     n=len(sub_tracks),
                     codec=s.get("codec_name") or "",
-                    text=s.get("codec_name") in TEXT_SUBS,
+                    text=s.get("codec_name") in syncable,  # (can be synced: the name stays for the options)
                     language=tags.get("language", "und"),
                     title=tags.get("title", ""),
                     forced=bool(s.get("disposition", {}).get("forced")),

@@ -825,7 +825,7 @@ def run() -> None:
         )
         if not subs:
             chosen = args.srt_subs is not None or args.mkv_subs is not None
-            log.info(_t("  no subtitles were chosen") if chosen else _t("  there are no text subtitles to sync"))
+            log.info(_t("  no subtitles were chosen") if chosen else _t("  there are no subtitles to sync"))
     if args.project is not None:
         log.info(
             _t("\nCreating the project ({0})...").format(PROJECT_FORMATS[args.project_format][2])

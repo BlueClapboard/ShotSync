@@ -238,9 +238,8 @@ class OptionRow(QWidget):
                 box.toggled.connect(lambda c, k=it["key"]: v.sub_ticked(which, k, c))
                 self.lay.addWidget(box)
             else:
-                box = QCheckBox(f"{it['label']}  ({T('picture: cannot be synced')})")
+                box = QCheckBox(f"{it['label']}  ({T('cannot be synced')})")
                 box.setEnabled(False)
-                box.setToolTip(T("Convert them to SRT with OCR first (e.g. Subtitle Edit)."))
                 self.lay.addWidget(box)
-        text = "The target's own subtitles always stay in the MKV." if which == "mkv" else "Saved as separate SRT/ASS files."
+        text = "The target's own subtitles always stay in the MKV." if which == "mkv" else "Saved as separate files, each in its own format (SRT/ASS, PGS .sup, VobSub .idx + .sub)."
         self.lay.addWidget(muted(T(text), "help"))

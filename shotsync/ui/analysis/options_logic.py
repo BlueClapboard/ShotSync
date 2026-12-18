@@ -131,10 +131,10 @@ class WindowOptions:
     def card_note(self, d: str) -> str:
         if d == "sub":  # the embedded subtitles: which ones go into each output is chosen in its options
             info = self.opts.info.get("source")
-            n = info and info.get("text_subs")
+            n = info and info.get("text_subs")  # (the ones that can be synced: text, PGS and VobSub)
             if info and not n:
-                return T("no embedded text subtitles")
-            return T("{0} embedded (text) · chosen in each output", n) if n else T("embedded ones · chosen in each output")
+                return T("no embedded subtitles that can be synced")
+            return T("{0} embedded · chosen in each output", n) if n else T("embedded ones · chosen in each output")
         return T("already synced with the target")
 
     def _project_path(self) -> None:

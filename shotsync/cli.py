@@ -150,17 +150,17 @@ def build_parser() -> argparse.ArgumentParser:
         const="__DEFAULT__",
         metavar="FOLDER",
         help=_t(
-            "save the synced subtitles (the source's embedded text subtitles and those from --sub / --target-sub) as separate files in this folder. Without a folder: next to the target, '<target>.synced.<language>.srt'"
+            "save the synced subtitles (the source's embedded subtitles and those from --sub / --target-sub) as separate files in this folder, each in its own format (text as SRT/ASS, PGS as .sup, VobSub as .idx + .sub). Without a folder: next to the target, '<target>.synced.<language>.<ext>'"
         ),
     )
-    p.add_argument("--subs", action="store_true", help=_t("also sync the source text subtitles (SRT/ASS)"))
+    p.add_argument("--subs", action="store_true", help=_t("also sync the source subtitles (text: SRT/ASS; pictures: PGS/VobSub)"))
     p.add_argument(
         "--sub",
         action="append",
         default=[],
         metavar="FILE",
         help=_t(
-            "external subtitle file (SRT/ASS/VTT) synced with the source; can be repeated. Language and forced flag are read from the name (film.spa.forced.srt) or given like this: file.srt:spa:forced"
+            "external subtitle file (SRT/ASS/VTT, PGS .sup or VobSub .idx with its .sub next to it) synced with the source; can be repeated. Language and forced flag are read from the name (film.spa.forced.srt) or given like this: file.srt:spa:forced"
         ),
     )
     p.add_argument(
