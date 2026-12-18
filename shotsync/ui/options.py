@@ -641,6 +641,17 @@ class Options:
             self.V["analysis"] = {"on": False, "val": ""}
         return back
 
+    def forget_output_names(self) -> list:
+        """A new target: the files and folders of the outputs back to their automatic ones (next to the new
+        target), so that nothing is written where the previous film's went. Returns the options changed."""
+        back = []
+        for d in ("mkv", "audio", "subs_output", "project"):
+            v = self.V.get(d)
+            if isinstance(v, dict) and str(v.get("val") or "").strip():
+                v["val"] = ""
+                back.append(d)
+        return back
+
     def analysis_path(self) -> str:
         a = self.V.get("analysis")
         return (a["val"] if a and a["on"] and a["val"] else "") or ""

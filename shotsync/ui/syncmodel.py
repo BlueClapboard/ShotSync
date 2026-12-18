@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from decimal import ROUND_HALF_UP, Decimal
 
+from . import i18n
 from .i18n import T
 from .options import DIFF_KINDS
 
@@ -193,28 +194,64 @@ class SyncModel:
                 return True
         return pos >= b - 1e-3
 
-    def review_items(self):
+    def review_items(self, silent_gaps: bool = False):
+        """The points to review (and the hidden ones, validated): what happened at each one and what the program
+        does there, in editing terms. silent_gaps: the unmatched ranges are left silent (option of the output)."""
         items, hidden = [], []
         fps = self.fps or 24
+        sfps = self.source_fps or fps
         half = 0.5 / fps
+        decimal = "," if i18n.language() == "es" else "."
 
-        def dur(s):  # in frames when shorter than a second (0.0 s would look like nothing)
-            return T("{0} fr.", max(1, jround(s * fps))) if s < 1 else f"{js_fixed(s, 1)} s"
+        def dur(s, rate=fps):  # frames under a second, seconds under a minute, then m:ss
+            if s < 1:
+                return T("{0} fr.", max(1, jround(s * rate)))
+            if s < 60:
+                return js_fixed(s, 1).replace(".", decimal) + " s"
+            return f"{int(s // 60)}:{int(round(s % 60)):02d}"
 
         for d in self.differences:
             a, b, kind = d[0], d[1], d[2]
             fsrc = d[3] if len(d) > 3 else None
-            label = T(DIFF_KINDS.get(kind, kind))
-            item = {"a": a, "b": b, "cls": "diff", "type": label, "what": T("{0} s in the target", js_fixed(b - a, 2))}
-            small = kind in ("missing_from_source", "extra_in_source") and fsrc is not None and max(b - a, fsrc / fps) <= 0.5 + half
             lo, hi = min(a, b), max(a, b)
+            src_len = (fsrc or 0) / sfps
+            label = T(DIFF_KINDS.get(kind, kind))
+            if kind == "replaced":
+                what = T("In these {0} of the target, the source has other picture", dur(hi - lo))
+            elif kind == "missing_from_source":
+                what = None  # (below: it depends on how its audio is covered)
+            elif kind == "extra_in_source":
+                what = T("The source has {0} that the target does not have; that stretch is also cut from its audio", dur(src_len, sfps))
+            elif kind == "repeated_in_source":
+                what = T("The source repeats {0} here", dur(max(src_len, hi - lo), sfps))
+            elif kind in ("black_longer", "black_shorter"):
+                text = "The black lasts {0} longer in the target" if kind == "black_longer" else "The black lasts {0} less in the target"
+                what = T(text, dur(abs((hi - lo) - src_len)))
+            else:
+                what = T("{0} s in the target", js_fixed(hi - lo, 2))
+            small = kind in ("missing_from_source", "extra_in_source") and fsrc is not None and max(b - a, fsrc / fps) <= 0.5 + half
             near = [s for s in self.splices if lo - 0.5 - 1 / fps <= s[0] <= hi + 0.5 + 1 / fps]
             audible = any(not s[2] for s in near)
             if small and audible:
-                items.append({**item, "cls": "audible", "type": T("Audible splice"),
-                              "what": T("{0}: the source audio is spliced at a point that is not silent; listen to it", label)})  # fmt: skip
+                text = ("A {0} stretch is missing in the source: its audio is joined at a point with sound and a jump may be heard. Listen to it"
+                        if kind == "missing_from_source" else
+                        "A {0} stretch is extra in the source: its audio is joined at a point with sound and a jump may be heard. Listen to it")  # fmt: skip
+                n = dur(hi - lo) if kind == "missing_from_source" else dur(src_len, sfps)
+                items.append({"a": a, "b": b, "cls": "audible", "type": T("Audible audio cut"), "what": T(text, n)})
                 continue
-            if small and self.waveform_over(lo - 0.02, hi + 0.02):
+            covered = self.waveform_over(lo - 0.02, hi + 0.02)
+            if what is None:
+                if small:
+                    end = "the source audio is joined at a silence there"
+                elif covered:
+                    end = "the source audio continues there (its waveform matches)"
+                elif silent_gaps:
+                    end = "that stretch is left silent"
+                else:
+                    end = "the target audio is used there"
+                what = T("The target has {0} that the source does not have; " + end, dur(hi - lo))
+            item = {"a": a, "b": b, "cls": "diff", "type": label, "what": what}
+            if small and covered:
                 hidden.append(item)
                 continue
             items.append(item)
@@ -229,13 +266,13 @@ class SyncModel:
                 merged.append({"a": a, "b": b, "m": m})
         for x in merged:
             if x["m"] == "unverified":
-                items.append({"a": x["a"], "b": x["b"], "cls": "unverified", "type": T("Range not confirmed"),
-                              "what": T("Neither the picture nor the audio confirm it; same offset as around it ({0})", dur(x["b"] - x["a"]))})  # fmt: skip
+                items.append({"a": x["a"], "b": x["b"], "cls": "unverified", "type": T("Sync not confirmed"),
+                              "what": T("Neither the picture nor the audio can confirm it; the offset around it is kept ({0})", dur(x["b"] - x["a"]))})  # fmt: skip
             else:
-                hidden.append({"a": x["a"], "b": x["b"], "cls": x["m"], "type": T("Picture only"),
-                               "what": T("Synced picture; nothing in common in the audio to measure ({0})", dur(x["b"] - x["a"]))})  # fmt: skip
+                hidden.append({"a": x["a"], "b": x["b"], "cls": x["m"], "type": T("Synced by picture only"),
+                               "what": T("The audio has nothing in common to measure; the offset of the picture is used ({0})", dur(x["b"] - x["a"]))})  # fmt: skip
         for f in self.found:
             a, b = f[0], f[1]
-            items.append({"a": a, "b": b, "cls": "found", "type": T("Audio found in its gap"),
-                          "what": T("Unused source audio placed here because its waveform matches ({0}); listen to it", dur(b - a))})  # fmt: skip
+            items.append({"a": a, "b": b, "cls": "found", "type": T("Recovered audio"),
+                          "what": T("Source audio with no matching picture, placed here because its waveform matches the target's ({0}). Listen to it", dur(b - a))})  # fmt: skip
         return sorted(items, key=lambda x: x["a"]), sorted(hidden, key=lambda x: x["a"])

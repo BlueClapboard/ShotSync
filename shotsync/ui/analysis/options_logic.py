@@ -257,6 +257,11 @@ class WindowOptions:
         for k in self.opts.video_changed(side):
             self.render(k)
             self.toast(T("{0}: back to the default value", T(LABELS.get(k, k))))
+        if side == "target":  # (the outputs go next to the new film, not where the previous one's went)
+            for k in self.opts.forget_output_names():
+                self.render(k)
+            self._project_path()
+            self.update_exports()
         self.check_analysis()
 
     def choose(self, d: str) -> None:

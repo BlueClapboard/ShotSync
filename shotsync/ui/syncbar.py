@@ -488,7 +488,8 @@ class ReviewPanel(QFrame):
 
     def render(self) -> None:
         m = self.m
-        items, hidden = m.review_items() if (m.audio_final or m.segments) else ([], [])
+        silent = bool(getattr(getattr(self.v, "opts", None), "V", {}).get("silent_gaps"))
+        items, hidden = m.review_items(silent) if (m.audio_final or m.segments) else ([], [])
         lst = sorted(items + [{**x, "validated": True} for x in hidden], key=lambda x: x["a"]) if self.show_all else items
         text = T("{0} points", len(items)) if items else ""
         if hidden:
