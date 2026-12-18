@@ -91,16 +91,6 @@ class EditorLayout:
         self.alpha_box.setVisible(self.mode == "overlay")
         bar.addWidget(self.alpha_box)
         bar.addStretch(1)
-        self.pitch_btn = QPushButton(T("Pitch correction"))
-        self.pitch_btn.setCheckable(True)
-        self.pitch_btn.setChecked(bool(self.keep_pitch))
-        self.pitch_btn.setFocusPolicy(Qt.NoFocus)
-        self.pitch_btn.setToolTip(T("Pitch of the source audio when its speed is changed: on, as the original; off, higher when sped up"))
-        self.pitch_btn.setStyleSheet("QPushButton { padding:4px 10px; min-height:18px; font-size:12.5px; }"
-                                     "QPushButton:checked { background:#2f6fd0; color:#ffffff; border-color:#2f6fd0; }")  # fmt: skip
-        self.pitch_btn.toggled.connect(lambda c: self.set_keep_pitch(c, emit=True))
-        bar.addWidget(self.pitch_btn)
-        bar.addSpacing(8)
         self.times = QLabel()
         self.times.setTextFormat(Qt.RichText)
         self.times.setStyleSheet(f"color:{theme.MUTED}; font-size:12.5px;")

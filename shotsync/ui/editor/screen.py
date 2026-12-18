@@ -34,7 +34,6 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, QWidget):
 
     saved = Signal()  # the edits were written in the analysis
     back = Signal()  # "← Back" / Esc, once the changes not saved were saved or discarded
-    pitch_changed = Signal(bool)  # the pitch button pressed: the main window keeps the choice
     _match_ready = Signal()
 
     def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False):

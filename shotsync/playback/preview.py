@@ -96,6 +96,8 @@ class PreviewWindow(QWidget):
             self.player = Player(d, source, target, keep_pitch, silent_gaps, language)
             self.inner.insertWidget(1, self.player, 1)
             self.key = key
+        else:
+            self.player.set_keep_pitch(keep_pitch)  # (it opens with the window's choice)
 
         self.titlebar.label.setText("Previsualización" if language == "es" else "Preview")
         self.setWindowTitle("ShotSync - " + self.titlebar.label.text())

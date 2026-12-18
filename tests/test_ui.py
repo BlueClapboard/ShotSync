@@ -305,10 +305,3 @@ def test_back_returns_to_the_main_window(editor, window):
     QTest.qWait(100)
     assert window.editor is None and window.stack.currentIndex() == 0
 
-
-def test_pitch_is_one_choice_for_the_editor_and_the_window(editor, window):
-    """The pitch button of the editor: heard at once and kept as the option of the window (and back)."""
-    editor.pitch_btn.click()  # (on by default: off)
-    assert window.opts.V["pitch"] == "speed" and editor.player.keep_pitch is False
-    window.changed("pitch", "keep", render=True)
-    assert editor.pitch_btn.isChecked() and editor.player.keep_pitch is True
