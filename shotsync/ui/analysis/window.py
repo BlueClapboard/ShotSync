@@ -70,7 +70,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
         self.review_timer.setSingleShot(True)
         self.review_timer.setInterval(500)
         self.review_timer.timeout.connect(lambda: self.review.render())
-        self.player_timer = QTimer(self)  # where the preview is playing (the yellow line)
+        self.player_timer = QTimer(self)  # where the preview is playing (the blue line)
         self.player_timer.setInterval(400)
         self.player_timer.timeout.connect(self._poll_player)
         self.opts.update_project_path()

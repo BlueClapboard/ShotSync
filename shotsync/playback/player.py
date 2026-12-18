@@ -33,6 +33,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
 
+from ..ui.theme import EDITOR
 from ..video import stills
 from ..video.hwdec import hw, native
 from . import graphs
@@ -160,7 +161,7 @@ class SyncBar(QWidget):
                 xa, xb = self._x(a), self._x(b)
                 p.fillRect(QRectF(xa, y, max(xb - xa, 1.0), self.LANE), QColor(COLORS[cls]))
             p.restore()
-        p.fillRect(QRectF(self._x(self.pos) - 1, 0, 2, self.height()), QColor("#f2c94c"))
+        p.fillRect(QRectF(self._x(self.pos) - 1, 0, 2, self.height()), QColor(EDITOR["playhead"]))  # same blue as the editor
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and e.position().x() > self.LABEL:

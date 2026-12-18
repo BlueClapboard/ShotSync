@@ -197,7 +197,7 @@ class SyncBar(QWidget):
                 g.drawRoundedRect(rect, 5, 5)
                 g.setRenderHint(QPainter.Antialiasing, False)
         if self.playhead is not None and a0 <= self.playhead <= b0:
-            g.fillRect(QRectF(self.x(self.playhead) - 1, top, 2, bottom - top), QColor("#f2c94c"))
+            g.fillRect(QRectF(self.x(self.playhead) - 1, top, 2, bottom - top), QColor(theme.EDITOR["playhead"]))
         for t, line, label_bg, label_fg, above in ((self.mark, QColor("#5aa2ff"), QColor("#2f6fd0"), QColor("#ffffff"), True),
                                                    (self.hover, QColor(255, 255, 255, 190), QColor("#11151b"), QColor("#e8eaed"), False)):  # fmt: skip
             if t is None or not (a0 <= t <= b0):
