@@ -655,13 +655,37 @@ class AnalysisView(QMainWindow):
         self.options_dlg = self.advanced_dlg = self.log_dlg = None
         self.previous = {s: (self.opts.V.get(s) or "").strip() for s in ("source", "target")}
         self._probed.connect(self._show_probe)
+        self.probed = {}  # what was read of each video (info, frame), to draw its card again (language)
         self.setWindowTitle("ShotSync")
         self.setStyleSheet(EXTRA_STYLE)
+        self.stack = QStackedWidget()  # the analysis view, and the editor in its place while it is open
+        self.stack.addWidget(self._build_page())
+        self.setCentralWidget(self.stack)
+        self.toast_label = Toast(self)
+        self.save_timer = QTimer(self)
+        self.save_timer.setSingleShot(True)
+        self.save_timer.setInterval(400)
+        self.save_timer.timeout.connect(self.save)
+        self.review_timer = QTimer(self)  # the list "To review" made again at most twice a second while it runs
+        self.review_timer.setSingleShot(True)
+        self.review_timer.setInterval(500)
+        self.review_timer.timeout.connect(lambda: self.review.render())
+        self.player_timer = QTimer(self)  # where the preview is playing (the yellow line)
+        self.player_timer.setInterval(400)
+        self.player_timer.timeout.connect(self._poll_player)
+        self.opts.update_project_path()
+        for s in ("source", "target"):
+            if self.opts.V.get(s):
+                self.probe(s)
+        self.check_analysis()
+        self.refresh()
+        self.load_system()
+
+    def _build_page(self) -> QWidget:
+        """The analysis view: the top bar, the two videos, the sync bar, the list To review and the outputs
+        (made again, in the same window, when the language changes)."""
         page = QWidget()
         page.setObjectName("page")
-        self.stack = QStackedWidget()  # the analysis view, and the editor in its place while it is open
-        self.stack.addWidget(page)
-        self.setCentralWidget(self.stack)
         root = QVBoxLayout(page)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -688,25 +712,7 @@ class AnalysisView(QMainWindow):
         self.review = ReviewPanel(self, self.model)
         main.addWidget(self.review, 1)
         body.addWidget(self._side())
-        self.toast_label = Toast(self)
-        self.save_timer = QTimer(self)
-        self.save_timer.setSingleShot(True)
-        self.save_timer.setInterval(400)
-        self.save_timer.timeout.connect(self.save)
-        self.review_timer = QTimer(self)  # the list "To review" made again at most twice a second while it runs
-        self.review_timer.setSingleShot(True)
-        self.review_timer.setInterval(500)
-        self.review_timer.timeout.connect(self.review.render)
-        self.player_timer = QTimer(self)  # where the preview is playing (the yellow line)
-        self.player_timer.setInterval(400)
-        self.player_timer.timeout.connect(self._poll_player)
-        self.opts.update_project_path()
-        for s in ("source", "target"):
-            if self.opts.V.get(s):
-                self.probe(s)
-        self.check_analysis()
-        self.refresh()
-        self.load_system()
+        return page
 
     # --- Performance: this computer, the CUDA component, the setting of what the window decodes itself
     def load_system(self, refresh: bool = False) -> None:
@@ -1022,6 +1028,7 @@ class AnalysisView(QMainWindow):
         """What the video has and a frame of it, read in the background (videoInfo)."""
         path = (self.opts.V.get(side) or "").strip()
         self.opts.info[side] = None
+        self.probed.pop(side, None)
         card = self.cards[side]
         if not path:
             card.info.setText("")
@@ -1048,6 +1055,7 @@ class AnalysisView(QMainWindow):
         threading.Thread(target=run, daemon=True).start()
 
     def _show_probe(self, side: str, info, img) -> None:
+        self.probed[side] = (info, img)
         card = self.cards[side]
         if isinstance(info, str):
             card.info.setText(T("Cannot read: {0}", info))
@@ -1144,16 +1152,7 @@ class AnalysisView(QMainWindow):
                 o.has_analysis, self.analysis_info = bool(j.get("ok")), j
             except Exception:  # noqa: BLE001
                 pass
-        name = file_name(V.get("target") or "")
-        a = self.analysis_info or {}
-        if not V.get("target"):
-            text = T("Choose the two versions")
-        elif o.has_analysis:
-            text = (T("{0} · analysis saved {1} (source: {2})", name, a.get("date"), a.get("source")) if a.get("source")
-                    else T("{0} · analysis saved {1}", name, a.get("date")))  # fmt: skip
-        else:
-            text = T("{0} · not analysed yet", name)
-        self.subtitle.setText(text)
+        self.update_subtitle()
         if self.job is None:  # the saved analysis on the bar (loadSavedModel)
             from ..launcher.backend import analysis_model
 
@@ -1166,6 +1165,20 @@ class AnalysisView(QMainWindow):
             self.review.render()
         self.redraw()
         self.refresh()
+
+    def update_subtitle(self) -> None:
+        """What is open, next to the name of the program."""
+        V, o = self.opts.V, self.opts
+        name = file_name(V.get("target") or "")
+        a = self.analysis_info or {}
+        if not V.get("target"):
+            text = T("Choose the two versions")
+        elif o.has_analysis:
+            text = (T("{0} · analysis saved {1} (source: {2})", name, a.get("date"), a.get("source")) if a.get("source")
+                    else T("{0} · analysis saved {1}", name, a.get("date")))  # fmt: skip
+        else:
+            text = T("{0} · not analysed yet", name)
+        self.subtitle.setText(text)
 
     # --- buttons, command, saving
     def refresh(self) -> None:
@@ -1412,23 +1425,47 @@ class AnalysisView(QMainWindow):
         self.log_dlg.log.verticalScrollBar().setValue(self.log_dlg.log.verticalScrollBar().maximum())
 
     def set_language(self, code: str) -> None:
-        """The language: the window is made again with the texts (and the help of the options) in it."""
+        """The language, changed in this same window: its contents are made again with the texts (and the help
+        of the options) of the other language, with the screen frozen meanwhile, so nothing flickers. What is
+        open stays: the videos, the bar (zoom, view, marker), the list, the preview, a job running."""
         if code == i18n.language():
-            return
-        if self.job is not None:  # the window is made again in the other language: not in the middle of a job
-            self.toast(T("a process is already running"), 4000)
-            self.langs.choose(i18n.language())
             return
         self.save()
         self.settings.setValue("lang", code)
         i18n.set_language(code)
-        w = AnalysisView(read_options(code), self.program, self.python)
-        w.setGeometry(self.geometry())
-        if self.isMaximized():
-            w.showMaximized()
-        else:
-            w.show()
-        self.close()
+        self.setUpdatesEnabled(False)
+        try:
+            for dlg in (self.options_dlg, self.advanced_dlg, self.log_dlg):
+                if dlg is not None:
+                    dlg.hide()
+                    dlg.deleteLater()
+            self.options_dlg = self.advanced_dlg = self.log_dlg = None
+            old = Options(read_options(code))  # the same values, the help texts of the other language
+            old.V, old.info, old.has_analysis, old.auto_project = self.opts.V, self.opts.info, self.opts.has_analysis, self.opts.auto_project
+            self.opts = old
+            bar = self.sync.bar
+            keep = (bar.view, bar.mark, bar.playhead, self.review.show_all, self.sync.status.text(), self.sync.status.styleSheet(),
+                    [b.isEnabled() for b in self.sync.jumps])  # fmt: skip
+            page = self.stack.widget(0)
+            self.stack.insertWidget(0, self._build_page())
+            self.stack.removeWidget(page)
+            page.deleteLater()
+            self.stack.setCurrentWidget(self.editor if self.editor is not None else self.stack.widget(0))
+            bar = self.sync.bar
+            bar.view, bar.mark, bar.playhead, self.review.show_all = keep[:4]
+            if self.job is not None:  # (the next line of the program writes it in the new language)
+                self.sync.status.setText(keep[4])
+                self.sync.status.setStyleSheet(keep[5])
+            for b, on in zip(self.sync.jumps, keep[6]):
+                b.setEnabled(on)
+            for side, (info, img) in self.probed.items():
+                self._show_probe(side, info, img)
+            self.update_subtitle()
+            self.review.render()
+            self.redraw()
+            self.refresh()
+        finally:
+            self.setUpdatesEnabled(True)
 
     def toast(self, text: str, ms: int = 2500) -> None:
         self.toast_label.show_text(text, ms)
