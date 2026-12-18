@@ -254,7 +254,7 @@ class Player(QWidget):
         self.pitch_button.setFocusPolicy(Qt.NoFocus)
         self.pitch_button.setCursor(Qt.PointingHandCursor)
         self.pitch_button.setToolTip(self.T("Pitch of the source audio when its speed is changed: on, as the original; off, higher when sped up"))
-        self.pitch_button.setStyleSheet("QPushButton:checked { background:#2b3440; color:#ffffff; border-color:#566070; }")
+        self.pitch_button.setStyleSheet("QPushButton:checked { background:#2f6fd0; color:#ffffff; border-color:#2f6fd0; }")
         self.pitch_button.toggled.connect(lambda c: self.set_keep_pitch(c, emit=True))
         buttons.addWidget(self.pitch_button)
         panel = QFrame()

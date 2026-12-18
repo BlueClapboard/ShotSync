@@ -97,7 +97,7 @@ class EditorLayout:
         self.pitch_btn.setFocusPolicy(Qt.NoFocus)
         self.pitch_btn.setToolTip(T("Pitch of the source audio when its speed is changed: on, as the original; off, higher when sped up"))
         self.pitch_btn.setStyleSheet("QPushButton { padding:4px 10px; min-height:18px; font-size:12.5px; }"
-                                     "QPushButton:checked { background:#2b3440; color:#ffffff; border-color:#566070; }")  # fmt: skip
+                                     "QPushButton:checked { background:#2f6fd0; color:#ffffff; border-color:#2f6fd0; }")  # fmt: skip
         self.pitch_btn.toggled.connect(lambda c: self.set_keep_pitch(c, emit=True))
         bar.addWidget(self.pitch_btn)
         bar.addSpacing(8)
