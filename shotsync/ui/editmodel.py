@@ -67,6 +67,8 @@ class Item:
 
 
 class EditModel:
+    drag_leaves_silence = True  # what a drag leaves without source audio is silence (False: the target audio)
+
     def __init__(self, raw: dict, fps: float, duration: float):
         """``raw``: the "raw" part of the editor's data (data.analysis_model): ratio, frames, segments,
         audio, markers, gap_gains, blanks."""
@@ -675,12 +677,20 @@ class EditModel:
         then the change; what it changed is marked as edited. The editor
         pushes ``base`` on the undo stack when the drag ends with a change (end_drag)."""
         self.restore(base)
+        covered = [(a, b) for a, b, *_r in self.d["audio"]]
         before = [(o, json.dumps(o, sort_keys=True)) for o in self.model["segments"] + self.model["audio"]]
         r = fn(*args)
         for o, j in before:
             if (_has(self.model["segments"], o) or _has(self.model["audio"], o)) and json.dumps(o, sort_keys=True) != j:
                 o["edited"] = True
         self.derive()
+        # what the drag left without source audio is silence, not the target audio (as a gap in an editor)
+        opened = [(max(a, p0), min(b, p1)) for a, b in covered for p0, p1 in self.gaps(self.d["audio"])]
+        opened = [(a, b) for a, b in opened if b - a > 1e-6]
+        if opened and self.drag_leaves_silence:
+            for a, b in opened:
+                self.blank_add(a, b)
+            self.derive()
         return r
 
     def end_drag(self, base: str) -> None:

@@ -109,6 +109,7 @@ def pick(m: EditModel, s):
 
 def run_py(raw, steps):
     m, out = EditModel(raw, FPS, DURATION), []
+    m.drag_leaves_silence = False  # (as the web editor did: the gap left was the target audio)
     for st in steps:
         if st.get("pos") is not None:
             m.pos = st["pos"]
@@ -192,3 +193,19 @@ def test_derived_plan():
     assert m.d["audio"][0][2] == "waveform" and m.d["audio"][3][2] == "unverified"
     assert [g[2] for g in m.d["a1gaps"]].count(True) == 1  # the silent range
     assert any(x["kind"] == "x" and x["user"] for x in m.d["xfades"])  # the changed crossfade
+
+
+def test_a_drag_leaves_silence():
+    """Moving a clip or an edge: what it leaves without source audio is silence, not the target audio; covered
+    again, the silence goes."""
+    m = EditModel(analysis(), FPS, DURATION)
+    base = m.snapshot()
+    m.drag(base, m.edge_to, "source", 0, "end", m.snap_time(8.0), False, False)
+    m.end_drag(base)
+    g = next(x for x in m.d["a1gaps"] if x[0] <= 10.0 < x[1])
+    assert g[2] and g[0] < 8.1 and g[1] == 14.0  # (silent)
+    assert next(x for x in m.d["a1gaps"] if x[0] <= 42.0 < x[1])[2] is False  # (the analysis' gap: target audio)
+    base = m.snapshot()
+    m.drag(base, m.edge_to, "source", 0, "end", m.snap_time(14.0), False, False)
+    m.end_drag(base)
+    assert not any(x[0] <= 10.0 < x[1] for x in m.d["a1gaps"])  # (covered again)
