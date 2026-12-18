@@ -75,7 +75,11 @@ TEXTS_ES = {
     "Previous frame (,)": "Fotograma anterior (,)",
     "Play / pause (space)": "Reproducir / pausa (espacio)",
     "Pitch correction": "Corrección de tono",
-    "Listen to the source audio with or without pitch correction (only here: the export keeps its own option)": "Escuchar el audio del origen con o sin corrección de tono (solo aquí: la exportación mantiene su propia opción)",
+    "Listen to the source audio with or without pitch correction. It only changes here: the editor and the export use the option of the main window": "Escuchar el audio del origen con o sin corrección de tono. Solo cambia aquí: el editor y la exportación usan la opción de la ventana principal",
+    "Without correction: {0} cents": "Sin corrección: {0} cents",
+    "Without correction: {0} cents (not noticeable)": "Sin corrección: {0} cents (inapreciable)",
+    "Same speed: same pitch": "Misma velocidad: mismo tono",
+    "How much the pitch changes without correction in this film (a semitone is 100 cents; under about 5 cents it cannot be heard)": "Cuánto cambia el tono sin corrección en esta película (un semitono son 100 cents; por debajo de unos 5 cents no se oye)",
     "Next frame (.)": "Fotograma siguiente (.)",
     "Forward 10 s (→)": "Adelante 10 s (→)",
     "Forward 1 min (↑)": "Adelante 1 min (↑)",
@@ -204,6 +208,19 @@ class Picture(QWidget):
             p.drawImage((self.width() - img.width()) // 2, (self.height() - img.height()) // 2, img)
 
 
+def pitch_note(d: dict, T, language: str = "en") -> str:
+    """How much the source audio's pitch changes without correction in this film, in cents (100 = a
+    semitone): it is played at the target's speed, so slowed down (e.g. PAL 25 -> 23.976) it sounds lower."""
+    speed = float(d.get("audio_speed") or d.get("speed") or 1.0)
+    if speed <= 0 or abs(speed - 1) < 1e-6:
+        return T("Same speed: same pitch")
+    cents = -1200 * math.log2(speed)
+    text = f"{cents:+.1f}".replace("-", "−")
+    if language == "es":  # (decimal comma)
+        text = text.replace(".", ",")
+    return T("Without correction: {0} cents (not noticeable)" if abs(cents) < 5 else "Without correction: {0} cents").format(text)
+
+
 class Player(QWidget):
     """Picture, Sync lanes and controls. Its position (pos) and whether it is open (running) are read by
     the analysis view for the playhead of the sync bar."""
@@ -252,9 +269,13 @@ class Player(QWidget):
         self.pitch_button.setChecked(bool(keep_pitch))
         self.pitch_button.setFocusPolicy(Qt.NoFocus)
         self.pitch_button.setCursor(Qt.PointingHandCursor)
-        self.pitch_button.setToolTip(self.T("Listen to the source audio with or without pitch correction (only here: the export keeps its own option)"))
+        self.pitch_button.setToolTip(self.T("Listen to the source audio with or without pitch correction. It only changes here: the editor and the export use the option of the main window"))
         self.pitch_button.setStyleSheet("QPushButton:checked { background:#2f6fd0; color:#ffffff; border-color:#2f6fd0; }")
         self.pitch_button.toggled.connect(self.set_keep_pitch)  # (only this player: to compare by ear)
+        self.pitch_info = QLabel(pitch_note(d, self.T, language))
+        self.pitch_info.setObjectName("info")
+        self.pitch_info.setToolTip(self.T("How much the pitch changes without correction in this film (a semitone is 100 cents; under about 5 cents it cannot be heard)"))
+        buttons.addWidget(self.pitch_info)
         buttons.addWidget(self.pitch_button)
         panel = QFrame()
         panel.setObjectName("panel")
