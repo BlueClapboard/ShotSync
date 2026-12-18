@@ -40,11 +40,11 @@ from .widgets import FlowLayout, Segmented, Toast, svg_icon
 
 # the controls of the selection (#ed-tools: small buttons, labels in grey)
 TOOLS_STYLE = f"""
-QWidget#tools QPushButton {{ padding:3px 9px; font-size:12px; min-height:0; }}
+QWidget#tools QPushButton {{ padding:3px 9px; font-size:12px; min-height:17px; }}
 QWidget#tools QPushButton:checked {{ background:{theme.ACCENT}; border-color:{theme.ACCENT}; color:#ffffff; }}
 QWidget#tools QLabel {{ font-size:12px; color:#c9ced6; }}
 QWidget#tools QLabel[muted="true"] {{ color:{theme.MUTED}; }}
-QWidget#tools QLineEdit {{ padding:3px 6px; font-size:12px; min-height:0; }}
+QWidget#tools QLineEdit {{ padding:3px 6px; font-size:12px; min-height:24px; }}
 """
 SWATCH = {"ok": theme.OK, "srcaudio": theme.SOURCE_AUDIO, "targetaudio": theme.TARGET_AUDIO, "unverified": theme.UNVERIFIED,
           "diff": theme.DIFF, "edited": theme.SOURCE_AUDIO, "image": theme.IMAGE}  # fmt: skip
@@ -109,7 +109,7 @@ class Meters(QWidget):
 
     def _resize(self) -> None:
         n = len(self.names)
-        self.setFixedSize(n * (self.W + self.GAP) + self.SCALE if n else 0, max(1, self.tl.height()))
+        self.setFixedSize(n * (self.W + self.GAP) + self.SCALE if n else 0, self.tl.rows()["height"])
 
     def update_levels(self, levels, names) -> None:
         now = time.monotonic()
@@ -126,7 +126,7 @@ class Meters(QWidget):
                 self.hold[k], self.hold_t[k] = v, now
             if levels and levels[k] >= -0.1:
                 self.clip[k] = True
-        if self.height() != self.tl.height() or self.width() != (len(self.names) * (self.W + self.GAP) + self.SCALE if self.names else 0):
+        if self.width() != (len(self.names) * (self.W + self.GAP) + self.SCALE if self.names else 0):
             self._resize()
         self.update()
 
@@ -176,8 +176,8 @@ class Viewer(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.player = None
-        self.setStyleSheet("background:#0e0f12;")
-        self.setMinimumHeight(200)
+        self.setStyleSheet("background:#0c0e12;")
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)  # (it fills the stage; it never pushes the layout)
 
     def set_player(self, player) -> None:
         if self.player is not None:
@@ -318,7 +318,7 @@ class EditorScreen(QWidget):
         self.undo_btn, self.redo_btn = QPushButton("↶"), QPushButton("↷")
         for b, tip, key in ((self.undo_btn, "Undo (Ctrl+Z)", "undo"), (self.redo_btn, "Redo (Ctrl+Y)", "redo")):
             b.setFocusPolicy(Qt.NoFocus)
-            b.setStyleSheet("padding:4px 10px; font-size:15px;")
+            b.setStyleSheet("padding:4px 10px; font-size:15px; min-height:22px;")
             b.setToolTip(T(tip))
             b.clicked.connect(lambda _c=False, k=key: self._key_edit(k))
             bar.addWidget(b)
@@ -388,7 +388,7 @@ class EditorScreen(QWidget):
             b.setIcon(svg_icon(svg, size, "#cfcfcf", "#ffffff"))
             b.setIconSize(QSize(size, size))
             b.setToolTip(T(tip))
-            b.setStyleSheet("QPushButton { background:#262626; border:1px solid #333333; border-radius:5px; padding:0; }"
+            b.setStyleSheet("QPushButton { background:#262626; border:1px solid #333333; border-radius:5px; padding:0; min-height:26px; min-width:28px; }"
                             "QPushButton:hover:!checked { background:#2e2e2e; }"
                             "QPushButton:checked { background:#2d8ceb; border-color:#2d8ceb; }")  # fmt: skip
             b.clicked.connect(lambda _c=False, t=tool: (self.timeline.set_tool(t), self.timeline.setFocus()))
@@ -428,7 +428,7 @@ class EditorScreen(QWidget):
         self.snap_btn.setIcon(svg_icon(icons.SNAP, 14, "#8a8a8a", "#2d8ceb"))
         self.snap_btn.setIconSize(QSize(14, 14))
         self.snap_btn.setToolTip(T(icons.SNAP_TIP))
-        self.snap_btn.setStyleSheet("QPushButton { background:transparent; border:1px solid #444444; border-radius:4px; padding:0; min-height:0; }"
+        self.snap_btn.setStyleSheet("QPushButton { background:transparent; border:1px solid #444444; border-radius:4px; padding:0; min-height:20px; min-width:24px; }"
                                     "QPushButton:checked { border-color:#2d8ceb; }")  # fmt: skip
         self.snap_btn.clicked.connect(self._toggle_snap)
         cl.addWidget(self.snap_btn)
@@ -909,7 +909,7 @@ class EditorScreen(QWidget):
                 sw.setFixedSize(18, 18)
                 sw.setFocusPolicy(Qt.NoFocus)
                 chosen = (s.obj.get("color") or theme.MARKER_COLORS[0]) == col
-                sw.setStyleSheet(f"QPushButton {{ background:{col}; border:2px solid {'#ffffff' if chosen else 'transparent'}; border-radius:9px; padding:0; }}")
+                sw.setStyleSheet(f"QPushButton {{ background:{col}; border:2px solid {'#ffffff' if chosen else 'transparent'}; border-radius:9px; padding:0; min-height:14px; min-width:14px; }}")
                 sw.setToolTip(T("Colour"))
                 sw.clicked.connect(lambda _c=False, c=col: (self._done(m.do(lambda: s.obj.__setitem__("color", c))), self._tools()))
                 add(sw)

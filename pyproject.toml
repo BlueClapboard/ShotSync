@@ -25,7 +25,7 @@ version = { attr = "shotsync.__version__" }
 include = ["shotsync*"]
 
 [tool.setuptools.package-data]
-shotsync = ["locale/*.json", "ui/*.ico", "ui/*.png"]
+shotsync = ["locale/*.json", "ui/*.ico", "ui/*.png", "ui/*.svg"]
 
 [tool.black]
 line-length = 110

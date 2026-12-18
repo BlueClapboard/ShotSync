@@ -3,6 +3,8 @@ in one place, as a palette of named colours and a Qt style sheet for the whole w
 
 from __future__ import annotations
 
+from pathlib import Path
+
 # the colours of the page (style.css :root)
 BG = "#15171b"
 PANEL = "#1c1f25"
@@ -56,23 +58,37 @@ TRACKS = (("sync", "Sync", 24), ("picture", "Source", 44), ("frames", "Target", 
 FONT_FAMILIES = '"Inter", "Segoe UI", "Helvetica Neue", "Ubuntu", sans-serif'
 FONT_SIZE = 13
 
+_HERE = Path(__file__).resolve().parent.as_posix()  # (the chevron of the lists and the tick of the boxes)
+
+# (button: padding 6px 12px, line-height 1.45 → 19 px of text; disabled: opacity .45, done with the colours)
 STYLE = f"""
 * {{ font-family: {FONT_FAMILIES}; font-size: {FONT_SIZE}px; color: {TEXT}; }}
 QMainWindow, QDialog, QWidget#page {{ background: {BG}; }}
 QFrame#panel {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 10px; }}
 QLabel[muted="true"] {{ color: {MUTED}; }}
 QLabel[heading="true"] {{ font-size: 15px; font-weight: 600; }}
-QPushButton {{ background: {PANEL2}; border: 1px solid {BORDER_CONTROL}; border-radius: 8px; padding: 6px 12px; }}
+QPushButton {{ background: {PANEL2}; border: 1px solid {BORDER_CONTROL}; border-radius: 8px; padding: 6px 12px; min-height: 19px; }}
 QPushButton:hover {{ border-color: {BORDER_HOVER}; }}
-QPushButton:disabled {{ color: #6b7280; }}
+QPushButton:disabled {{ background: rgba(35, 40, 49, 115); border-color: rgba(54, 60, 71, 115); color: rgba(230, 232, 236, 115); }}
 QPushButton[primary="true"] {{ background: {ACCENT}; border-color: {ACCENT}; color: #ffffff; font-weight: 600; }}
+QPushButton[primary="true"]:disabled {{ background: rgba(47, 111, 208, 115); border-color: rgba(47, 111, 208, 0); color: rgba(255, 255, 255, 115); }}
 QPushButton[danger="true"] {{ background: {DANGER}; border-color: #8a3a3a; }}
+QPushButton[danger="true"]:disabled {{ background: rgba(110, 43, 43, 115); border-color: rgba(138, 58, 58, 115); color: rgba(230, 232, 236, 115); }}
 QPushButton:checked {{ background: #2b3440; color: #ffffff; }}
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{ background: {PANEL2}; border: 1px solid {BORDER_CONTROL};
     border-radius: 8px; padding: 5px 8px; min-height: 20px; selection-background-color: {ACCENT}; }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {BORDER_HOVER}; }}
-QComboBox QAbstractItemView {{ background: {PANEL2}; border: 1px solid {BORDER_CONTROL}; selection-background-color: #2b3440; }}
+QLineEdit::placeholder {{ color: #7d8492; }}
+QComboBox {{ padding-right: 26px; }}
+QComboBox::drop-down {{ border: 0; width: 24px; subcontrol-origin: padding; subcontrol-position: center right; }}
+QComboBox::down-arrow {{ image: url({_HERE}/chevron.svg); width: 12px; height: 12px; }}
+QComboBox QAbstractItemView {{ background: {PANEL2}; border: 1px solid {BORDER_CONTROL}; selection-background-color: #2b3440; outline: 0; }}
 QCheckBox, QRadioButton {{ spacing: 8px; }}
+QCheckBox:disabled {{ color: #7d8492; }}
+QCheckBox::indicator {{ width: 13px; height: 13px; border: 1px solid #858b95; border-radius: 3px; background: #2a2e35; }}
+QCheckBox::indicator:hover {{ border-color: #b4bac4; }}
+QCheckBox::indicator:checked {{ background: #4c8ee8; border-color: #4c8ee8; image: url({_HERE}/check.svg); }}
+QCheckBox::indicator:disabled {{ border-color: #4a4f58; background: #23262c; }}
 QMenu {{ background: #262626; border: 1px solid #3a3a3a; padding: 4px 0; }}
 QMenu::item {{ padding: 6px 28px 6px 14px; }}
 QMenu::item:selected {{ background: #2d8ceb; color: #ffffff; }}
@@ -81,7 +97,7 @@ QMenu::separator {{ height: 1px; background: #3a3a3a; margin: 4px 0; }}
 QToolTip {{ background: #262626; color: {TEXT}; border: 1px solid #3a3a3a; padding: 4px 6px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}
-QScrollBar::handle {{ background: {BORDER_CONTROL}; border-radius: 4px; min-height: 24px; min-width: 24px; }}
+QScrollBar::handle {{ background: {BORDER_CONTROL}; border: 2px solid transparent; border-radius: 5px; min-height: 24px; min-width: 24px; }}
 QScrollBar::handle:hover {{ background: {BORDER_HOVER}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}

@@ -282,7 +282,7 @@ class SyncBar(QWidget):
         return None
 
 
-SMALL = "padding:2px 9px; font-size:12px; min-height:0;"  # (.zoom button, .player button: 2px 9px, 12px)
+SMALL = "padding:2px 9px; font-size:12px; min-height:18px;"  # (.zoom button, .player button: 2px 9px, 12px)
 
 
 def legend_item(sw: str, text: str) -> QWidget:
@@ -361,7 +361,7 @@ class SyncPanel(QFrame):
         player = QHBoxLayout()  # (.player)
         player.setSpacing(4)
         self.play = QPushButton("▶ " + T("Preview"))
-        self.play.setStyleSheet(f"QPushButton {{ background:{theme.ACCENT}; border-color:{theme.ACCENT}; color:#ffffff; font-weight:600; padding:2px 12px; font-size:12px; min-height:0; }}"
+        self.play.setStyleSheet(f"QPushButton {{ background:{theme.ACCENT}; border-color:{theme.ACCENT}; color:#ffffff; font-weight:600; padding:2px 9px; font-size:12px; min-height:18px; }}"
                                 f"QPushButton:disabled {{ background:#26344a; border-color:#26344a; color:#7d8696; }}")  # fmt: skip
         self.play.setToolTip(T("Plays the synced film in the preview window from the original files (nothing is generated), from the marker. Click on the bar to place the marker."))
         player.addWidget(self.play)
@@ -438,7 +438,7 @@ class ReviewRow(QFrame):
         lay.addWidget(chip)
         for text, fn in ((T("See"), lambda: panel.v.show_frames((x["a"] + x["b"]) / 2)), (T("Listen"), lambda: panel.v.listen(x["a"]))):
             b = QPushButton(text)
-            b.setStyleSheet("padding:4px 10px; font-size:12px;")
+            b.setStyleSheet("padding:4px 10px; font-size:12px; min-height:17px;")
             b.clicked.connect(fn)
             lay.addWidget(b)
         if validated:  # (.review-row.validated: opacity .6)

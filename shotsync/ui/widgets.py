@@ -74,9 +74,13 @@ class FlowLayout(QLayout):
         s = QSize()
         for it in self.items:
             s = s.expandedTo(it.minimumSize())
-        return s
+        m = self.contentsMargins()
+        return s + QSize(m.left() + m.right(), m.top() + m.bottom())
 
     def _place(self, rect, apply: bool) -> int:
+        m = self.contentsMargins()
+        outer = rect
+        rect = QRect(rect.x() + m.left(), rect.y() + m.top(), max(0, rect.width() - m.left() - m.right()), rect.height())
         lines, line, x = [], [], rect.x()
         for it in self.items:
             if it.isEmpty():
@@ -99,20 +103,20 @@ class FlowLayout(QLayout):
                     it.setGeometry(QRect(QPoint(x, y + (hmax - hint.height()) // 2), hint))
                 x += hint.width() + self.h
             y += hmax + self.v
-        return y - self.v - rect.y() if lines else 0
+        return (y - self.v - outer.y() if lines else m.top()) + m.bottom()
 
 
 SEG_STYLE = """
 QFrame#seg { border:1px solid %(border)s; border-radius:%(radius)s; background:transparent; }
-QFrame#seg QPushButton { border:0; border-radius:0; background:transparent; color:%(fg)s; padding:%(pad)s; font-size:%(size)s; min-height:0; }
+QFrame#seg QPushButton { border:0; border-radius:0; background:transparent; color:%(fg)s; padding:%(pad)s; font-size:%(size)s; min-height:%(lh)s; }
 QFrame#seg QPushButton[mid="true"] { border-left:%(sep)s; }
 QFrame#seg QPushButton:hover:!checked { color:%(text)s; }
 QFrame#seg QPushButton:checked { background:%(sel)s; color:#ffffff; }
 """
 SEG_KINDS = {  # (.seg of the editor; #language; .view-mode of the sync bar)
-    "seg": {"border": "#363c47", "radius": "8px", "fg": theme.MUTED, "pad": "5px 12px", "size": "12.5px", "sep": "1px solid #363c47", "sel": theme.ACCENT},
-    "lang": {"border": "#363c47", "radius": "8px", "fg": theme.MUTED, "pad": "7px 10px", "size": "12px; font-weight:700", "sep": "0", "sel": "#2b3440"},
-    "view": {"border": theme.BORDER, "radius": "6px", "fg": theme.TEXT, "pad": "2px 10px", "size": "12px", "sep": "0", "sel": theme.ACCENT},
+    "seg": {"border": "#363c47", "radius": "8px", "fg": theme.MUTED, "pad": "5px 12px", "size": "12.5px", "sep": "1px solid #363c47", "sel": theme.ACCENT, "lh": "18px"},
+    "lang": {"border": "#363c47", "radius": "8px", "fg": theme.MUTED, "pad": "7px 10px", "size": "12px; font-weight:700", "sep": "0", "sel": "#2b3440", "lh": "17px"},
+    "view": {"border": theme.BORDER, "radius": "6px", "fg": theme.TEXT, "pad": "2px 10px", "size": "12px", "sep": "0", "sel": theme.ACCENT, "lh": "18px"},
 }
 
 
@@ -158,7 +162,7 @@ class IconButton(QPushButton):
         self.setIconSize(QSize(icon, icon))
         self.setToolTip(tip)
         self.setAccessibleName(tip)
-        self.setStyleSheet("padding:0;")
+        self.setStyleSheet(f"padding:0; min-height:{size - 2}px; min-width:{size - 2}px;")
         self.dot_color, self.dot = dot_color, False
 
     def set_dot(self, on: bool) -> None:
@@ -222,7 +226,7 @@ class Overlay(QWidget):
         head.addStretch(1)
         close = QPushButton("✕")
         close.setFixedSize(36, 36)
-        close.setStyleSheet("padding:0;")
+        close.setStyleSheet("padding:0; min-height:34px; min-width:34px;")
         close.setFocusPolicy(Qt.NoFocus)
         close.clicked.connect(self.close_overlay)
         head.addWidget(close)

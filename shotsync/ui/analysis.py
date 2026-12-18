@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QImage, QPixmap
+from PySide6.QtGui import QGuiApplication, QImage, QPixmap, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -114,12 +114,20 @@ def read_options(language: str) -> list:
         sys.modules.update(keep)
 
 
-def combo() -> QComboBox:
-    """A choice that never widens the window: a long entry is cut in the box (the list shows it whole)."""
-    box = QComboBox()
-    box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-    box.setMinimumContentsLength(8)
-    box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+class Choice(QComboBox):
+    """A list as the page's <select>: as wide as its longest entry when there is room, narrower (cut) when not,
+    so it never widens the window."""
+
+    def minimumSizeHint(self):
+        h = super().minimumSizeHint()
+        h.setWidth(60)
+        return h
+
+
+def combo(full: bool = False) -> QComboBox:
+    box = Choice()
+    box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+    box.setSizePolicy(QSizePolicy.Expanding if full else QSizePolicy.Preferred, QSizePolicy.Fixed)
     return box
 
 
@@ -177,7 +185,8 @@ class OptionRow(QWidget):
             line.addStretch(1)
         elif c == "value":
             if d in TRACKS:
-                line.addWidget(self._tracks(val), 1)
+                line.addWidget(self._tracks(val))  # (as wide as its entries, as the page's <select>)
+                line.addStretch(1)
             elif o.get("choices"):
                 line.addWidget(self._combo(val), 1)
             else:
@@ -224,7 +233,7 @@ class OptionRow(QWidget):
     # --- controls
     def _combo(self, val) -> QComboBox:
         d, o = self.d, self.view.opts.opts[self.d]
-        box = combo()
+        box = combo(full=True)
         names = CHOICE_NAMES.get(d, {})
         for x in o["choices"]:
             box.addItem(T(names.get(x, x)), x)
@@ -391,14 +400,15 @@ class ExportCard(QFrame):
         texts = QVBoxLayout()
         texts.setSpacing(2)
         self.title = QLabel(T(e["title"]))
-        self.title.setStyleSheet("font-size:14px; font-weight:600;")
+        self.title.setStyleSheet("font-size:14px; font-weight:600; min-height:20px;")
         self.title.setWordWrap(True)
+        self.title.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.sum = muted("", "sum")
         texts.addWidget(self.title)
         texts.addWidget(self.sum)
         lay.addLayout(texts, 1)
         more = QPushButton(T("Options"))
-        more.setStyleSheet("font-size:12px; padding:3px 8px; min-height:0;")
+        more.setStyleSheet("font-size:12px; padding:3px 8px; min-height:17px;")
         more.clicked.connect(lambda: view.options_window(self.d))
         lay.addWidget(more, 0, Qt.AlignTop)
         self.update_card()
@@ -437,6 +447,8 @@ class RowsOverlay(Overlay):
         self.body.setContentsMargins(22, 6 if not drawer else 8, 22, 10 if not drawer else 22)
         self.body.setHorizontalSpacing(28)
         self.body.setVerticalSpacing(0)
+        for c in range(columns):  # (two columns of the same width)
+            self.body.setColumnStretch(c, 1)
         self.scroll.setWidget(self.inner)
         self.lay.addWidget(self.scroll, 1)
         self.rows = []
@@ -503,7 +515,7 @@ class OptionsDialog(RowsOverlay):
         fl.addStretch(1)
         done = QPushButton(T("Done"))
         done.setProperty("primary", True)
-        done.setMinimumSize(120, 38)
+        done.setStyleSheet("min-width:96px; min-height:24px;")
         done.clicked.connect(self.close_overlay)
         fl.addWidget(done)
         self.lay.addWidget(foot)
@@ -593,9 +605,12 @@ class LogDialog(Overlay):
         body = QVBoxLayout()
         body.setContentsMargins(22, 0, 22, 20)
         body.setSpacing(8)
-        self.cmd = QPlainTextEdit()
+        self.cmd = QPlainTextEdit()  # (#cmd: as high as the command)
         self.cmd.setReadOnly(True)
-        self.cmd.setFixedHeight(76)
+        self.cmd.setStyleSheet(f"QPlainTextEdit {{ background:#101215; border:1px solid {theme.BORDER}; border-radius:6px; padding:5px 7px;"
+                               " font-family:Consolas, monospace; font-size:12px; }")  # fmt: skip
+        self.cmd.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.cmd.setWordWrapMode(QTextOption.WrapAnywhere)  # (word-break:break-all)
         body.addWidget(self.cmd)
         acts = QHBoxLayout()
         acts.setSpacing(8)
@@ -609,8 +624,9 @@ class LogDialog(Overlay):
         reset.clicked.connect(view.reset_all)
         acts.addWidget(reset)
         body.addLayout(acts)
-        self.log = QPlainTextEdit()
+        self.log = QPlainTextEdit()  # (#log)
         self.log.setReadOnly(True)
+        self.log.setStyleSheet("QPlainTextEdit { background:#101215; border:0; border-radius:6px; padding:6px; font-family:Consolas, monospace; font-size:12px; }")
         body.addWidget(self.log, 1)
         self.lay.addLayout(body, 1)
 
@@ -619,6 +635,38 @@ class LogDialog(Overlay):
         r = self.rect()
         w, h = min(self.panel_w, r.width() - 48), min(int(r.height() * 0.8), r.height() - 48)
         self.panel.setGeometry((r.width() - w) // 2, (r.height() - h) // 2, w, h)
+        self.fit_cmd()
+
+    def set_command(self, text: str) -> None:
+        if self.cmd.toPlainText() != text:
+            self.cmd.setPlainText(text)
+        self.fit_cmd()
+
+    def fit_cmd(self) -> None:
+        """As high as the whole command (the web box grew with its text)."""
+        self.cmd.ensurePolished()
+        doc = self.cmd.document()
+        fm = self.cmd.fontMetrics()
+        # the text width: the box width (panel - margins) - border - padding - document margins
+        width = self.panel.width() - 44 - 2 - 14 - 2 * doc.documentMargin()
+        lines = 0
+        opt = QTextOption()
+        opt.setWrapMode(QTextOption.WrapAnywhere)
+        for text in self.cmd.toPlainText().split("\n"):
+            layout = QTextLayout(text, self.cmd.font())
+            layout.setTextOption(opt)
+            layout.beginLayout()
+            n = 0
+            while True:
+                line = layout.createLine()
+                if not line.isValid():
+                    break
+                line.setLineWidth(max(50, width))
+                n += 1
+            layout.endLayout()
+            lines += max(1, n)
+        h = lines * fm.lineSpacing() + 2 * doc.documentMargin() + 12
+        self.cmd.setFixedHeight(int(min(self.panel.height() * 0.45, max(34, h))))
 
     def copy(self) -> None:
         QGuiApplication.clipboard().setText(self.cmd.toPlainText())
@@ -757,11 +805,11 @@ class AnalysisView(QMainWindow):
         fl.addStretch(1)
         result, loop = [False], QEventLoop()
         no = QPushButton(T("Cancel"))
-        no.setMinimumSize(120, 38)
+        no.setStyleSheet("min-width:96px; min-height:24px;")
         no.clicked.connect(dlg.close_overlay)
         yes = QPushButton(ok)
         yes.setProperty("primary", True)
-        yes.setMinimumSize(120, 38)
+        yes.setStyleSheet("min-width:96px; min-height:24px;")
         yes.clicked.connect(lambda: (result.__setitem__(0, True), dlg.close_overlay()))
         fl.addWidget(no)
         fl.addWidget(yes)
@@ -854,11 +902,12 @@ class AnalysisView(QMainWindow):
         lay.setSpacing(12)
         head = QLabel(T("Export"))
         head.setProperty("heading", True)
+        head.setStyleSheet("min-height:22px;")  # (line-height 1.45 of the page)
         lay.addWidget(head)
         pitch = QVBoxLayout()  # (#pitch-row)
         pitch.setSpacing(4)
         lab = QLabel(T("Pitch of the source audio"))
-        lab.setStyleSheet("color:#c9ced6; font-size:12px;")
+        lab.setStyleSheet("color:#c9ced6; font-size:12px; min-height:17px;")
         pitch.addWidget(lab)
         self.pitch = OptionRow(self, "pitch", card=True) if "pitch" in self.opts.opts else QWidget()
         pitch.addWidget(self.pitch)
@@ -871,8 +920,8 @@ class AnalysisView(QMainWindow):
         def pair(a, b):
             row = QHBoxLayout()
             row.setSpacing(10)
-            for w in (a, b):
-                w.setMinimumHeight(38)
+            for w in (a, b):  # (.run-buttons button: 38 px high; min-height in the sheet = the text part)
+                w.setStyleSheet("min-height:24px;")
                 row.addWidget(w)
             lay.addLayout(row)
 
@@ -885,14 +934,12 @@ class AnalysisView(QMainWindow):
         pair(self.cancel_btn, self.analyse_btn)
         self.edit_btn = QPushButton(T("Edit"))
         self.edit_btn.setToolTip(T("Opens the editor: the analysis on a timeline down to single frames, with the source and target frames side by side"))
-        self.edit_btn.setMinimumHeight(38)
-        self.edit_btn.setStyleSheet("font-size:14px;")
+        self.edit_btn.setStyleSheet("font-size:14px; min-height:24px;")
         self.edit_btn.clicked.connect(self.open_editor)
         lay.addWidget(self.edit_btn)
         self.export_btn = QPushButton()
         self.export_btn.setProperty("primary", True)
-        self.export_btn.setMinimumHeight(48)
-        self.export_btn.setStyleSheet("font-size:15px;")
+        self.export_btn.setStyleSheet("font-size:15px; min-height:34px;")
         self.export_btn.clicked.connect(lambda: self.launch("export"))
         lay.addWidget(self.export_btn)
         return side
@@ -1065,8 +1112,11 @@ class AnalysisView(QMainWindow):
             self.opts.info[side] = info
             v = info.get("video") or {}
             n_a, n_s = len(info.get("audio") or []), info.get("subs", 0)
-            text = (f"<b>{v.get('codec') or '?'}</b> · {v.get('width') or '?'}×{v.get('height') or '?'} · {v.get('fps') or '?'} fps · "
-                    f"{tc_plain(info.get('duration') or 0)} · {T('1 audio' if n_a == 1 else '{0} audio tracks', n_a)} · "
+            fps = v.get("fps")
+            fps = (int(fps) if isinstance(fps, float) and fps.is_integer() else fps) or "?"  # (as the page wrote it: 24, 23.976)
+            dur = tc_plain(info.get("duration") or 0)  # (the page read the videos before the analysis: h:mm:ss)
+            text = (f"<b>{v.get('codec') or '?'}</b> · {v.get('width') or '?'}×{v.get('height') or '?'} · {fps} fps · "
+                    f"{dur} · {T('1 audio' if n_a == 1 else '{0} audio tracks', n_a)} · "
                     f"{T('1 subtitle' if n_s == 1 else '{0} subtitles', n_s)}")  # fmt: skip
             card.info.setStyleSheet("")
             card.info.setText(text)
@@ -1206,7 +1256,7 @@ class AnalysisView(QMainWindow):
         self.log_btn.set_dot(bool(self.errors))
         self.adv_btn.set_dot(o.advanced_changed())
         if self.log_dlg is not None:
-            self.log_dlg.cmd.setPlainText(self.command)
+            self.log_dlg.set_command(self.command)
             self.log_dlg.errors.setText(self.errors)
         self.save_timer.start()
         self.send_performance()
@@ -1418,7 +1468,7 @@ class AnalysisView(QMainWindow):
     def open_log(self) -> None:
         if self.log_dlg is None:
             self.log_dlg = LogDialog(self)
-        self.log_dlg.cmd.setPlainText(self.command)
+        self.log_dlg.set_command(self.command)
         self.log_dlg.errors.setText(self.errors)
         self.log_dlg.log.setPlainText("\n".join(self.lines))
         self.log_dlg.open()

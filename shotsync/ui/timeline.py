@@ -150,7 +150,7 @@ class Timeline(QWidget):
         self.in_p = self.out_p = None  # the in and out points (I / O)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setMinimumHeight(self.rows()["height"])
+        self.setFixedHeight(self.rows()["height"])  # (the canvas is as high as its tracks: the pictures get the rest)
         self.font_small = QFont()
         self.font_small.setPixelSize(10)
         self.font_label = QFont()
