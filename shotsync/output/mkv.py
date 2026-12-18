@@ -14,13 +14,12 @@ from ..utils import list_tracks, progress_bar
 from ..video.reader import Video
 
 
-def find_mkvmerge(given=None):
-    """mkvmerge from the PATH, the one given with --mkvmerge or the one in the usual Windows install
-    location."""
+def find_mkvmerge():
+    """mkvmerge: the one carried by the program (its 'tools' folder is put first in the PATH, see
+    shotsync/__init__.py), the one in the PATH or the one in the usual install location."""
     import shutil
 
-    candidates = [given] if given else []
-    candidates += [
+    candidates = [
         shutil.which("mkvmerge"),
         r"C:\Program Files\MKVToolNix\mkvmerge.exe",
         r"C:\Program Files (x86)\MKVToolNix\mkvmerge.exe",
@@ -36,11 +35,11 @@ def create_mkv(out: Path, target: Video, audio: Path, args: argparse.Namespace, 
     """Final MKV with mkvmerge: everything from the target (video, audio, subtitles, chapters, fonts, tags)
     + the synchronised audio + the synchronised subtitles, with language, title and forced flag copied
     from the source."""
-    mkvmerge = find_mkvmerge(args.mkvmerge)
+    mkvmerge = find_mkvmerge()
     if not mkvmerge:
         raise ShotSyncError(
             _t(
-                'mkvmerge not found. Install MKVToolNix (https://mkvtoolnix.download) or give its path with --mkvmerge "C:\\...\\mkvmerge.exe". The synchronised audio and subtitles have already been saved.'
+                'mkvmerge not found. Install MKVToolNix (https://mkvtoolnix.download). The synchronised audio and subtitles have already been saved.'
             )
         )
     info = json.loads(

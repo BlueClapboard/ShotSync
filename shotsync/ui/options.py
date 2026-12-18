@@ -11,7 +11,7 @@ import re
 from .i18n import T
 
 # --- where each option is shown
-EXPORTS = [{'d': 'mkv', 'title': 'Synced MKV', 'opts': ['mkv', 'mkv_subs', 'codec_mkv', 'bitrate_mkv', 'bits_mkv', 'mkvmerge']},
+EXPORTS = [{'d': 'mkv', 'title': 'Synced MKV', 'opts': ['mkv', 'mkv_subs', 'codec_mkv', 'bitrate_mkv', 'bits_mkv']},
  {'d': 'audio', 'title': 'Synced audio', 'opts': ['audio', 'codec', 'bitrate', 'bits']},
  {'d': 'subs_output', 'title': 'Synced subtitles', 'opts': ['subs_output', 'srt_subs']},
  {'d': 'project',
@@ -69,7 +69,6 @@ LABELS = {'hw_decode': 'Hardware decoding',
  'bitrate_mkv': 'Audio bitrate',
  'bits_mkv': 'Bit depth',
  'bits': 'Bit depth',
- 'mkvmerge': 'mkvmerge path',
  'mkv_subs': 'Subtitles to include',
  'srt_subs': 'Subtitles to export',
  'subs': 'Sync the source embedded subtitles',
@@ -146,7 +145,6 @@ DIALOGS = {'source': 'video',
  'audio': 'save:.wav',
  'project': 'folder',
  'subs_output': 'folder',
- 'mkvmerge': 'exe',
  'sub': 'sub',
  'target_sub': 'sub'}
 NAME_HINTS = {'analysis': 'empty = the one of this pair of videos (<target>.shotsync\\analysis.<id>.json)',

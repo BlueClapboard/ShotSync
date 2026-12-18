@@ -363,7 +363,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=_t("only analyse and show the report, without generating audio, subtitles or MKV"),
     )
-    p.add_argument("--mkvmerge", help=_t("path to mkvmerge if it is not in the PATH"))
     p.add_argument(
         "--hw-decode",
         choices=["auto", "off"],

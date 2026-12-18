@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 import threading
 from pathlib import Path
 
@@ -255,8 +254,7 @@ class WindowOptions:
         else:
             filters = {"video": (T("Choose video"), f"{T('Video')} ({VIDEO_PATTERNS})"),
                        "sub": (T("Choose subtitles"), f"{T('Subtitles')} ({SUBTITLE_PATTERNS})"),
-                       "analysis": (T("Choose a saved analysis"), f"{T('Saved analysis')} (*.json)"),
-                       "exe": (T("Choose program"), f"{T('Program')} (*.exe)" if sys.platform == "win32" else "")}  # fmt: skip
+                       "analysis": (T("Choose a saved analysis"), f"{T('Saved analysis')} (*.json)")}  # fmt: skip
             title, flt = filters.get(kind, (T("Choose file"), ""))
             path, _ = QFileDialog.getOpenFileName(self, title, start, (flt + ";;" if flt else "") + f"{T('All files')} (*)")
         if not path:

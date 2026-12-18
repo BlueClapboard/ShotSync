@@ -31,8 +31,6 @@ TEXTS_ES = {
     "Choose subtitles": "Elegir subtítulos",
     "Saved analysis": "Análisis guardado",
     "Choose a saved analysis": "Elegir un análisis guardado",
-    "Program": "Programa",
-    "Choose program": "Elegir programa",
     "Choose file": "Elegir fichero",
     "Video": "Vídeo",
     "Choose video": "Elegir vídeo",
