@@ -356,6 +356,10 @@ class EditorPlayer(Player):
         self.setFocusPolicy(Qt.NoFocus)
         self.paused = True
         self.still_req = 0
+        self.still_shown = 0  # the last request whose frame is on screen
+        self.still_want = None  # (request, time) waiting for the worker: only the latest is kept
+        self.still_busy = False
+        self.still_lock = threading.Lock()
         self._still.connect(self._show_still, Qt.QueuedConnection)
         self.src_fps = float(d["source"]["fps"])
         self.ratio = float(d.get("ratio", 1.0))
@@ -516,14 +520,33 @@ class EditorPlayer(Player):
             self.picture.src_off = not inside
             self.picture.update()
 
-    # --- paused: the exact frames of both videos (read apart, the last one asked wins)
+    # --- paused: the exact frames of both videos. One worker reads them, one at a time, always the latest
+    # time asked: dragging the playhead never piles up ffmpeg processes, and every frame read is shown.
 
     def show_still(self, t: float) -> None:
         self._still_async(t)
 
     def _still_async(self, t: float) -> None:
-        self.still_req += 1
-        threading.Thread(target=self._grab_still, args=(self.still_req, t), daemon=True).start()
+        with self.still_lock:
+            self.still_req += 1
+            self.still_want = (self.still_req, t)
+            if self.still_busy:
+                return
+            self.still_busy = True
+        threading.Thread(target=self._still_worker, daemon=True).start()
+
+    def _still_worker(self) -> None:
+        while True:
+            with self.still_lock:
+                if self.still_want is None:
+                    self.still_busy = False
+                    return
+                req, t = self.still_want
+                self.still_want = None
+            try:
+                self._grab_still(req, t)
+            except Exception:  # (a frame that cannot be read: the next one is still read)
+                pass
 
     def _grab_still(self, req: int, t: float) -> None:
         w, h = self._frame_size()
@@ -533,7 +556,7 @@ class EditorPlayer(Player):
                             "-f", "rawvideo", "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         tgt = QImage(r.stdout[: w * h * 3], w, h, w * 3, QImage.Format_RGB888).copy() if len(r.stdout) >= w * h * 3 else None
         src = None
-        if self.src_filter is not None and req == self.still_req:
+        if self.src_filter is not None:
             a = int(round(source_frame(self.d, n / self.fps)[0]))
             fw, fh = self.src_size
             if a >= 0:
@@ -550,8 +573,9 @@ class EditorPlayer(Player):
             pass
 
     def _show_still(self, req: int, tgt, src) -> None:
-        if req != self.still_req:
+        if req <= self.still_shown or not self.paused:  # (an older frame, or playing again meanwhile)
             return
+        self.still_shown = req
         if tgt is not None:
             self.picture.show_frame(tgt)
         r, inside = getattr(self, "_still_inside", (None, True))
