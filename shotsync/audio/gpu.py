@@ -84,7 +84,7 @@ def _host(a, xp):
 def measure_windows_batched(x_src, x_dst, jobs, long: int, max_lag: int, sr: int, xp=None, batch: int = 256, show=None):
     """measure._measure_one of every job (p, candidates), in batches of window pairs on `xp`."""
     xp = xp or np
-    pairs = []  # (job number, j, d, target start, source start)
+    pairs = []  # (job number, j, d, reference start, source start)
     for num, (p, cands) in enumerate(jobs):
         for j, d in cands:
             q = p - int(round(d * sr))

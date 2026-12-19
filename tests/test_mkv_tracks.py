@@ -1,4 +1,4 @@
-"""The mkvmerge command of the final MKV: default order (source before target), and the layout chosen in the
+"""The mkvmerge command of the final MKV: default order (source before reference), and the layout chosen in the
 window (--mkv-tracks): order, tracks left out, names, languages and flags."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import pytest
 from shotsync.errors import ShotSyncError
 from shotsync.output.mkv import mkv_command, parse_tracks
 
-TARGET = [
+REFERENCE = [
     {"id": 0, "type": "video"},
     {"id": 1, "type": "audio"},
     {"id": 2, "type": "audio"},
@@ -25,7 +25,7 @@ SUBS = [
 
 
 def cmd(layout=()):
-    return mkv_command("mkvmerge", "out.mkv", "target.mkv", TARGET, "audio.flac", PA, SUBS, list(layout))
+    return mkv_command("mkvmerge", "out.mkv", "reference.mkv", REFERENCE, "audio.flac", PA, SUBS, list(layout))
 
 
 def opt(c, name):
@@ -33,11 +33,11 @@ def opt(c, name):
     return [c[i + 1] for i, x in enumerate(c) if x == name]
 
 
-def test_default_order_source_before_target():
+def test_default_order_source_before_reference():
     c = cmd()
     assert opt(c, "--track-order") == ["0:0,1:0,2:0,3:0,0:1,0:2,0:3,0:4"]
     assert "--audio-tracks" not in c and "--subtitle-tracks" not in c  # nothing left out
-    assert opt(c, "--default-track-flag")[:2] == ["1:no", "2:no"]  # the target audio stops being default
+    assert opt(c, "--default-track-flag")[:2] == ["1:no", "2:no"]  # the reference audio stops being default
     assert "0:Synced source" in opt(c, "--track-name") and "0:spa" in opt(c, "--language")
     assert opt(c, "--sub-charset") == ["0:UTF-8"]  # only the text one
 
@@ -52,7 +52,7 @@ def test_layout_order_names_and_tracks_left_out():
         {"id": "s0", "on": False},
     ]
     c = cmd(layout)
-    assert opt(c, "--audio-tracks") == ["2"]  # the first target audio (id 1) left out
+    assert opt(c, "--audio-tracks") == ["2"]  # the first reference audio (id 1) left out
     order = opt(c, "--track-order")[0].split(",")
     assert order == ["0:0", "0:2", "1:0", "2:0", "0:3", "0:4"]  # the layout first, then the rest by default
     names = opt(c, "--track-name")
@@ -86,10 +86,10 @@ def window_options():
     o.info["source"] = {"audio": [{"n": 0, "codec": "ac3", "channels": 6, "language": "spa", "title": ""}],
                         "sub_tracks": [{"n": 0, "codec": "subrip", "text": True, "language": "spa", "title": "Castellano", "forced": False},
                                        {"n": 1, "codec": "dvd_subtitle", "text": True, "language": "fre", "title": "", "forced": True}]}  # fmt: skip
-    o.info["target"] = {"video": {"codec": "h264", "language": "und", "title": "Film"},
+    o.info["reference"] = {"video": {"codec": "h264", "language": "und", "title": "Film"},
                         "audio": [{"n": 0, "codec": "flac", "channels": 1, "language": "ita", "title": "Italiano"}],
                         "sub_tracks": [{"n": 0, "codec": "hdmv_pgs_subtitle", "language": "eng", "title": "", "forced": False}]}  # fmt: skip
-    o.V["source"], o.V["target"] = "/a.mkv", "/b.mkv"
+    o.V["source"], o.V["reference"] = "/a.mkv", "/b.mkv"
     o.V["mkv"] = {"on": True, "val": ""}
     return o
 

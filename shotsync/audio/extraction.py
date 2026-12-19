@@ -71,7 +71,7 @@ def extract_audio(
     channels: int,
     speed: float,
     fmt_name: str,
-    target=None,
+    dest=None,
     begin: float | None = None,
     chunk_duration: float | None = None,
     progress_label: str | None = None,
@@ -93,7 +93,7 @@ def extract_audio(
         channels,
         speed,
         fmt_name,
-        target,
+        dest,
         begin,
         chunk_duration,
         progress_label,
@@ -109,14 +109,14 @@ def _extract_audio(
     channels: int,
     speed: float,
     fmt_name,
-    target,
+    dest,
     begin: float,
     chunk_duration: float,
     progress_label: str,
     keep_pitch: bool = False,
     time_origin: float | None = None,
 ):
-    """Runs ffmpeg to extract an audio track with the speed corrected, to a file or (target=None) to memory."""
+    """Runs ffmpeg to extract an audio track with the speed corrected, to a file or (dest=None) to memory."""
     filters = _audio_filters(path, track, sr, speed, fmt_name, keep_pitch)
     cmd = ["ffmpeg", "-v", "error", "-y"]
     if time_origin is not None:  # the timestamps of the file as they are, measured from that origin
@@ -128,12 +128,12 @@ def _extract_audio(
     if channels:
         cmd += ["-ac", str(channels)]
     if fmt_name == "file":
-        cmd += output_codec_args(Path(target)) + [target]
+        cmd += output_codec_args(Path(dest)) + [dest]
     else:
-        cmd += ["-f", fmt_name, target or "-"]
+        cmd += ["-f", fmt_name, dest or "-"]
     if progress_label:
-        return ffmpeg_with_progress(cmd, progress_label, duration(path) * speed, capture=not target)
-    if target:
+        return ffmpeg_with_progress(cmd, progress_label, duration(path) * speed, capture=not dest)
+    if dest:
         subprocess.run(cmd, check=True)
         return None
     return subprocess.run(cmd, capture_output=True, check=True).stdout

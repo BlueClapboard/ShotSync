@@ -1,4 +1,4 @@
-"""The tracks of the final MKV in the options of the «Synced MKV» output: one row per track (the target's, the
+"""The tracks of the final MKV in the options of the «Synced MKV» output: one row per track (the reference's, the
 synced audio and the synced subtitles) to include it or not, move it (dragging its handle), name it, give it
 its language and its default and forced flags. The values live in ui/options.py (mkv_items)."""
 
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from .window import AnalysisView
 
 WIDTHS = (18, 22, 22, 64, 150, 92, 0, 116)  # handle, box, #, from, kind, language, name (the rest), flags
-SOURCE_COLOR, TARGET_COLOR = theme.SOURCE, "#5aa2ff"
+SOURCE_COLOR, REFERENCE_COLOR = theme.SOURCE, "#5aa2ff"
 
 
 class Handle(QLabel):
@@ -75,7 +75,7 @@ class TrackRow(QWidget):
     def __init__(self, table: MkvTracks, it: dict, n: int):
         super().__init__()
         self.table, self.id = table, it["id"]
-        color = SOURCE_COLOR if it["source"] else TARGET_COLOR
+        color = SOURCE_COLOR if it["source"] else REFERENCE_COLOR
         self.setObjectName("trk")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(
@@ -98,7 +98,7 @@ class TrackRow(QWidget):
         self.number.setFixedWidth(WIDTHS[2])
         self.number.setStyleSheet(f"color:{theme.MUTED};")
         lay.addWidget(self.number)
-        origin = QLabel(T("SOURCE") if it["source"] else T("TARGET"))
+        origin = QLabel(T("SOURCE") if it["source"] else T("REFERENCE"))
         origin.setFixedWidth(WIDTHS[3])
         origin.setStyleSheet(f"color:{color}; font-size:10.5px; font-weight:700;")
         lay.addWidget(origin)
@@ -178,9 +178,9 @@ class MkvTracks(QWidget):
             self.list.addWidget(row)
         foot = QHBoxLayout()
         on = sum(1 for it in items if it["on"])
-        foot.addWidget(muted(T("{0} of {1} tracks · chapters and attachments of the target always stay", on, len(items)), "help"), 1)
+        foot.addWidget(muted(T("{0} of {1} tracks · chapters and attachments of the reference always stay", on, len(items)), "help"), 1)
         reset = QPushButton(T("Default order"))
-        reset.setToolTip(T("Back to the default order and values: source audio and subtitles before the target ones"))
+        reset.setToolTip(T("Back to the default order and values: source audio and subtitles before the reference ones"))
         reset.clicked.connect(view.mkv_reset)
         foot.addWidget(reset)
         lay.addLayout(foot)
@@ -196,16 +196,16 @@ class MkvTracks(QWidget):
         if self._drag is not row:
             return
         y = self.mapFromGlobal(pos).y()
-        target = len(self.rows) - 1
+        reference = len(self.rows) - 1
         for k, r in enumerate(self.rows):
             if y < r.geometry().center().y():
-                target = k
+                reference = k
                 break
         k = self.rows.index(row)
-        if target != k:
-            self.rows.insert(target, self.rows.pop(k))
+        if reference != k:
+            self.rows.insert(reference, self.rows.pop(k))
             self.list.removeWidget(row)
-            self.list.insertWidget(target, row)
+            self.list.insertWidget(reference, row)
             for n, r in enumerate(self.rows, 1):
                 r.number.setText(str(n))
 

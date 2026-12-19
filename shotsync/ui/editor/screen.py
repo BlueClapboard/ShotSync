@@ -37,7 +37,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
     back = Signal()  # "← Back" / Esc, once the changes not saved were saved or discarded
     pitch_changed = Signal(bool)  # the pitch changed in its list: the main window keeps the choice
     _match_ready = Signal()
-    _levels_ready = Signal()  # (from the background: more levels of the target audio known)
+    _levels_ready = Signal()  # (from the background: more levels of the reference audio known)
 
     def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False, eq_auto: bool = True,
                  polarity_option: str = "auto"):  # fmt: skip
@@ -51,7 +51,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         self.eq_dialog = None
         self.analysis = json.loads(Path(data["raw"]["path"]).read_text(encoding="utf-8"))
         self.model = EditModel(data["raw"], data["fps"], data["duration"])
-        self.source, self.target = data["source_path"], data["target_path"]
+        self.source, self.reference = data["source_path"], data["reference_path"]
         self.mode, self.alpha = self._saved_view()
         self.rev_timer = None  # J: backwards, the picture every 100 ms
         self.src_state = None  # (source time, inside a segment) of the frame shown
@@ -106,7 +106,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         self._measure_timer.setInterval(300)
         self._measure_timer.timeout.connect(self._measure)
         self._match_ready.connect(self._tools, Qt.QueuedConnection)
-        self.timeline = Timeline(self.model, self.source, self.target, data.get("audio_speed", 1.0))
+        self.timeline = Timeline(self.model, self.source, self.reference, data.get("audio_speed", 1.0))
         from ...audio.polarity import effective
 
         self.timeline.waves["source"].set_sign(effective(self.polarity_option, self.analysis.get("source_polarity")))

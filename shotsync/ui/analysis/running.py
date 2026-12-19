@@ -126,7 +126,7 @@ class WindowRunning:
 
     def show_frames(self, t: float) -> None:
         V = self.opts.V
-        FramesDialog(self, t, V.get("source") or "", V.get("target") or "", self.opts.analysis_path(), self.model).open()
+        FramesDialog(self, t, V.get("source") or "", V.get("reference") or "", self.opts.analysis_path(), self.model).open()
 
     def listen(self, t: float) -> None:
         self.sync.bar.mark = t
@@ -137,22 +137,22 @@ class WindowRunning:
         from ..data import find_analysis
 
         V = self.opts.V
-        if not V.get("target"):
+        if not V.get("reference"):
             return
-        found = find_analysis(self.opts.analysis_path(), V["target"], V.get("source") or "", *self.opts.audio_tracks())
+        found = find_analysis(self.opts.analysis_path(), V["reference"], V.get("source") or "", *self.opts.audio_tracks())
         if not found.get("ok"):
             self.toast(T("There is no analysis for these videos yet."), 6000)
             return
         d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         source = V.get("source") if V.get("source") and Path(V["source"]).is_file() else d["source"]["path"]
-        target = V["target"] if Path(V["target"]).is_file() else d["target"]["path"]
-        d["eq_auto"] = V.get("target_eq", "auto") != "off"
-        d["polarity_option"] = V.get("source_polarity", "auto")  # (the polarity of the source audio)  # (the automatic equalization of the target audio)
+        reference = V["reference"] if Path(V["reference"]).is_file() else d["reference"]["path"]
+        d["eq_auto"] = V.get("reference_eq", "auto") != "off"
+        d["polarity_option"] = V.get("source_polarity", "auto")  # (the polarity of the source audio)  # (the automatic equalization of the reference audio)
         if self.preview is None:
             from ...playback.preview import PreviewWindow
 
             self.preview = PreviewWindow(self)
-        self.preview.open(d, source, target, max(0.0, t), V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")), i18n.language())
+        self.preview.open(d, source, reference, max(0.0, t), V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")), i18n.language())
         self.sync.bar.playhead = max(0.0, t)
         self.player_timer.start()
         self._poll_player()
@@ -176,7 +176,7 @@ class WindowRunning:
             self.stack.setCurrentWidget(self.editor)
             return
         V = self.opts.V
-        data = analysis_model(self.opts.analysis_path(), V.get("target") or "", V.get("source") or "", *self.opts.audio_tracks())
+        data = analysis_model(self.opts.analysis_path(), V.get("reference") or "", V.get("source") or "", *self.opts.audio_tracks())
         if not data.get("ok"):
             self.toast(T("There is no analysis for these videos yet."), 5000)
             return
@@ -185,7 +185,7 @@ class WindowRunning:
         for dlg in (self.options_dlg, self.advanced_dlg, self.log_dlg):
             if dlg is not None:
                 dlg.close_overlay()
-        w = EditorScreen(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")), V.get("target_eq", "auto") != "off",
+        w = EditorScreen(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")), V.get("reference_eq", "auto") != "off",
                          V.get("source_polarity", "auto"))  # fmt: skip
         w.saved.connect(self.check_analysis)
         w.back.connect(self.close_editor)

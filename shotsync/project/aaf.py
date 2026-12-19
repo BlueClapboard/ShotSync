@@ -43,8 +43,8 @@ def _ffprobe_metadata(medium: dict) -> dict:
 
 def write_aaf(path: Path, m: dict) -> Path:
     """AAF project (Avid Media Composer, Pro Tools, Premiere Pro, DaVinci Resolve) with linked media (not
-    embedded). Tracks: V1 the target, V2 the source; the audio, one mono track per channel: the full
-    target, the source by segments (sample-accurate) and the target in the gaps (with its level). Markers
+    embedded). Tracks: V1 the reference, V2 the source; the audio, one mono track per channel: the full
+    reference, the source by segments (sample-accurate) and the reference in the gaps (with its level). Markers
     on V1. Requires the pyaaf2 library."""
     try:
         try:
@@ -82,8 +82,8 @@ def _write_aaf(aaf2, AUID, path: Path, m, fps: float, hz, total, video_rate, sam
             mobs[0].name = medium["path"].name  # the MasterMob, named after the file
             return mobs[0]
 
-        mm_vd, mm_vo = link(m["target_video"]), link(m["source_video"])
-        mm_ad, mm_ao = link(m["target_audio"]), link(m["source_audio"])
+        mm_vd, mm_vo = link(m["reference_video"]), link(m["source_video"])
+        mm_ad, mm_ao = link(m["reference_audio"]), link(m["source_audio"])
         picture_slot = lambda mob: next(s.slot_id for s in mob.slots if s.media_kind == "Picture")
         sound_slots = lambda mob: [s.slot_id for s in mob.slots if s.media_kind == "Sound"]
 
@@ -110,7 +110,7 @@ def _write_aaf(aaf2, AUID, path: Path, m, fps: float, hz, total, video_rate, sam
         # optional: level (Mono Audio Gain, Amplitude parameter)
         gain_def = None
         g_db = m["gap_gain"]
-        if m["target_gap_clips"] and g_db is not None and abs(g_db) > 0.05:
+        if m["reference_gap_clips"] and g_db is not None and abs(g_db) > 0.05:
             try:
                 p_amp = f.create.ParameterDef(
                     AUID("e4962321-2267-11d3-8a4c-0050040ef7d2"),
@@ -131,7 +131,7 @@ def _write_aaf(aaf2, AUID, path: Path, m, fps: float, hz, total, video_rate, sam
             except Exception:
                 gain_def = None
 
-        # V1: the whole target, with the markers
+        # V1: the whole reference, with the markers
         s1 = new_track("Picture", video_rate)
         s1.segment.components.append(
             mm_vd.create_source_clip(slot_id=picture_slot(mm_vd), start=0, length=total)
@@ -171,8 +171,8 @@ def _write_aaf(aaf2, AUID, path: Path, m, fps: float, hz, total, video_rate, sam
 
         audio_tracks(mm_ad, [dict(n0=0, n1=total, t_in=0.0)])
         audio_tracks(mm_ao, m["source_audio_clips"])
-        if m["target_gap_clips"]:
-            audio_tracks(mm_ad, m["target_gap_clips"], with_gain=True)
+        if m["reference_gap_clips"]:
+            audio_tracks(mm_ad, m["reference_gap_clips"], with_gain=True)
 
         # markers (on V1)
         if m["marks"]:

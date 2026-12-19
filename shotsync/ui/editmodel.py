@@ -1,5 +1,5 @@
 """The editor's model: what the analysis keeps that the editor changes (picture segments, source audio clips,
-markers, levels of the target audio, ranges left silent), the derived plan the timeline draws, and every
+markers, levels of the reference audio, ranges left silent), the derived plan the timeline draws, and every
 editing operation, with undo and redo.
 
 Every operation keeps the arithmetic it has always had (its rounding and tolerances), so that the same edits
@@ -21,7 +21,7 @@ import math
 from ..audio import fadecurve
 
 CROSSFADE_MS = 10  # between two different source clips (as the export)
-TARGET_FADE_MS = 80  # with the target audio or a silent range
+REFERENCE_FADE_MS = 80  # with the reference audio or a silent range
 GAIN_LIMIT = 20.0  # dB, either way
 SAMPLE_RATE = 48000  # what the audio moves snap to
 
@@ -75,7 +75,7 @@ class Item:
         return f"Item({self.kind}, {self.track or ''} {self.a if self.a is not None else ''})"
 
 
-REFS = ("frames", "target")  # V1 and A2: the target's picture and audio, one clip each for the whole film
+REFS = ("frames", "reference")  # V1 and A2: the reference's picture and audio, one clip each for the whole film
 
 
 def refs_of(saved) -> dict:
@@ -89,15 +89,15 @@ def refs_of(saved) -> dict:
 
 class EditModel:
     NEW_FADE_MS = 500  # a fade made by dropping a fade type on a clip (Effects panel)
-    drag_leaves_silence = True  # what a drag leaves without source audio is silence (False: the target audio)
-    levels_follow_ranges = True  # the level set for a target range follows it (False: kept at its time, as before)
+    drag_leaves_silence = True  # what a drag leaves without source audio is silence (False: the reference audio)
+    levels_follow_ranges = True  # the level set for a reference range follows it (False: kept at its time, as before)
 
     def __init__(self, raw: dict, fps: float, duration: float):
         """``raw``: the "raw" part of the editor's data (data.analysis_model): ratio, frames, segments,
         audio, markers, gap_gains, blanks."""
         self.fps, self.duration = float(fps), float(duration)
         self.ratio = float(raw["ratio"])
-        self.source_frames, self.target_frames = int(raw["source_frames"]), int(raw["target_frames"])
+        self.source_frames, self.reference_frames = int(raw["source_frames"]), int(raw["reference_frames"])
         self.model = copy.deepcopy({"segments": raw["segments"], "audio": raw["audio"],
                                     "markers": raw.get("markers") or [], "gap_gains": raw.get("gap_gains") or [],
                                     "gap_eq": raw.get("gap_eq") or [],
@@ -158,7 +158,7 @@ class EditModel:
     # --- what the timeline draws -------------------------------------------------------------------------
 
     def n(self, s: dict, a: float) -> int:
-        """The target frame where source frame ``a`` of segment ``s`` is shown."""
+        """The reference frame where source frame ``a`` of segment ``s`` is shown."""
         return jround(self.ratio * a + s["offset_frames"])
 
     def sort(self) -> None:
@@ -222,7 +222,7 @@ class EditModel:
             R = segs[k] if k < len(segs) else None
             fa = ((R["a0"] - 1) if R else self.source_frames - 1) - ((L["a1"] + 1) if L else 0) + 1
             n0 = self.n(L, L["a1"]) + 1 if L else 0
-            fn = ((self.n(R, R["a0"]) - 1) if R else self.target_frames - 1) - n0 + 1
+            fn = ((self.n(R, R["a0"]) - 1) if R else self.reference_frames - 1) - n0 + 1
             if fa <= 0 and fn == 0:
                 continue
             kd = ("repeated_in_source" if fn < 0 else "missing_from_source" if fa <= 0
@@ -308,9 +308,9 @@ class EditModel:
                 if not same and not d["audio_fades"][i - 1][1] and not fi:
                     out.append(xf(a, CROSSFADE_MS, i, "xfade_in", prev[1] - prev[0], b - a))
             elif a > 0.02 and not fi:
-                out.append(xf(a, TARGET_FADE_MS, i, "xfade_in", gap_before(a), b - a))
+                out.append(xf(a, REFERENCE_FADE_MS, i, "xfade_in", gap_before(a), b - a))
             if not (nxt and abs(nxt[0] - b) < f) and self.duration - b > 0.02 and not fo:
-                out.append(xf(b, TARGET_FADE_MS, i, "xfade_out", b - a, gap_after(b)))
+                out.append(xf(b, REFERENCE_FADE_MS, i, "xfade_out", b - a, gap_after(b)))
         return out
 
     def xfade_place(self, sel, t0: float, t1: float):
@@ -368,7 +368,7 @@ class EditModel:
         if it.kind == "clip":
             gi = self.group_index(it.obj)
             return gi >= 0 and self.groups[gi]["frags"][0] is it.obj
-        if it.kind == "gap" and it.track == "audio" and not it.blank:  # (a range with the target audio)
+        if it.kind == "gap" and it.track == "audio" and not it.blank:  # (a range with the reference audio)
             return any(not k and abs(a - it.a) < 1e-6 and abs(b - it.b) < 1e-6 for a, b, k in self.d["a1gaps"])
         return False
 
@@ -395,7 +395,7 @@ class EditModel:
         return [self.sel] if self.sel and self.sel.kind in ("segment", "clip") and self.valid(self.sel) else []
 
     def sel_idx(self, items) -> dict:
-        """The segments and clips of a selection, by track (the ranges with the target audio do not move)."""
+        """The segments and clips of a selection, by track (the ranges with the reference audio do not move)."""
         o = {"picture": [], "source": []}
         for it in items:
             if it.kind == "segment":
@@ -444,8 +444,8 @@ class EditModel:
         self.model["blanks"] = out
 
     def blank_edge_to(self, t0: float, right: bool, t: float) -> None:
-        """The edge between a range with the target audio and a silence (right: the silence after it), from t0 to
-        t: the target audio grows into the silence, or the silence into it."""
+        """The edge between a range with the reference audio and a silence (right: the silence after it), from t0 to
+        t: the reference audio grows into the silence, or the silence into it."""
         if right:
             self.blank_add(t, t0) if t < t0 else self.blank_remove(t0, t)
         else:
@@ -587,7 +587,7 @@ class EditModel:
         self.sel = Item("gap", track=track, a=r[0], b=r[1], blank=track == "audio") if r else None
         return None
 
-    def op_cliptarget(self):
+    def op_clipreference(self):
         r = self.sel_range()
         for x in list(self.group(self.sel.obj)["frags"]):
             _remove(self.model["audio"], x)
@@ -597,7 +597,7 @@ class EditModel:
         else:
             self.sel = None
 
-    def op_target(self):
+    def op_reference(self):
         a, b = self.sel.a, self.sel.b
         self.blank_remove(a, b)
         self.sel = Item("gap", track="audio", a=a, b=b, blank=False)
@@ -625,7 +625,7 @@ class EditModel:
             return self._multi_op(name, *args)
         s = self.sel
         if s.kind == "ref":
-            return "This track is only a reference: its clip cannot be changed."
+            return "This track belongs to the reference: it cannot be changed."
         if name in ("slip", "shift"):
             return self.do(getattr(self, "op_" + name), *args)
         if name == "remove" and s.kind == "gap" and (s.track != "audio" or s.blank):
@@ -739,9 +739,9 @@ class EditModel:
 
     # --- levels and fades --------------------------------------------------------------------------------
 
-    def target_ranges(self) -> list:
-        """The ranges where the target audio plays (not left silent), with what their level depends on, as the
-        export takes it (audio/target_level.range_level): (a, b, left clip, right clip, level set here, at the
+    def reference_ranges(self) -> list:
+        """The ranges where the reference audio plays (not left silent), with what their level depends on, as the
+        export takes it (audio/reference_level.range_level): (a, b, left clip, right clip, level set here, at the
         start or end of the film). A clip: (start, end, A, gain dB) of the piece of source audio right next to
         the range, or None."""
         frags = self.model["audio"]
@@ -770,7 +770,7 @@ class EditModel:
             M["gap_gains"].append(e)
 
     def _anchor_gap_gains(self) -> None:
-        """The level set for a range with the target audio follows that range when its edges move: each one is
+        """The level set for a range with the reference audio follows that range when its edges move: each one is
         kept in the middle of the range it falls in now or, if it fell out of all of them, of the one that
         overlaps most the range it belonged to (a, b). Two in the same range: the one of the larger range
         stays. One whose range is gone (covered by source clips or left silent) goes."""
@@ -814,12 +814,12 @@ class EditModel:
         M["gap_eq"] = [{**e, "t": (a + b) / 2, "a": a, "b": b} for (a, b), (_s, e) in sorted(best.items())]
 
     def gap_eq(self, gap: Item):
-        """What was set here for the equalization of a target audio range ({"off": True} or {"curve", "amount"}),
+        """What was set here for the equalization of a reference audio range ({"off": True} or {"curve", "amount"}),
         or None (the automatic one)."""
         return next((e for e in self.model["gap_eq"] if gap.a <= e["t"] < gap.b), None)
 
     def set_gap_eq(self, gaps: list, entries: list):
-        """The equalization of target audio ranges (one step to undo): each to {"off": True}, {"curve": [...],
+        """The equalization of reference audio ranges (one step to undo): each to {"off": True}, {"curve": [...],
         "amount": 0-1} or None (the automatic one)."""
 
         def run():
@@ -832,7 +832,7 @@ class EditModel:
         return self.do(run)
 
     def set_mixed_gains(self, clips: list, values: list, gaps: list, gap_values: list):
-        """The Audio gain window over clips and ranges with the target audio at once (one step to undo): each
+        """The Audio gain window over clips and ranges with the reference audio at once (one step to undo): each
         clip (its first piece) to its gain, each range to its level set here (dB)."""
 
         def run():
@@ -902,12 +902,12 @@ class EditModel:
             return None
         return next((x for x in self.d["xfades"] if x["kind"] == "x" and x["i"] == sel.i and x["key"] == sel.key), None)
 
-    def apply_shape(self, target: tuple, kind: str):
+    def apply_shape(self, reference: tuple, kind: str):
         """A fade type dropped on the timeline (Effects panel), one step to undo: ("x", clip, key) a crossfade of
         that shape (a hard cut gets its automatic length back), ("fade", clip, side) the fade in or out of a clip
         of that shape (NEW_FADE_MS if it had none). Selects what it changed."""
         kind = fadecurve.kind_of(kind)
-        what, i, key = target
+        what, i, key = reference
         if not (0 <= i < len(self.groups)):
             return None
         G = self.groups[i]
@@ -973,7 +973,7 @@ class EditModel:
             if (_has(self.model["segments"], o) or _has(self.model["audio"], o)) and json.dumps(o, sort_keys=True) != j:
                 o["edited"] = True
         self.derive()
-        # what the drag left without source audio is silence, not the target audio (as a gap in an editor)
+        # what the drag left without source audio is silence, not the reference audio (as a gap in an editor)
         opened = [(max(a, p0), min(b, p1)) for a, b in covered for p0, p1 in self.gaps(self.d["audio"])]
         opened = [(a, b) for a, b in opened if b - a > 1e-6]
         if opened and self.drag_leaves_silence:
@@ -1067,7 +1067,7 @@ class EditModel:
         """Nothing beyond the end of the film (after a ripple)."""
         M = self.model
         if row == "picture":
-            last = self.target_frames - 1
+            last = self.reference_frames - 1
             for s in list(M["segments"]):
                 if self.n(s, s["a0"]) > last:
                     _remove(M["segments"], s)
@@ -1229,7 +1229,7 @@ class EditModel:
             else:
                 roll = roll_ok and nxt is not None and self.n(s, s["a1"]) + 1 == self.n(nxt, nxt["a0"])
                 a = a_of(s, jround(t * fps) - 1)
-                hi = self.n(nxt, nxt["a1"]) if roll else (self.n(nxt, nxt["a0"]) if nxt else self.target_frames)
+                hi = self.n(nxt, nxt["a1"]) if roll else (self.n(nxt, nxt["a0"]) if nxt else self.reference_frames)
                 while self.n(s, a) >= hi:
                     a -= 1
                 a = min(self.source_frames - 1, max(s["a0"], a))
@@ -1393,7 +1393,7 @@ class EditModel:
         items = self.sel_list()
 
         def run():
-            if not ripple:  # (the ranges with the target audio: silence)
+            if not ripple:  # (the ranges with the reference audio: silence)
                 for it in items:
                     if it.kind == "gap":
                         self.blank_add(it.a, it.b)

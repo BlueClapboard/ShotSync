@@ -1,12 +1,12 @@
 # ShotSync
 
 ShotSync synchronises the audio and subtitles of one version of a video (the **source**) with another
-version of the same video (the **target**): a different edit, a different frame rate (e.g. PAL 25 fps vs
+version of the same video (the **reference**): a different edit, a different frame rate (e.g. PAL 25 fps vs
 23.976 fps), a different master or an analogue capture.
 
 It compares both versions frame by frame, finds the segments they share, measures the audio offset of each
 segment by its waveform and builds a synchronised audio track that fills the unmatched ranges with the
-target audio (loudness-matched).
+reference audio (loudness-matched).
 
 **[Español](#español)** · **[English](#download-and-run)**
 
@@ -61,14 +61,14 @@ licencias están en `THIRD_PARTY_NOTICES.md`.
 
 ## Outputs
 
-- **MKV**: the target with the synchronised audio and subtitles added (requires MKVToolNix).
+- **MKV**: the reference with the synchronised audio and subtitles added (requires MKVToolNix).
 - **Synchronised audio**: WAV, FLAC, AC-3, E-AC-3, AAC, Opus or MP3.
-- **Synchronised subtitles**: SRT/ASS retimed to the target.
+- **Synchronised subtitles**: SRT/ASS retimed to the reference.
 - **Project for editing applications**: Final Cut Pro 7 XML, FCPXML 1.9, OpenTimelineIO or AAF, with the
   media prepared next to it (copied without re-encoding when possible).
 - **Report**: on screen and as CSV, plus snapshots of each difference.
 
-The analysis is saved as `<target>.analysis.json`, so outputs can be generated later without analysing again
+The analysis is saved as `<reference>.analysis.json`, so outputs can be generated later without analysing again
 (`--analysis`).
 
 ## Running from the source code
@@ -119,8 +119,8 @@ python -m shotsync.launcher
 Command line:
 
 ```
-python -m shotsync SOURCE TARGET [options]
-python -m shotsync source.mkv target.mkv --mkv --project --project-format otio
+python -m shotsync SOURCE REFERENCE [options]
+python -m shotsync source.mkv reference.mkv --mkv --project --project-format otio
 python -m shotsync --help
 ```
 

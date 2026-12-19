@@ -35,35 +35,35 @@ def export_project(
     diffs: list,
     segments: list,
     source: Video,
-    target: Video,
+    reference: Video,
     args: argparse.Namespace,
     media: dict,
     final: Path,
-    target_gain: float,
-    target_gaps_report=(),
+    reference_gain: float,
+    reference_gaps_report=(),
     speed_factor: float = 1.0,
 ):
     """Creates <base>.xml (Final Cut Pro 7 XML format, XMEML, for video editing applications).
 
     Project tracks:
-      V2: source video, one clip per segment, placed at its offset, as picture-in-picture (small, in a corner) over the target, to check the cuts.
-      V1: target video.
+      V2: source video, one clip per segment, placed at its offset, as picture-in-picture (small, in a corner) over the reference, to check the cuts.
+      V1: reference video.
       A1..: the source audio (speed already corrected) cut into the plan ranges, each placed at its delay. This is what gets edited.
-      next: the target audio only in the gaps.
+      next: the reference audio only in the gaps.
       last (disabled): the final built audio, as an exact reference.
     Markers: each difference, each offset change and the ranges not validated by both methods.
 
     Note: the editor places clips on whole frames; the exact delay (to the ms) is in the final WAV. The
     maximum difference is half a frame (~21 ms at 23.976 fps)."""
-    fps = target.fps
+    fps = reference.fps
     tb, ntsc = _rate(fps)
     rate = f"<rate><timebase>{tb}</timebase><ntsc>{'TRUE' if ntsc else 'FALSE'}</ntsc></rate>"
     F = lambda seg: int(round(seg * fps))
-    total = len(target)
-    source_audio_file, target_video_file, target_audio_file = (
+    total = len(reference)
+    source_audio_file, reference_video_file, reference_audio_file = (
         media["source_audio"],
-        media["target_video"],
-        media["target_audio"],
+        media["reference_video"],
+        media["reference_audio"],
     )
     source_video_file, src_media_fps = media["source_video"], media["source_fps"]
     # If a media file is missing (no media generated), it is described with its original
@@ -73,17 +73,17 @@ def export_project(
         if exists(source_audio_file)
         else audio_info(source.path, args.source_track)[1]
     )
-    # the project target audio ALWAYS has the same channels and the same layout as the source audio (it is
-    # exported that way); so does the sequence. Target audio from another export with other channels cannot be
+    # the project reference audio ALWAYS has the same channels and the same layout as the source audio (it is
+    # exported that way); so does the sequence. Reference audio from another export with other channels cannot be
     # used.
     c_dst = c_src
-    if exists(target_audio_file) and audio_info(target_audio_file, 0)[1] != c_src:
+    if exists(reference_audio_file) and audio_info(reference_audio_file, 0)[1] != c_src:
         raise RuntimeError(
             _t(
-                "the target audio in the folder ({0}) has {1} channels and the source audio {2}: export the media again (without --project-no-media)"
-            ).format(Path(target_audio_file).name, audio_info(target_audio_file, 0)[1], c_src)
+                "the reference audio in the folder ({0}) has {1} channels and the source audio {2}: export the media again (without --project-no-media)"
+            ).format(Path(reference_audio_file).name, audio_info(reference_audio_file, 0)[1], c_src)
         )
-    dst_info = _video_info(target_video_file if exists(target_video_file) else target.path)
+    dst_info = _video_info(reference_video_file if exists(reference_video_file) else reference.path)
     src_info = _video_info(source_video_file if exists(source_video_file) else source.path)
     source_audio_frames = F(
         duration(source_audio_file) if exists(source_audio_file) else duration(source.path) * speed_factor
@@ -150,7 +150,7 @@ def export_project(
 
     audio_tracks = []
     OUTPUTS_51 = [False]
-    # the sequence always has the channels of the source audio: mono 1, stereo 2, 5.1 6...; the target audio
+    # the sequence always has the channels of the source audio: mono 1, stereo 2, 5.1 6...; the reference audio
     # has those same channels and the same layout
     N_OUTPUTS = max(1, int(c_src))
     # time units per second of the fine positions (pproTicks; editors that do not use them ignore them)
@@ -163,7 +163,7 @@ def export_project(
         a = int(round(t_in * TICKS))
         return f"<pproTicksIn>{a}</pproTicksIn><pproTicksOut>{a + int(round(frames / fps * TICKS))}</pproTicksOut>"
 
-    TARGET, SOURCE = "Caribbean", "Iris"  # timeline colours (label names of the format)
+    REFERENCE, SOURCE = "Caribbean", "Iris"  # timeline colours (label names of the format)
 
     def label(color):
         return f"<labels><label2>{color}</label2></labels>"
@@ -310,7 +310,7 @@ def export_project(
     blocks, pos = [], 0
     for sg in merged:
         # without going past where the source audio exists: the frame that would start before its beginning
-        # (or end after its end) is left for the target audio of the unmatched range
+        # (or end after its end) is left for the reference audio of the unmatched range
         i0 = max(F(sg.start), pos, math.ceil(sg.A * fps - 1e-9))
         i1 = min(F(sg.end), total, math.floor(sg.A * fps + source_audio_frames + 1e-9))
         if i1 <= i0:
@@ -324,9 +324,9 @@ def export_project(
     if pos < total:
         blocks.append((pos, total, None))
 
-    # the ranges without source audio where the target audio is used: not the ones left silent in the editor
+    # the ranges without source audio where the reference audio is used: not the ones left silent in the editor
     silent = sorted((F(a), F(b)) for a, b in state.run.blank_ranges)
-    target_ranges = []
+    reference_ranges = []
     for i0, i1, A in blocks:
         if A is not None:
             continue
@@ -336,10 +336,10 @@ def export_project(
             if s1 <= s0:
                 continue
             if s0 > p:
-                target_ranges.append((p, s0))
+                reference_ranges.append((p, s0))
             p = s1
         if i1 > p:
-            target_ranges.append((p, i1))
+            reference_ranges.append((p, i1))
 
     # source video clips (V2): one per segment; computed first to link them with their audio
     W, H = dst_info["display_width"] or dst_info["width"], dst_info["height"]
@@ -351,9 +351,9 @@ def export_project(
         clip. Returns the exact in point (s, in ticks) and one in sequence frames that falls within the
         same frame (in case the ticks are ignored)."""
         t_in = x / source.fps * speed_factor
-        target_value = math.floor(t_in * src_media_fps)
-        src = math.ceil(target_value * fps / src_media_fps - 1e-9)
-        if src / fps * src_media_fps >= target_value + 1 - 1e-9:
+        goal_value = math.floor(t_in * src_media_fps)
+        src = math.ceil(goal_value * fps / src_media_fps - 1e-9)
+        if src / fps * src_media_fps >= goal_value + 1 - 1e-9:
             src = int(round(t_in * fps))
         return t_in, src
 
@@ -419,7 +419,7 @@ def export_project(
             i0 = math.ceil((A * fps) - 1e-9)
             src = 0
         if i1 > i0:
-            # exact in point in the source audio (to the ms, not rounded to frames): t_source = t_target - A
+            # exact in point in the source audio (to the ms, not rounded to frames): t_source = t_reference - A
             g_clip = clip_gain.get(i0_block, 0.0)
             chunk_fades.append(clip_fades.get(i0_block, (None, None)))
             chunks.append((i0, i1, src, A, g_clip if g_clip else None, i0 / fps - A))
@@ -469,26 +469,26 @@ def export_project(
             else ""
         )
 
-    # the target audio of the unmatched ranges (track 3) has a single level for all of them: the one that
-    # matches the overall loudness of the target audio to that of the source audio. The full target audio
+    # the reference audio of the unmatched ranges (track 3) has a single level for all of them: the one that
+    # matches the overall loudness of the reference audio to that of the source audio. The full reference audio
     # (track 1) keeps its original level
-    g_target = (
-        state.run.target_gain_db
-        if state.run.target_gain_db is not None
-        else 20 * np.log10(max(target_gain, 1e-6))
+    g_reference = (
+        state.run.reference_gain_db
+        if state.run.reference_gain_db is not None
+        else 20 * np.log10(max(reference_gain, 1e-6))
     )
-    if g_target > 6.0:
+    if g_reference > 6.0:
         # Some editors do not accept more than +6 dB as clip level when importing an XML (they clip it with a
         # warning): it is left at +6 and the remainder is reported
         log.warning(
             _t(
-                "  WARNING: the target audio needs +{0:.1f} dB to match the loudness of the source audio, but some editors only accept +6 dB as clip level: it is set to +6 dB. For the remaining {1:.1f} dB, raise the gain of the target audio clips in the editor (+{2:.1f} dB)"
-            ).format(g_target, g_target - 6, g_target - 6)
+                "  WARNING: the reference audio needs +{0:.1f} dB to match the loudness of the source audio, but some editors only accept +6 dB as clip level: it is set to +6 dB. For the remaining {1:.1f} dB, raise the gain of the reference audio clips in the editor (+{2:.1f} dB)"
+            ).format(g_reference, g_reference - 6, g_reference - 6)
         )
-        g_target = 6.0
+        g_reference = 6.0
 
     def gap_db(i0, i1):
-        """Level over the automatic one set in the editor for the target audio range [i0, i1) (frames)."""
+        """Level over the automatic one set in the editor for the reference audio range [i0, i1) (frames)."""
         return sum(float(e["gain_db"]) for e in state.run.gap_gains if i0 <= float(e["t"]) * fps < i1)
 
     def audio_kind(n):
@@ -497,18 +497,18 @@ def export_project(
         )
 
     log.info(
-        _t("  audio in the project: target audio {0} · source audio {1}").format(
+        _t("  audio in the project: reference audio {0} · source audio {1}").format(
             audio_kind(c_dst), audio_kind(c_src)
         )
     )
-    # A1: the full target audio (to compare the waveform)
+    # A1: the full reference audio (to compare the waveform)
     add_audio(
         "f_audio_destino",
-        target_audio_file,
+        reference_audio_file,
         total,
         c_dst,
-        [(0, total, 0, _t("Full target audio"), None)],
-        TARGET,
+        [(0, total, 0, _t("Full reference audio"), None)],
+        REFERENCE,
     )
     # A2: the source audio by segments, linked to its video
     # the fades set in the editor: each one inside its own clip, to or from silence (fade in, fade out)
@@ -520,11 +520,11 @@ def export_project(
     for j, k in pairing.items():
         for c in shots_of.get(k, []):
             c["audio"] = src_members[j]
-    # A3: the target audio only in the gaps, with the same overall level
+    # A3: the reference audio only in the gaps, with the same overall level
     if not args.silent_gaps:
         add_audio(
             "f_audio_destino",
-            target_audio_file,
+            reference_audio_file,
             total,
             c_dst,
             [
@@ -532,16 +532,16 @@ def export_project(
                     i0,
                     i1,
                     i0,
-                    _t("Target · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps),
-                    min(6.0, g_target + gap_db(i0, i1)),
+                    _t("Reference · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps),
+                    min(6.0, g_reference + gap_db(i0, i1)),
                 )
-                for n, (i0, i1) in enumerate(target_ranges, 1)
+                for n, (i0, i1) in enumerate(reference_ranges, 1)
             ],
-            TARGET,
+            REFERENCE,
         )
 
-    # video: V1 the whole target; V2 the source, one clip per segment.
-    # Picture-in-picture: the source, opaque and small, in a corner over the target. The editor applies the
+    # video: V1 the whole reference; V2 the source, one clip per segment.
+    # Picture-in-picture: the source, opaque and small, in a corner over the reference. The editor applies the
     # scale to the file pixels; some editors do not apply the pixel aspect ratio of MPEG-2 video, neither in
     # MP4 nor in MPG (they treat it as square pixels): there a Distort with that ratio is added, as would be
     # done by hand.
@@ -648,16 +648,16 @@ def export_project(
         + video_clip(
             new_id(),
             "f_video",
-            target_video_file,
+            reference_video_file,
             dst_info,
             rate,
             total,
             total,
-            Path(target_video_file).name,
+            Path(reference_video_file).name,
             0,
             total,
             0,
-            TARGET,
+            REFERENCE,
         )
         + "<enabled>TRUE</enabled><locked>TRUE</locked></track><track>"
         + "".join(src_items)
@@ -682,7 +682,7 @@ def export_project(
             (
                 d["n0"],
                 f"{k}. {diff_label(d['kind'])}",
-                _t("source {0} ({1} frames) / target {2} frames").format(
+                _t("source {0} ({1} frames) / reference {2} frames").format(
                     source.tc(d["a0"]), max(d["frames_src"], 0), max(d["frames_dst"], 0)
                 ),
             )
@@ -754,7 +754,7 @@ def export_project(
         for f, n, c in marks
     )
 
-    name_ = f"{Path(target.path).stem} synced"
+    name_ = f"{Path(reference.path).stem} synced"
     import uuid
 
     xml = (
@@ -773,8 +773,8 @@ def export_project(
         []
         if args.silent_gaps
         else [
-            (i0, i1, _t("Target · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps))
-            for n, (i0, i1) in enumerate(target_ranges, 1)
+            (i0, i1, _t("Reference · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps))
+            for n, (i0, i1) in enumerate(reference_ranges, 1)
         ]
     )
     model = dict(
@@ -786,12 +786,12 @@ def export_project(
         hz=int(args.project_hz),
         channels=int(c_src) or 1,
         bits=bits_xml,
-        target_video=dict(
-            path=Path(target_video_file),
+        reference_video=dict(
+            path=Path(reference_video_file),
             inf=dst_info,
             fps=dst_info.get("fps") or fps,
-            dur=duration(target_video_file) if exists(target_video_file) else total / fps,
-            original=Path(target.path),
+            dur=duration(reference_video_file) if exists(reference_video_file) else total / fps,
+            original=Path(reference.path),
         ),
         source_video=dict(
             path=Path(source_video_file),
@@ -803,7 +803,7 @@ def export_project(
         source_audio=dict(
             path=Path(source_audio_file), dur=source_audio_frames / fps, original=Path(source.path)
         ),
-        target_audio=dict(path=Path(target_audio_file), dur=total / fps, original=Path(target.path)),
+        reference_audio=dict(path=Path(reference_audio_file), dur=total / fps, original=Path(reference.path)),
         # clips: (start, end) in sequence frames, in point in file seconds, description
         source_video_clips=[
             dict(n0=c["n0"], n1=c["n1"], src=c["src"], t_in=c["t_in"], name=c["name"], seg=c["segment"])
@@ -813,8 +813,8 @@ def export_project(
             dict(n0=i0, n1=i1, src=src, t_in=t_in, name=nm, seg=pairing.get(j), gain=g or 0.0)
             for j, (i0, i1, src, nm, g, t_in) in enumerate(chunks)
         ],
-        target_gap_clips=[dict(n0=i0, n1=i1, src=i0, t_in=i0 / fps, name=nm) for i0, i1, nm in gaps],
-        gap_gain=g_target,
+        reference_gap_clips=[dict(n0=i0, n1=i1, src=i0, t_in=i0 / fps, name=nm) for i0, i1, nm in gaps],
+        gap_gain=g_reference,
         pip=dict(
             width=pip_width,
             height=pip_height,

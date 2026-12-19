@@ -1,5 +1,5 @@
 """The body of the «Project for editing applications» options: the format as four buttons, a table with how the
-source and target videos are passed (and their container), the GPU when one of them is encoded on it, the
+source and reference videos are passed (and their container), the GPU when one of them is encoded on it, the
 audio of the media, the picture-in-picture (FCP7 XML / FCPXML) and "project only". Every control explains
 itself in its tooltip."""
 
@@ -30,9 +30,9 @@ if TYPE_CHECKING:
 
 FORMATS = [("fcp7xml", "FCP7 XML", "Premiere Pro, DaVinci Resolve"), ("fcpxml", "FCPXML", "Final Cut Pro, DaVinci Resolve"),
            ("otio", "OTIO", "OpenTimelineIO"), ("aaf", "AAF", "Avid, Pro Tools, Premiere Pro")]  # fmt: skip
-SOURCE_COLOR, TARGET_COLOR = theme.SOURCE, "#5aa2ff"
+SOURCE_COLOR, REFERENCE_COLOR = theme.SOURCE, "#5aa2ff"
 OPTIONS = {"project_format", "project_no_media", "project_source_video", "project_source_container",
-           "project_target_video", "project_target_container", "project_gpu", "project_gpu_quality",
+           "project_reference_video", "project_reference_container", "project_gpu", "project_gpu_quality",
            "project_audio_format", "project_hz", "project_bits", "project_bitrate", "project_pip_size",
            "project_pip_corner"}  # fmt: skip
 
@@ -56,7 +56,7 @@ class ProjectBody(QWidget):
         V, opts = self.view.opts.V, self.view.opts.opts
         self.lay.addWidget(self._formats(V.get("project_format")))
         self.lay.addWidget(self._video_table())
-        gpu = any(str(V.get(k)).startswith("gpu") for k in ("project_source_video", "project_target_video"))
+        gpu = any(str(V.get(k)).startswith("gpu") for k in ("project_source_video", "project_reference_video"))
         if gpu:
             line = self._line("GPU")
             line.addWidget(self._choice("project_gpu"))
@@ -121,7 +121,7 @@ class ProjectBody(QWidget):
         grid.setVerticalSpacing(8)
         for c, text in enumerate(("Video", "How it is passed", "Container")):
             grid.addWidget(self._muted(text, 11.5), 0, c)
-        for r, (side, label, color) in enumerate((("source", "SOURCE", SOURCE_COLOR), ("target", "TARGET", TARGET_COLOR)), 1):
+        for r, (side, label, color) in enumerate((("source", "SOURCE", SOURCE_COLOR), ("reference", "REFERENCE", REFERENCE_COLOR)), 1):
             name = QLabel(T(label))
             name.setStyleSheet(f"color:{color}; font-size:11px; font-weight:700;")
             grid.addWidget(name, r, 0)

@@ -28,11 +28,11 @@ def test_fraction() -> None:
 
 
 def test_analysis_path() -> None:
-    args = argparse.Namespace(target=Path("/films/movie.mkv"), source=Path("/films/other.mkv"))
+    args = argparse.Namespace(reference=Path("/films/movie.mkv"), source=Path("/films/other.mkv"))
     p = analysis_path(args)
     assert p.parent == Path("/films/movie.shotsync") and p.name.startswith("analysis.") and p.name.endswith(".json")
     assert p.name.endswith(".a1-1.json") and len(p.name) == len("analysis.12345678.a1-1.json")
-    args.source_track, args.target_track = 1, 0  # (another audio track: another analysis)
+    args.source_track, args.reference_track = 1, 0  # (another audio track: another analysis)
     assert analysis_path(args).name.endswith(".a2-1.json")
 
 
@@ -50,10 +50,10 @@ def test_one_analysis_per_audio_track(tmp_path) -> None:
     folder = work_dir(tgt)
     folder.mkdir()
     old = folder / f"analysis.{source_id(src)}.json"
-    old.write_text(json.dumps({"source": {"size": 10}, "options": {"source_track": 0, "target_track": 0}}))
+    old.write_text(json.dumps({"source": {"size": 10}, "options": {"source_track": 0, "reference_track": 0}}))
     assert find_saved(src, tgt) == old and find_saved(src, tgt, 1, 0) is None
     second = folder / f"analysis.{source_id(src)}.a2-1.json"
-    second.write_text(json.dumps({"source": {"size": 10}, "options": {"source_track": 1, "target_track": 0}}))
+    second.write_text(json.dumps({"source": {"size": 10}, "options": {"source_track": 1, "reference_track": 0}}))
     assert find_saved(src, tgt, 1, 0) == second and find_saved(src, tgt) == old
 
 

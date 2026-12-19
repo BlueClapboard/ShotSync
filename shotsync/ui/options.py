@@ -22,8 +22,8 @@ EXPORTS = [{'d': 'mkv', 'title': 'Synced MKV', 'opts': ['mkv', 'codec_mkv', 'bit
            'project_no_media',
            'project_source_video',
            'project_source_container',
-           'project_target_video',
-           'project_target_container',
+           'project_reference_video',
+           'project_reference_container',
            'project_gpu',
            'project_gpu_quality',
            'project_audio_format',
@@ -35,33 +35,33 @@ EXPORTS = [{'d': 'mkv', 'title': 'Synced MKV', 'opts': ['mkv', 'codec_mkv', 'bit
 TABS = [('Input', ['analysis', 'audio_language']),
  ('Picture', ['framing', 'speed', 'ivtc', 'analog', 'no_unverified']),
  ('Audio sync', ['waveform_sync', 'correct_drift', 'splice_max', 'splice_search']),
- ('Audio building', ['silent_gaps', 'source_polarity', 'target_eq', 'target_fade', 'crossfade']),
+ ('Audio building', ['silent_gaps', 'source_polarity', 'reference_eq', 'reference_fade', 'crossfade']),
  ('Reports', ['csv', 'snapshots']),
  ('Performance', ['hw_decode', 'gpu_compute', 'priority'])]
-ON_CARDS = ['source', 'target', 'source_track', 'target_track', 'external_subs_only', 'sub', 'target_sub', 'pitch']
+ON_CARDS = ['source', 'reference', 'source_track', 'reference_track', 'external_subs_only', 'sub', 'reference_sub', 'pitch']
 HIDDEN = ['analysis_only', 'subs', 'mkv_tracks']
 LABELS = {'hw_decode': 'Hardware decoding',
  'gpu_compute': 'GPU calculations (CUDA)',
  'priority': 'Analysis priority',
  'source': 'Source version',
- 'target': 'Target version',
+ 'reference': 'Reference version',
  'source_track': 'Source audio track',
- 'target_track': 'Target audio track',
+ 'reference_track': 'Reference audio track',
  'audio_language': 'Source audio language',
  'analysis': 'Another saved analysis',
  'framing': 'Framing',
  'speed': 'Speed',
  'ivtc': 'Remove telecine (IVTC)',
  'analog': 'Analogue source',
- 'no_unverified': 'Target audio in the unverified ranges',
+ 'no_unverified': 'Reference audio in the unverified ranges',
  'waveform_sync': 'Sync the audio by waveform',
  'correct_drift': 'Correct slow drift',
  'splice_max': 'Splice unmatched ranges up to (s)',
  'splice_search': 'Search for silence to splice (s)',
  'silent_gaps': 'Silent unmatched ranges',
- 'target_eq': 'Equalization of the target audio',
+ 'reference_eq': 'Equalization of the reference audio',
  'source_polarity': 'Polarity of the source audio',
- 'target_fade': 'Crossfade with the target audio (ms)',
+ 'reference_fade': 'Crossfade with the reference audio (ms)',
  'crossfade': 'Crossfade between segments (ms)',
  'mkv': 'File name',
  'audio': 'File name',
@@ -78,15 +78,15 @@ LABELS = {'hw_decode': 'Hardware decoding',
  'srt_subs': 'Subtitles to export',
  'subs': 'Sync the source embedded subtitles',
  'sub': 'Source external subtitles',
- 'target_sub': 'Subtitles already matching the target',
+ 'reference_sub': 'Subtitles already matching the reference',
  'external_subs_only': 'External subtitles only',
  'project_format': 'Project format',
  'project': 'Folder',
  'project_no_media': 'Do not generate the media (project only)',
  'project_source_video': 'Source video',
  'project_source_container': 'Source container',
- 'project_target_video': 'Target video',
- 'project_target_container': 'Target container',
+ 'project_reference_video': 'Reference video',
+ 'project_reference_container': 'Reference container',
  'project_gpu': 'GPU',
  'project_gpu_quality': 'GPU quality',
  'project_audio_format': 'Audio format',
@@ -123,12 +123,12 @@ CHOICE_NAMES = {
     'gpu_compute': {'auto': 'Automatic', 'off': 'Off (processor)'},
     'priority': {'normal': 'Normal', 'low': 'Low (gives way to the other programs)'},
     'pitch': {'keep': 'With pitch correction', 'speed': 'Without pitch correction'},
-    'target_eq': {'auto': 'Automatic (like the source audio)', 'off': 'Off'},
+    'reference_eq': {'auto': 'Automatic (like the source audio)', 'off': 'Off'},
     'source_polarity': {'auto': 'Automatic (as the analysis detects it)', 'normal': 'Normal', 'inverted': 'Inverted'},
     'project_source_video': VIDEO_MODES,
-    'project_target_video': VIDEO_MODES,
+    'project_reference_video': VIDEO_MODES,
     'project_source_container': CONTAINERS,
-    'project_target_container': CONTAINERS,
+    'project_reference_container': CONTAINERS,
     'project_pip_corner': {'bottom-right': 'Bottom right', 'bottom-left': 'Bottom left', 'top-right': 'Top right', 'top-left': 'Top left'},
     'project_gpu': {'auto': 'Automatic (the first one that works)',
  'nvidia': 'NVIDIA (NVENC)',
@@ -146,7 +146,7 @@ CHOICE_NAMES = {
     'ivtc': {'auto': 'Automatic', 'yes': 'Yes', 'no': 'No'},
 }
 DIALOGS = {'source': 'video',
- 'target': 'video',
+ 'reference': 'video',
  'analysis': 'analysis',
  'csv': 'save:.csv',
  'snapshots': 'folder',
@@ -155,24 +155,24 @@ DIALOGS = {'source': 'video',
  'project': 'folder',
  'subs_output': 'folder',
  'sub': 'sub',
- 'target_sub': 'sub'}
+ 'reference_sub': 'sub'}
 NAME_HINTS = {'analysis': 'empty = the one of this pair of videos',
- 'project': 'empty = folder named after the format next to the target',
- 'subs_output': 'empty = next to the target',
- 'mkv': 'empty = <target>.synced.mkv',
- 'audio': 'empty = automatic name next to the target'}
+ 'project': 'empty = folder named after the format next to the reference',
+ 'subs_output': 'empty = next to the reference',
+ 'mkv': 'empty = <reference>.synced.mkv',
+ 'audio': 'empty = automatic name next to the reference'}
 # the help of the window where the program's own (that of the command line) does not fit the window
 UI_HELP = {"analysis": "By default the saved analysis of this pair of videos is used. Choose another file here to use a"
                        " different one (for example, if you replaced the source video with another copy)"}
-TRACKS = {'source_track': 'source', 'target_track': 'target'}
+TRACKS = {'source_track': 'source', 'reference_track': 'reference'}
 NO_BITRATE = ['wav', 'flac']
 WITH_PIP = ['fcp7xml', 'fcpxml']
 DIFF_KINDS = {'missing_from_source': 'Missing from the source',
  'extra_in_source': 'Extra in the source',
  'repeated_in_source': 'Repeated frames in the source',
  'replaced': 'Replaced material',
- 'black_longer': 'Longer black in the target',
- 'black_shorter': 'Shorter black in the target'}
+ 'black_longer': 'Longer black in the reference',
+ 'black_shorter': 'Shorter black in the reference'}
 SUB_LISTS = {'mkv_subs': 'mkv', 'srt_subs': 'srt'}
 OUTPUTS = ['mkv',
  'audio',
@@ -180,7 +180,7 @@ OUTPUTS = ['mkv',
  'project',
  'subs',
  'sub',
- 'target_sub',
+ 'reference_sub',
  'external_subs_only',
  'analysis',
  'analysis_only',
@@ -192,10 +192,10 @@ OUTPUTS = ['mkv',
 DEPENDS = {
     "project_pip_size": lambda V: V.get("project_format") in WITH_PIP,
     "project_pip_corner": lambda V: V.get("project_format") in WITH_PIP,
-    "project_gpu": lambda V: any(str(m).startswith("gpu") for m in (V.get("project_source_video"), V.get("project_target_video"))),
-    "project_gpu_quality": lambda V: any(str(m).startswith("gpu") for m in (V.get("project_source_video"), V.get("project_target_video"))),
+    "project_gpu": lambda V: any(str(m).startswith("gpu") for m in (V.get("project_source_video"), V.get("project_reference_video"))),
+    "project_gpu_quality": lambda V: any(str(m).startswith("gpu") for m in (V.get("project_source_video"), V.get("project_reference_video"))),
     "project_source_container": lambda V: V.get("project_source_video") == "copy",
-    "project_target_container": lambda V: V.get("project_target_video") == "copy",
+    "project_reference_container": lambda V: V.get("project_reference_video") == "copy",
     "project_bits": lambda V: V.get("project_audio_format") != "aac",
     "project_bitrate": lambda V: V.get("project_audio_format") == "aac",
     "bitrate": lambda V: V.get("codec") not in NO_BITRATE,
@@ -204,7 +204,7 @@ DEPENDS = {
     "bits_mkv": lambda V: V.get("codec_mkv") in NO_BITRATE,
     "flac_level": lambda V: V.get("codec") == "flac",
     "flac_level_mkv": lambda V: V.get("codec_mkv") == "flac",
-    "target_track": lambda V: bool(V.get("waveform_sync")),
+    "reference_track": lambda V: bool(V.get("waveform_sync")),
     "correct_drift": lambda V: bool(V.get("waveform_sync")),
 }
 EXPORT_MAIN = [e["d"] for e in EXPORTS]
@@ -332,7 +332,7 @@ class Options:
         self.V["subs_off"] = {"mkv": [], "srt": []}
         self.V["mkv_layout"] = {"order": [], "edit": {}}
         self.V["format_by_hand"] = []
-        self.info = {"source": None, "target": None}  # what data.probe read of each video
+        self.info = {"source": None, "reference": None}  # what data.probe read of each video
         self.has_analysis = False
         self.auto_project = None
         self.auto_names = {}  # the automatic file or folder last shown for each output (it follows the videos)
@@ -374,13 +374,13 @@ class Options:
 
     def reset_all(self) -> None:
         """Back to the default values (keeps the two videos)."""
-        a, n = self.V.get("source"), self.V.get("target")
+        a, n = self.V.get("source"), self.V.get("reference")
         for d in self.order:
             self.V[d] = initial_value(self.opts[d])
         self.V["subs_off"] = {"mkv": [], "srt": []}
         self.V["mkv_layout"] = {"order": [], "edit": {}}
         self.V["format_by_hand"] = []
-        self.V["source"], self.V["target"] = a, n
+        self.V["source"], self.V["reference"] = a, n
 
     def load(self, g: dict | None) -> None:
         """The values saved last time (loadSaved): only the known ones, of the same type."""
@@ -422,7 +422,7 @@ class Options:
                 out.append({"key": f"{c}:{p}", "id": f"{c}{i + 1}", "text": True, "label": " · ".join(x for x in label if x)})
 
         files("sub", "f", "")
-        files("target_sub", "t", T("already synced"))
+        files("reference_sub", "t", T("already synced"))
         return out
 
     def sub_choice(self, which: str):
@@ -481,12 +481,12 @@ class Options:
                     changed.append(d)
         return changed
 
-    # --- tracks of the MKV: the target's, the synced audio and the synced subtitles, in order
+    # --- tracks of the MKV: the reference's, the synced audio and the synced subtitles, in order
     def mkv_items(self) -> list:
         """The tracks of the MKV in their order, each {id, kind, source, codec, name, lang, default, forced, on}.
-        By default: target video, synced audio, synced subtitles, target audio, target subtitles; the order and
+        By default: reference video, synced audio, synced subtitles, reference audio, reference subtitles; the order and
         values changed by hand (V.mkv_layout) on top. The synced subtitles are ticked with subs_off['mkv']."""
-        src, dst = self.info.get("source") or {}, self.info.get("target") or {}
+        src, dst = self.info.get("source") or {}, self.info.get("reference") or {}
         items = []
         v = dst.get("video")
         if v:
@@ -603,9 +603,9 @@ class Options:
         ds = [d for t in TABS for d in t[1]] + self.tab_options(len(TABS))
         return any(d in self.opts and self.is_used(d) for d in ds)
 
-    # --- the project folder follows the format and the target until it is changed by hand
+    # --- the project folder follows the format and the reference until it is changed by hand
     def auto_project_path(self, fmt: str) -> str:
-        d = str(self.V.get("target") or "").strip()
+        d = str(self.V.get("reference") or "").strip()
         i = max(d.rfind("\\"), d.rfind("/"))
         if not d or i < 0 or fmt not in FORMAT_FOLDERS:
             return ""
@@ -618,7 +618,7 @@ class Options:
         v = strip(v)
         if v == "" or v == strip(self.auto_project):
             return True
-        d = str(self.V.get("target") or "").strip()
+        d = str(self.V.get("reference") or "").strip()
         i = max(d.rfind("\\"), d.rfind("/"))
         return i >= 0 and any(v == d[: i + 1] + n for n in FORMAT_FOLDERS.values())
 
@@ -633,10 +633,10 @@ class Options:
         self.auto_project = auto
         return True
 
-    # --- the files and folders of the outputs: their automatic ones are shown (and follow the target, the format
+    # --- the files and folders of the outputs: their automatic ones are shown (and follow the reference, the format
     # and the audio language) until they are changed by hand
     def auto_name(self, d: str) -> str:
-        t = str(self.V.get("target") or "").strip()
+        t = str(self.V.get("reference") or "").strip()
         i = max(t.rfind("\\"), t.rfind("/"))
         if not t or i < 0:
             return ""
@@ -716,8 +716,8 @@ class Options:
         return back
 
     def forget_output_names(self) -> list:
-        """A new target: the files and folders of the outputs back to their automatic ones (next to the new
-        target), so that nothing is written where the previous film's went. Returns the options changed."""
+        """A new reference: the files and folders of the outputs back to their automatic ones (next to the new
+        reference), so that nothing is written where the previous film's went. Returns the options changed."""
         back = []
         for d in ("mkv", "audio", "subs_output", "project"):
             v = self.V.get(d)
@@ -727,7 +727,7 @@ class Options:
         return back
 
     def audio_tracks(self) -> tuple:
-        """The source and target audio tracks chosen (each pair of tracks has its own analysis)."""
+        """The source and reference audio tracks chosen (each pair of tracks has its own analysis)."""
 
         def track(d):
             try:
@@ -735,7 +735,7 @@ class Options:
             except (TypeError, ValueError):
                 return 0
 
-        return track("source_track"), track("target_track")
+        return track("source_track"), track("reference_track")
 
     def analysis_path(self) -> str:
         a = self.V.get("analysis")
@@ -747,9 +747,9 @@ class Options:
         V = self.V
         chosen = [] if mode == "analyse" else self.selected_exports()
         unused = {d for e in EXPORTS if e["d"] not in chosen for d in e["opts"]}
-        for d in ("source", "target"):
+        for d in ("source", "reference"):
             if not V.get(d):
-                errors.append(T("The source version is missing" if d == "source" else "The target version is missing"))
+                errors.append(T("The source version is missing" if d == "source" else "The reference version is missing"))
             else:
                 args.append(V[d])
         for d in self.order:

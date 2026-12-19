@@ -71,14 +71,14 @@ def test_the_editor_changes_the_shape_of_a_crossfade():
 def test_the_preview_plays_the_shapes(monkeypatch):
     info = {"audio": [(1, 48000)], "video": [0], "start": 0.0}
     monkeypatch.setattr(graphs, "_probe", lambda path: info)
-    d = {"target": {"frames": 750, "fps": 25}, "audio_speed": 1.0, "options": {}, "target_gain": 1.0,
+    d = {"reference": {"frames": 750, "fps": 25}, "audio_speed": 1.0, "options": {}, "reference_gain": 1.0,
          "audio": [{"start": 0, "end": 10, "A": 0.0, "fade_in": 500},
                    {"start": 10, "end": 20, "A": 0.1}, {"start": 22, "end": 30, "A": 0.2}]}  # fmt: skip
     usual, _ = graphs.build_graph(d, "s.mkv", "t.mkv", 0.0, False, False)
     assert "curve=qsin" in usual and "c1=qsin:c2=qsin" in usual and "curve=exp" not in usual
     d["audio"][0]["fade_in_curve"] = "exp"
     d["audio"][1]["xfade_in_curve"] = "log"  # (its crossfade with the clip before)
-    d["audio"][1]["xfade_out_curve"] = "gain"  # (with the target audio after it)
+    d["audio"][1]["xfade_out_curve"] = "gain"  # (with the reference audio after it)
     shaped, _ = graphs.build_graph(d, "s.mkv", "t.mkv", 0.0, False, False)
     assert "afade=t=in:st=0:d=0.500000:curve=exp" in shaped
     assert "c1=log:c2=log" in shaped and "c1=tri:c2=tri" in shaped
@@ -89,7 +89,7 @@ def test_the_preview_plays_the_shapes(monkeypatch):
 def test_the_shapes_are_saved_and_read_back(tmp_path):
     from shotsync.ui.editing import apply_edits
 
-    d = {"source": {"path": "", "fps": FPS, "frames": 100}, "target": {"fps": FPS, "frames": 100}, "segments": [],
+    d = {"source": {"path": "", "fps": FPS, "frames": 100}, "reference": {"fps": FPS, "frames": 100}, "segments": [],
          "audio": [], "ratio": 1.0}  # fmt: skip
     clips = [{"start": 0.0, "end": 2.0, "A": 0.0, "fade_in": 300, "fade_in_curve": "log"},
              {"start": 2.0, "end": 3.0, "A": 0.1, "xfade_in_curve": "gain"}]  # fmt: skip

@@ -38,7 +38,7 @@ class EditorPlayback:
             gap_eq += [{**e, "t": (a + b) / 2} for (a, b), e in preview.items() if e]
         return {**self.analysis, "segments": M["segments"], "audio": M["audio"], "gap_gains": M["gap_gains"],
                 "gap_eq": gap_eq, "eq_auto": self.eq_auto,
-                "polarity_option": self.polarity_option, "blank_ranges": M["blanks"], "target_levels": self.target_levels() if hasattr(self, "levels") else []}  # fmt: skip
+                "polarity_option": self.polarity_option, "blank_ranges": M["blanks"], "reference_levels": self.reference_levels() if hasattr(self, "levels") else []}  # fmt: skip
 
     def _new_player(self, t: float, playing: bool = False) -> None:
         from ...playback.viewer import EditorPlayer
@@ -47,7 +47,7 @@ class EditorPlayback:
         view = (old.picture.mode, old.picture.alpha) if old else (self.mode, self.alpha)
         pip = (old.picture.pip_w, old.picture.pip_dx, old.picture.pip_dy, old.picture.wipe) if old else None
         mute = old.mute if old else None
-        p = EditorPlayer(self.player_data(), self.source, self.target, self.keep_pitch, self.silent_gaps, i18n.language(), self.viewer)
+        p = EditorPlayer(self.player_data(), self.source, self.reference, self.keep_pitch, self.silent_gaps, i18n.language(), self.viewer)
         p.set_view(*view)
         if mute is not None:
             p.mute = mute
@@ -67,7 +67,7 @@ class EditorPlayback:
     def track_state(self) -> dict:
         """What the player shows and plays: the eyes of V2 / V1, M / S of A1 and A2 (a solo silences the other)."""
         trk = self.timeline.trk
-        s, t = trk["source"], trk["target"]
+        s, t = trk["source"], trk["reference"]
         return {"show_src": trk["picture"]["eye"], "show_dst": trk["frames"]["eye"],
                 "mute_src": s["mute"] or (t["solo"] and not s["solo"]), "mute_tgt": t["mute"] or (s["solo"] and not t["solo"])}  # fmt: skip
 
@@ -121,7 +121,7 @@ class EditorPlayback:
         st = self.src_state
         src = tc(st[0], self.analysis["source"]["fps"]) if st and st[0] >= 0 else "–"
         text = (f"<b style='color:{theme.TEXT}'>{T('SOURCE')}</b>&nbsp;&nbsp;{src}&nbsp;&nbsp;&nbsp;&nbsp;"
-                f"<b style='color:{theme.TEXT}'>{T('TARGET')}</b>&nbsp;&nbsp;{now}")  # fmt: skip
+                f"<b style='color:{theme.TEXT}'>{T('REFERENCE')}</b>&nbsp;&nbsp;{now}")  # fmt: skip
         if self.times.text() != text:  # (only when a frame changes, not every 4 ms)
             self.times.setText(text)
 

@@ -93,7 +93,7 @@ def shown(fr):
 
 @pytest.fixture()
 def plan():
-    """A plan like the audio one: source 0-10 s -> target +2 s; source 20-30 s -> target -5 s (10 s missing)."""
+    """A plan like the audio one: source 0-10 s -> reference +2 s; source 20-30 s -> reference -5 s (10 s missing)."""
     old = (state.run.audio_plan, state.run.speed)
     state.run.audio_plan = [
         SimpleNamespace(start=2.0, end=12.0, A=2.0),
@@ -120,7 +120,7 @@ def test_pgs_written_again_unchanged_is_read_the_same(tmp_path):
 def test_pgs_moved_trimmed_and_dropped(tmp_path, plan):
     sup = make_sup([(1.0, 3.0), (9.0, 11.0), (12.0, 14.0), (21.0, 23.0)])
     new, n, dropped = bs.retime_sup(sup, retime)
-    assert (n, dropped) == (3, 1)  # 12-14 s is not in the target
+    assert (n, dropped) == (3, 1)  # 12-14 s is not in the reference
     (tmp_path / "b.sup").write_bytes(new)
     starts = [a for a, _ in shown(frames(tmp_path / "b.sup"))]
     assert starts == [3.0, 11.0, 16.0]  # +2 s, +2 s (trimmed at 12 s), -5 s
@@ -153,7 +153,7 @@ def test_vobsub_written_and_read_back(tmp_path):
 
 
 def test_vobsub_retimed_with_speed_change(tmp_path, plan):
-    """PAL source (25 fps) into a 23.976 target: times and durations x1.0427; one dropped, one trimmed."""
+    """PAL source (25 fps) into a 23.976 reference: times and durations x1.0427; one dropped, one trimmed."""
     state.run.speed = 25 / (24000 / 1001)
     state.run.audio_plan = [
         SimpleNamespace(start=0.0, end=12.0, A=0.0),

@@ -2,16 +2,16 @@
 
 Nothing is exported or written (only the small text file with the audio graph, in the system temporary
 folder, while it plays):
-- picture: the open decoder of the target (video/stills, PyAV, on the graphics card when it can) gives the
+- picture: the open decoder of the reference (video/stills, PyAV, on the graphics card when it can) gives the
   frames from the chosen time, each at its own time; an ffmpeg process through a pipe if PyAV cannot read it;
 - sound: ffmpeg plays the audio graph of graphs.build_graph (the source audio of each range at its offset,
-  with the speed and pitch correction, and the target audio or silence where the source audio does not
+  with the speed and pitch correction, and the reference audio or silence where the source audio does not
   cover the film) and sends the samples through another pipe;
 - the sound is the clock: each frame is shown when the sound reaches its time.
 
 Under the picture, the two lanes of the Sync panel of the analysis view (picture and audio), with the playhead:
 clicking or dragging on them moves the playback. The preview does not do the fine work of the export
-(loudness of the target audio in each gap, joins moved to the quietest point, crossfades): it is for
+(loudness of the reference audio in each gap, joins moved to the quietest point, crossfades): it is for
 checking the sync.
 """
 
@@ -54,7 +54,7 @@ METER_BLOCK = SR // 50  # the level meters: the loudest point of every 20 ms of 
 HIDDEN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW: no console window for ffmpeg on Windows
 
 # the colours of the program (ui/theme.py)
-COLORS = {"ok": "#3b7a57", "image": "#8a5cc4", "unverified": "#ef5a52", "targetaudio": "#2c5d8f",
+COLORS = {"ok": "#3b7a57", "image": "#8a5cc4", "unverified": "#ef5a52", "referenceaudio": "#2c5d8f",
           "srcaudio": "#2a4a3a", "diff": "#f0c93a"}  # fmt: skip
 STYLE = """
 #player { background:#15171b; color:#e6e8ec; }
@@ -79,7 +79,7 @@ TEXTS_ES = {
     "Source audio, not validated by the waveform": "Audio del origen, sin validar por forma de onda",
     "Source audio, validated": "Audio del origen, validado",
     "Source audio, not validated": "Audio del origen, sin validar",
-    "Target audio": "Audio del destino",
+    "Reference audio": "Audio del destino",
     "Back 10 s (←)": "Atrás 10 s (←)",
     "Previous frame (,)": "Fotograma anterior (,)",
     "Play / pause (space)": "Reproducir / pausa (espacio)",
@@ -109,9 +109,9 @@ def tc(t: float) -> str:
 def sync_lanes(d: dict, T) -> tuple:
     """The analysis as the Sync panel of the analysis view draws it (the same rules as ui/syncmodel.py):
     (duration, picture bars, audio bars), each bar (start, end, colour class, text)."""
-    fps = float(d["target"]["fps"])
-    D = d["target"]["frames"] / fps
-    segs = [(t["target_start"], t["target_end"], t["offset_seconds"]) for t in d["segments"]]
+    fps = float(d["reference"]["fps"])
+    D = d["reference"]["frames"] / fps
+    segs = [(t["reference_start"], t["reference_end"], t["offset_seconds"]) for t in d["segments"]]
     diffs = [(x["n0"] / fps, (x["n0"] + max(x["frames_dst"], 0)) / fps, x["kind"]) for x in d["differences"]]
     audio = sorted((g["start"], g["end"], g["measured"], g["A"]) for g in d.get("audio", []))
     pic = [(a, b, "ok", f"{tc(a)} – {tc(b)} · {T('offset')} {off:.3f} s") for a, b, off in segs]
@@ -121,16 +121,16 @@ def sync_lanes(d: dict, T) -> tuple:
     pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Unconfirmed source audio')}") for a, b, m, _ in audio if m == "unverified"]
 
     label = {"ok": "Source audio, validated", "srcaudio": "Source audio, not validated",
-             "targetaudio": "Target audio"}  # fmt: skip
+             "referenceaudio": "Reference audio"}  # fmt: skip
     aud, pos = [], 0.0
     for a, b, m, A in audio:
         if a - pos > 0.02:
-            aud.append((pos, a, "targetaudio", T(label["targetaudio"])))
+            aud.append((pos, a, "referenceaudio", T(label["referenceaudio"])))
         cls = "srcaudio" if m == "unverified" else "ok"  # validated by the waveform or the picture, or not
         aud.append((a, b, cls, f"{tc(a)} – {tc(b)} · {T(label[cls])} · {T('offset')} {A:.3f} s"))
         pos = max(pos, b)
     if D - pos > 0.02:
-        aud.append((pos, D, "targetaudio", T(label["targetaudio"])))
+        aud.append((pos, D, "referenceaudio", T(label["referenceaudio"])))
     return D, pic, aud
 
 
@@ -263,7 +263,7 @@ class Picture(QWidget):
 
 def pitch_note(d: dict, T, language: str = "en") -> str:
     """How much the source audio's pitch changes without correction in this film, in cents (100 = a
-    semitone): it is played at the target's speed, so slowed down (e.g. PAL 25 -> 23.976) it sounds lower."""
+    semitone): it is played at the reference's speed, so slowed down (e.g. PAL 25 -> 23.976) it sounds lower."""
     speed = float(d.get("audio_speed") or d.get("speed") or 1.0)
     if speed <= 0 or abs(speed - 1) < 1e-6:
         return T("Same speed: same pitch")
@@ -280,10 +280,10 @@ class Player(QWidget):
 
     _peaks_ready = Signal()  # (from the thread that reads the peaks)
 
-    def __init__(self, d: dict, source: str, target: str, keep_pitch: bool, silent_gaps: bool, language: str):
+    def __init__(self, d: dict, source: str, reference: str, keep_pitch: bool, silent_gaps: bool, language: str):
         super().__init__()
         self.T = (lambda s: TEXTS_ES.get(s, s)) if language == "es" else (lambda s: s)
-        self._engine_init(d, source, target, keep_pitch, silent_gaps)
+        self._engine_init(d, source, reference, keep_pitch, silent_gaps)
         self.setObjectName("player")
         self.setAttribute(Qt.WA_StyledBackground)
         self.setStyleSheet(STYLE)
@@ -363,12 +363,12 @@ class Player(QWidget):
             else:
                 self._prep_timer.start()  # (the prepared sound, again with it)
 
-    def _engine_init(self, d: dict, source: str, target: str, keep_pitch: bool, silent_gaps: bool) -> None:
+    def _engine_init(self, d: dict, source: str, reference: str, keep_pitch: bool, silent_gaps: bool) -> None:
         """What plays: the two ffmpeg processes, the queues and the clock (shared with the editor's viewer)."""
-        self.d, self.source, self.target = d, source, target
+        self.d, self.source, self.reference = d, source, reference
         self.keep_pitch, self.silent_gaps = keep_pitch, silent_gaps
-        self.fps = float(d["target"]["fps"])
-        self.total = d["target"]["frames"] / self.fps
+        self.fps = float(d["reference"]["fps"])
+        self.total = d["reference"]["frames"] / self.fps
         fmt = QAudioFormat()
         fmt.setSampleRate(SR)
         fmt.setChannelCount(2)
@@ -389,7 +389,7 @@ class Player(QWidget):
             self.layout, self.channels = "stereo", ["L", "R"]
         self.mix = graphs.stereo_matrix(self.channels)
         self.meter, self.written = deque(), 0
-        self.mute = (False, True)  # A1 (the synced audio) and A2 (the whole target audio) muted: the editor's M and S
+        self.mute = (False, True)  # A1 (the synced audio) and A2 (the whole reference audio) muted: the editor's M and S
         # the loudest sample of the ranges that play raised over their original level (so that they are
         # lowered just enough not to clip, like the export): read in the background, ready in a moment
         self.peaks, self.peaks_gen, self.peaks_ready = {}, 0, False
@@ -412,7 +412,7 @@ class Player(QWidget):
 
         def read():
             try:
-                peaks = graphs.raised_peaks(d, self.source, self.target)
+                peaks = graphs.raised_peaks(d, self.source, self.reference)
             except (OSError, ValueError, KeyError, IndexError):
                 peaks = None
             if gen == self.peaks_gen:
@@ -472,7 +472,7 @@ class Player(QWidget):
     def _frame_size(self) -> tuple:
         if self.size is None:
             r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                                "stream=width,height,sample_aspect_ratio", "-of", "json", self.target],
+                                "stream=width,height,sample_aspect_ratio", "-of", "json", self.reference],
                                capture_output=True, text=True, creationflags=HIDDEN, check=False)  # fmt: skip
             s = json.loads(r.stdout or "{}").get("streams", [{}])[0]
             sar = s.get("sample_aspect_ratio", "1:1")
@@ -483,7 +483,7 @@ class Player(QWidget):
         return self.size
 
     def start(self, t: float) -> None:
-        """Plays (or, paused, shows the frame) from target time t."""
+        """Plays (or, paused, shows the frame) from reference time t."""
         self.stop()
         t = max(0.0, min(t, self.total - 0.5))
         self.t0 = self.paused_at = self.pos = t
@@ -509,7 +509,7 @@ class Player(QWidget):
         self.sound = holder
         self.procs = [sound]
         w, h = self._frame_size()
-        if stills.reader(self.target) is not None:  # the open decoder of the paused pictures goes on playing
+        if stills.reader(self.reference) is not None:  # the open decoder of the paused pictures goes on playing
             threading.Thread(target=self._decode_video, args=(t, w, h, gen), daemon=True).start()
         else:
             self._video_process(t, w, h, gen)
@@ -529,7 +529,7 @@ class Player(QWidget):
 
     def _sound_process(self, t: float):
         """The ffmpeg process that plays the audio graph from t: (process, graph file, where the graph ends)."""
-        graph, graph_end = graphs.build_graph(self.d, self.source, self.target, t, self.keep_pitch, self.silent_gaps,
+        graph, graph_end = graphs.build_graph(self.d, self.source, self.reference, t, self.keep_pitch, self.silent_gaps,
                                               self.layout, self.peaks, self.mute)  # fmt: skip
         lines = [x for x in graph.split(";\n") if not x.startswith("movie=")]  # the picture is decoded apart
         fd, gpath = tempfile.mkstemp(prefix="shotsync_preview_", suffix=".txt")
@@ -576,13 +576,13 @@ class Player(QWidget):
             self._kill_prep(prep)
 
     def _video_process(self, t0: float, w: int, h: int, gen: int, n: int | None = None) -> None:
-        """The target picture from frame n (default: the first frame at or after t0) by an ffmpeg process
+        """The reference picture from frame n (default: the first frame at or after t0) by an ffmpeg process
         (without PyAV, or if it failed)."""
         if n is None:
             n = math.ceil(t0 * self.fps - 1e-6)  # (the frame 'ffmpeg -ss t0' gives first)
         video = subprocess.Popen(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{max(0.0, (n - 0.5) / self.fps):.4f}",
-             "-i", self.target, "-map", "0:v:0", "-vf", native(self.target) + f"scale={w}:{h},format=rgb24",
+             "-i", self.reference, "-map", "0:v:0", "-vf", native(self.reference) + f"scale={w}:{h},format=rgb24",
              "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],  # each frame once (no repeated frames)
             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
         )  # fmt: skip
@@ -600,13 +600,13 @@ class Player(QWidget):
             except queue.Full:
                 continue
 
-    # Each target frame is due at its own time, n / fps (as each source frame is, in the editor): not at t0 for
-    # the first one, which starts up to a frame after t0. Otherwise the whole target would run up to a frame early
+    # Each reference frame is due at its own time, n / fps (as each source frame is, in the editor): not at t0 for
+    # the first one, which starts up to a frame after t0. Otherwise the whole reference would run up to a frame early
     # against the source, a different amount at each start (visible at the cuts).
 
     def _decode_video(self, t0: float, w: int, h: int, gen: int) -> None:
-        """The target picture from t0 with the open decoder (video/stills), each frame once, at its own time."""
-        r, n = stills.reader(self.target), None
+        """The reference picture from t0 with the open decoder (video/stills), each frame once, at its own time."""
+        r, n = stills.reader(self.reference), None
         try:
             token, frame = r.play_from(t0)
             while gen == self.gen and frame is not None:
@@ -617,7 +617,7 @@ class Player(QWidget):
         except Exception:  # noqa: BLE001 - PyAV failed on this video: ffmpeg plays on from the next frame
             if r.closed or gen != self.gen:
                 return
-            stills.broken(self.target)
+            stills.broken(self.reference)
             self._video_process(t0, w, h, gen, None if n is None else n + 1)
 
     def _read_video(self, p, w, h, gen, n, t0):
@@ -759,7 +759,7 @@ class Player(QWidget):
 
     def show_still(self, t: float) -> None:
         w, h = self._frame_size()
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.4f}", "-i", self.target,
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.4f}", "-i", self.reference,
                             "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgb24", "-f", "rawvideo",
                             "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         if len(r.stdout) >= w * h * 3:

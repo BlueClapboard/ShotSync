@@ -10,12 +10,12 @@ import json
 
 from .. import theme
 
-RESIZABLE = ("sync", "picture", "frames", "source", "target")
-MIN_H = {"sync": 16, "picture": 28, "frames": 28, "source": 40, "target": 40}  # (the name and the buttons of the header fit)
+RESIZABLE = ("sync", "picture", "frames", "source", "reference")
+MIN_H = {"sync": 16, "picture": 28, "frames": 28, "source": 40, "reference": 40}  # (the name and the buttons of the header fit)
 MAX_H = 400
 EDGE = 3  # px around the lower edge of a header that drag it
 KEY = "editor/track_heights"
-KINDS = (("sync",), ("picture", "frames"), ("source", "target"))  # (Shift + double click: all the tracks of the same kind)
+KINDS = (("sync",), ("picture", "frames"), ("source", "reference"))  # (Shift + double click: all the tracks of the same kind)
 STEP, FINE = 8, 2  # px a notch of the wheel (Ctrl: finer)
 
 

@@ -25,7 +25,7 @@ from collections import OrderedDict
 from ..resources import hw_decode
 
 FORWARD = 1.5  # s: a frame up to this much after the last one read is reached by decoding on, without seeking
-_KEEP = 4  # decoders kept open (the source and the target of the last films opened)
+_KEEP = 4  # decoders kept open (the source and the reference of the last films opened)
 _READERS: OrderedDict = OrderedDict()
 _LOCK = threading.Lock()
 _BROKEN: set = set()  # videos PyAV could not read: ffmpeg reads them

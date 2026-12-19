@@ -34,10 +34,10 @@ class TimelineDrawing:
         g.save()
         g.setClipRect(QRectF(LABEL, 0, W - LABEL - 8, self.height()))
         self.draw_sync(g, rows["sync"])
-        self.draw_clip(g, 0, self.m.duration, rows["frames"], theme.CLIP_COLORS["dst"], self.target.replace("\\", "/").split("/")[-1])
+        self.draw_clip(g, 0, self.m.duration, rows["frames"], theme.CLIP_COLORS["dst"], self.reference.replace("\\", "/").split("/")[-1])
         self.draw_picture(g, rows["picture"])
         self.draw_source_audio(g, rows["source"])
-        self.draw_target_audio(g, rows["target"])
+        self.draw_reference_audio(g, rows["reference"])
         xe = self.x(self.m.duration)  # past the end of the film
         if xe < W - 8:
             y0 = rows["sync"]["y"]
@@ -375,7 +375,7 @@ class TimelineDrawing:
                 fill(f["start"], f["end"], C["srcaudio"] if f.get("measured") == "unverified" else C["ok"], lane2)
         for a, b, blank in d["a1gaps"]:  # (over the clips and at least 2 px, as the differences: seen in the whole film)
             if not blank and b - a > 0.02:
-                fill(a, b, theme.TARGET_AUDIO_BRIGHT, lane2, 2)
+                fill(a, b, theme.REFERENCE_AUDIO_BRIGHT, lane2, 2)
 
     def draw_clip(self, g, a: float, b: float, r: dict, colors, label: str = "") -> dict:
         """A clip as Premiere draws it: a box with a darker strip on top with its name; returns where its
@@ -477,15 +477,15 @@ class TimelineDrawing:
 
     def draw_source_audio(self, g, r: dict) -> None:
         d, M = self.m.d, self.m.model
-        w, wt = self.waves["source"], self.waves["target"]
+        w, wt = self.waves["source"], self.waves["reference"]
         for p0, p1, blank in d["a1gaps"]:
             if not self._on(p0, p1):
                 continue
             if not blank:
                 if p1 - p0 > 0.02:
                     gg = sum(float(e["gain_db"]) for e in M["gap_gains"] if p0 <= e["t"] < p1)
-                    c = self.draw_clip(g, p0, p1, r, theme.CLIP_COLORS["target"],
-                                       T("Target audio") + (f" · {'+' if gg > 0 else ''}{gg:g} dB" if gg else ""))  # fmt: skip
+                    c = self.draw_clip(g, p0, p1, r, theme.CLIP_COLORS["reference"],
+                                       T("Reference audio") + (f" · {'+' if gg > 0 else ''}{gg:g} dB" if gg else ""))  # fmt: skip
                     self.draw_wave(g, c, wt, max(p0, self.a), min(p1, self.b), 0, 1, "rgba(205,224,245,.75)", gg)
                     self.draw_eq_mark(g, p0, p1, r)
                 continue
@@ -525,7 +525,7 @@ class TimelineDrawing:
             g.drawText(QPointF(LABEL + 10, r["y"] + r["h"] - 10), T("No saved audio to draw the waveform (analyse again)."))
 
     def draw_eq_mark(self, g, p0: float, p1: float, r: dict) -> None:
-        """«EQ» on a target audio range that has an equalization (EQ Match, or the automatic one)."""
+        """«EQ» on a reference audio range that has an equalization (EQ Match, or the automatic one)."""
         e = next((x for x in self.m.model.get("gap_eq", []) if p0 <= x["t"] < p1), None)
         if not ((e is not None and not e.get("off")) or (e is None and self.eq_auto_active)):
             return
@@ -570,9 +570,9 @@ class TimelineDrawing:
                 vs = fadecurve.gain(shape, [1 - u for u in us] if out else us)
                 g.drawPolyline(QPolygonF([QPointF(x, y0 + h - 2 - float(v) * (h - 4)) for x, v in zip(xs, vs)]))
 
-    def draw_target_audio(self, g, r: dict) -> None:
-        c = self.draw_clip(g, 0, self.m.duration, r, theme.CLIP_COLORS["target"], self.target.replace("\\", "/").split("/")[-1])
-        w = self.waves["target"]
+    def draw_reference_audio(self, g, r: dict) -> None:
+        c = self.draw_clip(g, 0, self.m.duration, r, theme.CLIP_COLORS["reference"], self.reference.replace("\\", "/").split("/")[-1])
+        w = self.waves["reference"]
         if w.mm is None:
             g.setFont(self.font_label)
             g.setPen(QColor("#d6e2ef"))

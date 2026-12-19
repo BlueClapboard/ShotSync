@@ -8,9 +8,9 @@ from .media import _editor_par, _fit_size, _rate, _uri
 
 
 def write_fcpxml(path: Path, m: dict) -> Path:
-    """FCPXML 1.9 project (Final Cut Pro 10.4.1 or later, DaVinci Resolve). Primary storyline: the target
+    """FCPXML 1.9 project (Final Cut Pro 10.4.1 or later, DaVinci Resolve). Primary storyline: the reference
     video; above it (lane 1) the source video as picture-in-picture; below (lanes -1, -2, -3) the full
-    target audio, the source audio by segments and the target audio in the unmatched ranges. Markers on
+    reference audio, the source audio by segments and the reference audio in the unmatched ranges. Markers on
     the primary clip."""
     from fractions import Fraction
     from xml.sax.saxutils import quoteattr as qa
@@ -63,9 +63,9 @@ def write_fcpxml(path: Path, m: dict) -> Path:
         )
         return rid
 
-    r_vd, _ = asset_video(m["target_video"])
+    r_vd, _ = asset_video(m["reference_video"])
     r_vo, (on_, od_) = asset_video(m["source_video"])
-    r_ad, r_ao = asset_audio(m["target_audio"]), asset_audio(m["source_audio"])
+    r_ad, r_ao = asset_audio(m["reference_audio"]), asset_audio(m["source_audio"])
 
     # picture-in-picture: the editor fits the whole source into the sequence ("Fit"); the scale is applied on
     # top of that. Position: offset of the centre in % of the sequence height (upwards)
@@ -85,7 +85,7 @@ def write_fcpxml(path: Path, m: dict) -> Path:
             f"{transform}</asset-clip>"
         )
     children.append(
-        f'<asset-clip ref="{r_ad}" lane="-1" offset="0s" name={qa(_t("Full target audio"))} start="0s" '
+        f'<asset-clip ref="{r_ad}" lane="-1" offset="0s" name={qa(_t("Full reference audio"))} start="0s" '
         f'duration="{T(m["total"])}" audioRole="dialogue"/>'
     )
     for c in m["source_audio_clips"]:
@@ -95,7 +95,7 @@ def write_fcpxml(path: Path, m: dict) -> Path:
         )
     g = m["gap_gain"]
     volume = f'<adjust-volume amount="{g:.2f}dB"/>' if g is not None and abs(g) > 0.05 else ""
-    for c in m["target_gap_clips"]:
+    for c in m["reference_gap_clips"]:
         children.append(
             f'<asset-clip ref="{r_ad}" lane="-3" offset="{T(c["n0"])}" name={qa(c["name"])} '
             f'start="{T(c["src"])}" duration="{T(c["n1"] - c["n0"])}" audioRole="dialogue">'
@@ -120,7 +120,7 @@ def write_fcpxml(path: Path, m: dict) -> Path:
         f'<library><event name="ShotSync"><project name={qa(m["name"])}>'
         f'<sequence format="{f_seq}" duration="{T(m["total"])}" tcStart="0s" tcFormat="NDF" '
         f'audioLayout="{layout_name}" audioRate="{rate_name}"><spine>'
-        f'<asset-clip ref="{r_vd}" offset="0s" name={qa(m["target_video"]["path"].name)} start="0s" '
+        f'<asset-clip ref="{r_vd}" offset="0s" name={qa(m["reference_video"]["path"].name)} start="0s" '
         f'duration="{T(m["total"])}" tcFormat="NDF">{"".join(children)}{marks}</asset-clip>'
         "</spine></sequence></project></event></library>\n</fcpxml>\n"
     )

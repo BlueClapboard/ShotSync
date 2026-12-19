@@ -132,22 +132,22 @@ def probe(path: Path, language: str = "en") -> dict:
 TRACKS = {}  # video path -> audio track of the analysis open (its measured audio and waveform are those of that track)
 
 
-def audio_cache(p: Path, suffix: str, target) -> Path:
+def audio_cache(p: Path, suffix: str, reference) -> Path:
     """What the analysis keeps of the audio track of video p that the open analysis uses (see TRACKS)."""
     from ..video.reader import cache_file_track
 
-    return cache_file_track(p, suffix, TRACKS.get(str(p), 0), Path(target) if target else p)
+    return cache_file_track(p, suffix, TRACKS.get(str(p), 0), Path(reference) if reference else p)
 
 
-def find_analysis(path: str, target: str, source: str = "", source_track=0, target_track=0) -> dict:
+def find_analysis(path: str, reference: str, source: str = "", source_track=0, reference_track=0) -> dict:
     """Is there a saved analysis? (empty path: the one of this pair of videos, see analysis_store.find_saved:
     without the source video it cannot be known which one it is)."""
     from ..analysis_store import find_saved
 
     if not path:
-        if not (target and source and Path(source).is_file()):
+        if not (reference and source and Path(source).is_file()):
             return {"ok": False, "path": ""}
-        found = find_saved(Path(source), Path(target), source_track, target_track)
+        found = find_saved(Path(source), Path(reference), source_track, reference_track)
         if found is None:
             return {"ok": False, "path": ""}
         path = str(found)
@@ -292,21 +292,21 @@ def _gpu_names(hidden: dict) -> list:
         return []
 
 
-def analysis_model(path: str, target: str, source: str = "", source_track=0, target_track=0) -> dict:
-    """The saved analysis as the window draws it: target duration, video segments, differences and audio
-    ranges, all in target seconds."""
-    found = find_analysis(path, target, source, source_track, target_track)
+def analysis_model(path: str, reference: str, source: str = "", source_track=0, reference_track=0) -> dict:
+    """The saved analysis as the window draws it: reference duration, video segments, differences and audio
+    ranges, all in reference seconds."""
+    found = find_analysis(path, reference, source, source_track, reference_track)
     if not found["ok"]:
         return {"ok": False}
     d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
-    use_tracks(d, source, target)
-    fps = float(d["target"]["fps"])
+    use_tracks(d, source, reference)
+    fps = float(d["reference"]["fps"])
     return {
         "ok": True,
         "fps": fps,
         "source_fps": float(d["source"]["fps"]),
-        "duration": d["target"]["frames"] / fps,
-        "segments": [[t["target_start"], t["target_end"], t["offset_seconds"]] for t in d["segments"]],
+        "duration": d["reference"]["frames"] / fps,
+        "segments": [[t["reference_start"], t["reference_end"], t["offset_seconds"]] for t in d["segments"]],
         "differences": [
             [x["n0"] / fps, (x["n0"] + max(x["frames_dst"], 0)) / fps, x["kind"], max(x["frames_src"], 0)]
             for x in d["differences"]
@@ -320,14 +320,14 @@ def analysis_model(path: str, target: str, source: str = "", source_track=0, tar
         ],
         "audio_info": [[g.get("confidence", 0)] for g in d["audio"]],
         "source_path": d["source"].get("path", ""),
-        "target_path": d["target"].get("path", ""),
+        "reference_path": d["reference"].get("path", ""),
         "audio_speed": float(d.get("audio_speed") or d.get("speed") or 1.0),
         # what the editor changes, as the analysis keeps it
         "raw": {
             "path": found["path"],
             "ratio": float(d["ratio"]),
             "source_frames": int(d["source"]["frames"]),
-            "target_frames": int(d["target"]["frames"]),
+            "reference_frames": int(d["reference"]["frames"]),
             "segments": [
                 {k: t[k] for k in ("a0", "a1", "offset_frames", "shots", "confidence", "non_matching_shots",
                                    "different_length_shots", "edited") if k in t}
@@ -355,19 +355,19 @@ PEAKS = {}
 PEAKS_RATE = 100  # waveform points per second
 
 
-def use_tracks(d: dict, source: str = "", target: str = "") -> None:
+def use_tracks(d: dict, source: str = "", reference: str = "") -> None:
     """The audio tracks of an analysis: its measured audio and waveforms are those of these tracks (TRACKS)."""
     o = d.get("options", {}) if isinstance(d, dict) else {}
     for path, key in ((source or d.get("source", {}).get("path", ""), "source_track"),
-                      (target or d.get("target", {}).get("path", ""), "target_track")):  # fmt: skip
+                      (reference or d.get("reference", {}).get("path", ""), "reference_track")):  # fmt: skip
         if path:
             TRACKS[str(Path(path))] = int(o.get(key) or 0)
 
 
-def waveform(path: str, target: str = "") -> tuple:
+def waveform(path: str, reference: str = "") -> tuple:
     """Waveform of a video for the editor, as Premiere draws it: for every 10 ms the lowest and the highest
     point of the wave (int8 pairs, full scale = ±127, all channels mixed), from the audio that the analysis
-    keeps in the target's work folder (nothing is decoded or written). Returns (bytes, speed of that audio),
+    keeps in the reference's work folder (nothing is decoded or written). Returns (bytes, speed of that audio),
     or (b"", 0) if there is none. Closer, the editor asks for the real samples (samples())."""
     import numpy as np
 
@@ -375,7 +375,7 @@ def waveform(path: str, target: str = "") -> tuple:
     from ..video.reader import cache_write, track_suffix
 
     p = Path(path)
-    tg = Path(target) if target else p
+    tg = Path(reference) if reference else p
     cache = audio_cache(p, ".measure_audio.npz", tg)
     if not p.is_file() or not cache.is_file():
         return b"", 0.0
@@ -413,12 +413,12 @@ SAMPLES = {}
 SAMPLES_RATE = 48000  # the real waveform of the editor, at the sample
 
 
-def samples(path: str, target: str, t0: float, dur: float) -> tuple:
+def samples(path: str, reference: str, t0: float, dur: float) -> tuple:
     """The real wave of a video between t0 and t0 + dur (in the timeline of the audio of the analysis, i.e.
     with its speed corrected), all channels mixed, int16 at 48 kHz, decoded from the original: the editor
     asks for it when it is zoomed in closer than the 10 ms of waveform(). Returns (bytes, the exact start)."""
     p = Path(path)
-    cache = audio_cache(p, ".measure_audio.npz", target)
+    cache = audio_cache(p, ".measure_audio.npz", reference)
     if not p.is_file() or not cache.is_file():
         return b"", t0
     begin = max(0.0, t0)
@@ -484,7 +484,7 @@ def _lag(key: str, data: bytes, x, sr8: int, u0: float) -> float:
 _START = {}
 
 
-def clip_peaks(path: str, target: str, ranges: list) -> list:
+def clip_peaks(path: str, reference: str, ranges: list) -> list:
     """The peak of the original audio of a video in each range [u0, u1] (s, in the timeline of the audio of
     the analysis), all its channels, in dBFS (None: silence or not read): the editor's Audio gain window.
     Decoded from the original, only those ranges; nothing is kept on disk."""
@@ -495,7 +495,7 @@ def clip_peaks(path: str, target: str, ranges: list) -> list:
 
     from ..playback import editcache
     p = Path(path)
-    cache = audio_cache(p, ".measure_audio.npz", target)
+    cache = audio_cache(p, ".measure_audio.npz", reference)
     if not p.is_file() or not cache.is_file():
         return [None] * len(ranges)
     _x, _sr8, track, speed = _measure_audio(cache)
@@ -607,9 +607,9 @@ def thumbnail(path: str) -> bytes:
 
 
 def source_time(analysis: dict, t: float) -> tuple:
-    """Source time that corresponds to target time t, and whether it is inside a synced segment (outside one,
+    """Source time that corresponds to reference time t, and whether it is inside a synced segment (outside one,
     the offset of the nearest earlier segment is used)."""
-    fps_t, fps_s = float(analysis["target"]["fps"]), float(analysis["source"]["fps"])
+    fps_t, fps_s = float(analysis["reference"]["fps"]), float(analysis["source"]["fps"])
     ratio = float(analysis.get("ratio", 1.0))
     fn = t * fps_t
     best, inside = None, False
@@ -625,18 +625,18 @@ def source_time(analysis: dict, t: float) -> tuple:
     return a / fps_s, inside
 
 
-def compare_frames(source: str, target: str, t: float, analysis: str = "") -> dict:
-    """'Ver': the target frame at t and the source frame the analysis pairs with it."""
+def compare_frames(source: str, reference: str, t: float, analysis: str = "") -> dict:
+    """'Ver': the reference frame at t and the source frame the analysis pairs with it."""
     import base64
 
-    found = find_analysis(analysis, target, source, TRACKS.get(str(Path(source)), 0) if source else 0,
-                          TRACKS.get(str(Path(target)), 0) if target else 0)  # fmt: skip
-    out = {"t": t, "target": None, "source": None, "inside": False}
+    found = find_analysis(analysis, reference, source, TRACKS.get(str(Path(source)), 0) if source else 0,
+                          TRACKS.get(str(Path(reference)), 0) if reference else 0)  # fmt: skip
+    out = {"t": t, "reference": None, "source": None, "inside": False}
     d = json.loads(Path(found["path"]).read_text(encoding="utf-8")) if found["ok"] else None
     t_grab = t
     if d:  # the whole frame at t: ffmpeg gives the frames that start at the time asked or later, so half a
         # frame before the start of the frame (asking for a time inside it gave the next one)
-        fps_t = float(d["target"]["fps"])
+        fps_t = float(d["reference"]["fps"])
         n = int(t * fps_t + 1e-6)
         t = n / fps_t
         t_grab = max(0.0, (n - 0.5) / fps_t)
@@ -644,8 +644,8 @@ def compare_frames(source: str, target: str, t: float, analysis: str = "") -> di
     # a frame that cannot be read (e.g. a time after the end of the video) leaves its box empty, with a short
     # explanation in the window, instead of the ffmpeg error
     try:
-        img = _grab_frame(Path(target), t_grab)
-        out["target"] = "data:image/jpeg;base64," + base64.b64encode(img).decode()
+        img = _grab_frame(Path(reference), t_grab)
+        out["reference"] = "data:image/jpeg;base64," + base64.b64encode(img).decode()
     except RuntimeError:
         pass
     if d:

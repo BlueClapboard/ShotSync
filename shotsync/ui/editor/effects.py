@@ -90,7 +90,7 @@ class EffectsPanel(QFrame):
         self.section(T("Audio"))
         self.eq_btn = QPushButton("EQ Match…")
         self.eq_btn.setFocusPolicy(Qt.NoFocus)
-        self.eq_btn.setToolTip(T("The equalization of the selected target audio ranges, as iZotope RX's EQ Match"))
+        self.eq_btn.setToolTip(T("The equalization of the selected reference audio ranges, as iZotope RX's EQ Match"))
         if on_eq_match is not None:
             self.eq_btn.clicked.connect(on_eq_match)
         self.lay.addWidget(self.eq_btn)

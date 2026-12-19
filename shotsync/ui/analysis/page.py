@@ -46,9 +46,9 @@ class WindowPage:
         body.addLayout(main, 1)
         videos = QGridLayout()
         videos.setSpacing(16)
-        self.cards = {s: VideoCard(self, s) for s in ("source", "target")}
+        self.cards = {s: VideoCard(self, s) for s in ("source", "reference")}
         videos.addWidget(self.cards["source"], 0, 0)
-        videos.addWidget(self.cards["target"], 0, 1)
+        videos.addWidget(self.cards["reference"], 0, 1)
         videos.setColumnStretch(0, 1)
         videos.setColumnStretch(1, 1)
         main.addLayout(videos)
@@ -135,7 +135,7 @@ class WindowPage:
         self.analyse_btn.clicked.connect(lambda: self.launch("analyse"))
         pair(self.cancel_btn, self.analyse_btn)
         self.edit_btn = QPushButton(T("Edit"))
-        self.edit_btn.setToolTip(T("Opens the editor: the analysis on a timeline down to single frames, with the source and target frames side by side"))
+        self.edit_btn.setToolTip(T("Opens the editor: the analysis on a timeline down to single frames, with the source and reference frames side by side"))
         self.edit_btn.setStyleSheet("font-size:14px; min-height:24px;")
         self.edit_btn.clicked.connect(self.open_editor)
         lay.addWidget(self.edit_btn)
@@ -231,7 +231,7 @@ class WindowPage:
             self.load_system(True)
             return
         cmd = [console_python(), "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--upgrade",
-               "--target", cuda.ADDON, cuda.PACKAGE]  # fmt: skip
+               "--reference", cuda.ADDON, cuda.PACKAGE]  # fmt: skip
         job = qt_job(cmd, str(ROOT_DIR))
         job.line.connect(self._line)
         job.done.connect(self._done)

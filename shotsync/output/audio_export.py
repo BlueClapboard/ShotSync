@@ -48,7 +48,7 @@ def _kbps(text: str) -> int:
 
 
 def encode_audio(
-    wav: Path, codec: str, bitrate, bits: int, args: argparse.Namespace, target: Path, flac_level: int = 5
+    wav: Path, codec: str, bitrate, bits: int, args: argparse.Namespace, reference: Path, flac_level: int = 5
 ) -> Path:
     """Encodes the WAV master (or converts its bit depth), keeping the channels of the source audio. bits:
     bit depth of the result if it is WAV or FLAC (the master may have more: it is reduced with dither)."""
@@ -69,7 +69,7 @@ def encode_audio(
         cmd += ["-af", ",".join(filters)]
     if info["enc"] is None:
         cmd += output_codec_args(
-            target if target.suffix.lower() in (".wav", ".flac") else target.with_suffix(".wav"), bits
+            reference if reference.suffix.lower() in (".wav", ".flac") else reference.with_suffix(".wav"), bits
         )
     elif codec == "flac":
         cmd += ["-c:a", "flac", "-sample_fmt", "s16" if bits == 16 else "s32", "-compression_level", str(flac_level)]
@@ -86,9 +86,9 @@ def encode_audio(
         if codec == "opus" and n_out > 2:
             cmd += ["-mapping_family", "1"]
     language = args.audio_language or list_tracks(args.source, "a")[args.source_track]["language"]
-    cmd += ["-metadata:s:a:0", f"language={language}", str(target)]
+    cmd += ["-metadata:s:a:0", f"language={language}", str(reference)]
     label = _t("encoding to {0}").format(info["desc"]) + (
         f" ({cmd[cmd.index('-b:a') + 1]})" if "-b:a" in cmd else ""
     )
     ffmpeg_with_progress(cmd, label, duration(wav))
-    return target
+    return reference

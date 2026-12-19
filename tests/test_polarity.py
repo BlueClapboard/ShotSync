@@ -12,7 +12,7 @@ def pair(n_windows=20, invert=False, offset=0.3, seed=2):
     n = SR * 8 * n_windows
     x_dst = rng.standard_normal(n).astype(np.float32)
     k = int(offset * SR)
-    x_src = np.concatenate([x_dst[k:], np.zeros(k, np.float32)])  # target time t plays source time t - offset
+    x_src = np.concatenate([x_dst[k:], np.zeros(k, np.float32)])  # reference time t plays source time t - offset
     x_src = x_src + 0.3 * rng.standard_normal(n).astype(np.float32)
     return (-x_src if invert else x_src), x_dst
 
@@ -52,7 +52,7 @@ def test_the_preview_inverts_the_source_pieces(monkeypatch):
 
     info = {"audio": [(1, 48000)], "video": [0], "start": 0.0}
     monkeypatch.setattr(graphs, "_probe", lambda path: info)
-    d = {"target": {"frames": 750, "fps": 25}, "audio_speed": 1.0, "options": {}, "target_gain": 1.0,
+    d = {"reference": {"frames": 750, "fps": 25}, "audio_speed": 1.0, "options": {}, "reference_gain": 1.0,
          "audio": [{"start": 0, "end": 10, "A": 0.0}, {"start": 20, "end": 30, "A": 0.0}]}  # fmt: skip
     normal, _ = graphs.build_graph(d, "s.mkv", "t.mkv", 0.0, False, False)
     inverted, _ = graphs.build_graph({**d, "source_polarity": -1}, "s.mkv", "t.mkv", 0.0, False, False)

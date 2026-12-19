@@ -12,8 +12,8 @@ class Wave:
     """The waveform of one video: 10 ms points (lowest, highest) for far away, and the real samples read
     from the original as they are needed close up (data.waveform and data.samples)."""
 
-    def __init__(self, path: str, target: str, on_ready):
-        self.path, self.target, self.on_ready = path, target, on_ready
+    def __init__(self, path: str, reference: str, on_ready):
+        self.path, self.reference, self.on_ready = path, reference, on_ready
         self.mm, self.n, self.rate, self.speed = None, 0, 100, 1.0
         self.fine: dict = {}  # chunk number -> (start, int16 samples) or None while it is read
         self.sign = 1  # -1: drawn inverted, as it is heard (the polarity of the source audio: audio/polarity)
@@ -24,7 +24,7 @@ class Wave:
         try:
             from ..data import PEAKS_RATE, waveform
 
-            data, speed = waveform(self.path, self.target)
+            data, speed = waveform(self.path, self.reference)
         except Exception:  # noqa: BLE001 (no waveform: the track says so)
             data, speed = b"", 0
         if data:
@@ -64,7 +64,7 @@ class Wave:
 
             from ..data import samples
 
-            data, start = samples(self.path, self.target, c * CHUNK, CHUNK + 0.02)
+            data, start = samples(self.path, self.reference, c * CHUNK, CHUNK + 0.02)
             x = np.frombuffer(data, np.int16)
             with self.lock:
                 self.fine[c] = (float(start), _flip_samples(x) if self.sign < 0 else x)

@@ -1,4 +1,4 @@
-"""The polarity of the source audio against the target audio: a source with its phase inverted (every sample
+"""The polarity of the source audio against the reference audio: a source with its phase inverted (every sample
 with the opposite sign) is common. Detected once in the analysis for the whole film; the source audio is then
 inverted (exact: only the sign of each sample changes) for measuring and, as the option says, in what is heard:
 the export, the preview, the editor and the waveform the editor shows.
@@ -39,7 +39,7 @@ def window_vote(ref: np.ndarray, seg: np.ndarray, max_lag: int):
 
 
 def detect(x_src: np.ndarray, x_dst: np.ndarray, windows, long: int, max_lag: int, sr: int) -> dict:
-    """The polarity of the source audio: windows: (target sample p, offset A in s). Returns {"sign": ±1,
+    """The polarity of the source audio: windows: (reference sample p, offset A in s). Returns {"sign": ±1,
     "inverted": votes, "same": votes}."""
     windows = list(windows)
     if len(windows) > MOST_WINDOWS:

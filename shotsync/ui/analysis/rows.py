@@ -123,7 +123,7 @@ class OptionRow(QWidget):
         elif c == "named":
             if d not in EXPORT_MAIN:
                 line.addWidget(self._on(val["on"]))
-            line.addWidget(self._text(val["val"], T(NAME_HINTS.get(d, "empty = automatic name next to the target"))), 1)
+            line.addWidget(self._text(val["val"], T(NAME_HINTS.get(d, "empty = automatic name next to the reference"))), 1)
             if d in DIALOGS:
                 line.addWidget(self._pick())
         elif c == "list":
@@ -297,5 +297,5 @@ class OptionRow(QWidget):
                 box = QCheckBox(f"{it['label']}  ({T('cannot be synced')})")
                 box.setEnabled(False)
                 self.lay.addWidget(box)
-        text = "The target's own subtitles always stay in the MKV." if which == "mkv" else "Saved as separate files, each in its own format (SRT/ASS, PGS .sup, VobSub .idx + .sub)."
+        text = "The reference's own subtitles always stay in the MKV." if which == "mkv" else "Saved as separate files, each in its own format (SRT/ASS, PGS .sup, VobSub .idx + .sub)."
         self.lay.addWidget(muted(T(text), "help"))

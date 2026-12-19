@@ -36,15 +36,15 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
     view_changed = Signal()
     _waves_ready = Signal()  # (from the threads that read the waveforms)
 
-    def __init__(self, model, source: str, target: str, audio_speed: float = 1.0, parent=None):
+    def __init__(self, model, source: str, reference: str, audio_speed: float = 1.0, parent=None):
         super().__init__(parent)
-        self.m, self.source, self.target, self.audio_speed = model, source, target, audio_speed
+        self.m, self.source, self.reference, self.audio_speed = model, source, reference, audio_speed
         self.a, self.b = 0.0, model.duration  # the part of the film shown (s)
         self.trk = {"picture": {"lock": False, "eye": True, "tg": True}, "frames": {"lock": True, "eye": True},
                     "source": {"lock": False, "mute": False, "solo": False, "tg": True},
-                    "target": {"lock": True, "mute": True, "solo": False}}  # fmt: skip
+                    "reference": {"lock": True, "mute": True, "solo": False}}  # fmt: skip
         self._waves_ready.connect(self.update, Qt.QueuedConnection)
-        self.waves = {"source": Wave(source, target, self._waves_ready.emit), "target": Wave(target, target, self._waves_ready.emit)}
+        self.waves = {"source": Wave(source, reference, self._waves_ready.emit), "reference": Wave(reference, reference, self._waves_ready.emit)}
         self._scrub = False
         self._last_seek = 0.0
         self._scene = None  # everything but the playhead, drawn once (QPixmap): moving the playhead only draws it again
@@ -54,10 +54,10 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
         self.drag = None
         self.mouse = None
         self.edge = self.cut_at = self.track_sel = self.xf_hover = None
-        self.bedge = None  # (the edge between the target audio and a silence under the mouse)
+        self.bedge = None  # (the edge between the reference audio and a silence under the mouse)
         self.hover_clip = -1
         self.in_p = self.out_p = None  # the in and out points (I / O)
-        self.range_sel = None  # a fragment of audio selected with the Range tool: (row "source"/"target", t0, t1)
+        self.range_sel = None  # a fragment of audio selected with the Range tool: (row "source"/"reference", t0, t1)
         self.eq_auto_active = False  # the automatic equalization applies (the option on, an analysis that has it)
         self.load_heights()  # (the height of each track, as it was left: heights)
         self.setMouseTracking(True)

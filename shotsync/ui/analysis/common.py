@@ -15,13 +15,13 @@ from .. import theme
 EXTRA_STYLE = f"""
 QFrame#card {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 10px; }}
 QFrame#card[side="source"] {{ border-top: 3px solid {theme.SOURCE}; }}
-QFrame#card[side="target"] {{ border-top: 3px solid {theme.TARGET}; }}
+QFrame#card[side="reference"] {{ border-top: 3px solid {theme.REFERENCE}; }}
 QFrame#export {{ background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 10px; }}
-QFrame#export[on="true"] {{ border-color: {theme.TARGET}; }}
+QFrame#export[on="true"] {{ border-color: {theme.REFERENCE}; }}
 QFrame#topbar {{ border-bottom: 1px solid #262a31; }}
 QFrame#side {{ border-left: 1px solid #262a31; }}
 QLabel#tag[side="source"] {{ color: {theme.SOURCE}; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
-QLabel#tag[side="target"] {{ color: #5aa6ee; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
+QLabel#tag[side="reference"] {{ color: #5aa6ee; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
 QLabel#brand {{ font-size: 18px; font-weight: 700; }}
 QLabel#info, QLabel#note, QLabel#sum {{ color: {theme.MUTED}; font-size: 12px; }}
 QLabel#help {{ color: {theme.MUTED}; font-size: 11.5px; }}
@@ -32,7 +32,7 @@ QPushButton#lang {{ border: 0; border-radius: 0; background: transparent; color:
     font-weight: 700; padding: 7px 10px; }}
 QPushButton#lang:checked {{ background: #2b3440; color: #ffffff; }}
 QPushButton#tab {{ border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: {theme.MUTED}; padding: 10px 12px; }}
-QPushButton#tab:checked {{ color: #ffffff; border-bottom: 2px solid {theme.TARGET}; font-weight: 600; }}
+QPushButton#tab:checked {{ color: #ffffff; border-bottom: 2px solid {theme.REFERENCE}; font-weight: 600; }}
 QPushButton[primary="true"]:disabled {{ background: #26344a; border-color: #26344a; color: #7d8696; }}
 QPlainTextEdit {{ background: #101215; border: 1px solid {theme.BORDER}; border-radius: 8px;
     font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 12px; }}

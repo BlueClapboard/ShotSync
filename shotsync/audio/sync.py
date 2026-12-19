@@ -1,4 +1,4 @@
-"""Audio analysis: one source audio clip per synced segment, validated by waveform against the target audio."""
+"""Audio analysis: one source audio clip per synced segment, validated by waveform against the reference audio."""
 
 from __future__ import annotations
 
@@ -162,7 +162,7 @@ def gcc_phat(ref: np.ndarray, sig: np.ndarray, max_lag: int):
 def clip_to_source_audio(segs: list, args: argparse.Namespace, audio_speed: float):
     """Each source audio clip only where that audio exists: if its offset needs audio from before the start
     of the source file (or after its end), that part is removed and becomes an unmatched range, covered
-    with the target audio like the others (so no moment is left silent, with neither source nor target
+    with the reference audio like the others (so no moment is left silent, with neither source nor reference
     audio)."""
     if not segs or args.no_audio:
         return segs
@@ -180,8 +180,8 @@ def clip_to_source_audio(segs: list, args: argparse.Namespace, audio_speed: floa
 
 @dataclass
 class AudioSegment:
-    """Range of the target timeline (seconds) where the source audio plays, placed with an offset A:
-    t_target = t_source_conformed + A (t_source_conformed = source time with its speed already
+    """Range of the reference timeline (seconds) where the source audio plays, placed with an offset A:
+    t_reference = t_source_conformed + A (t_source_conformed = source time with its speed already
     corrected)."""
 
     start: float
@@ -212,7 +212,7 @@ def unverified_gaps(segments: list, fps: float):
     different title). The same offset is the same frame mapping (less than half a frame apart): a different
     one, even by one frame, is a change, and where the picture keeps matching the segments have already
     been continued over it (see video.rescale.continue_offsets). It is treated as common material, but UNVERIFIED: neither the picture nor the audio
-    validates it, it is inferred from its position. Returns [(start, end, offset, confirmed)] in target seconds;
+    validates it, it is inferred from its position. Returns [(start, end, offset, confirmed)] in reference seconds;
     confirmed: how the picture confirms it (see state.run.confirmed_gaps), or None."""
     unverified = []
     for left, right in zip(segments, segments[1:]):
@@ -239,13 +239,13 @@ GAP_LABELS = {
 }
 
 
-def segments_from_video(segments: list, target: Video, with_unverified: bool = True):
+def segments_from_video(segments: list, reference: Video, with_unverified: bool = True):
     """Ranges from the synced segments only (when the audio is not analysed)."""
     segs = [
         AudioSegment(
-            t.n(t.a0) / target.fps,
-            (t.n(t.a1) + 1) / target.fps,
-            t.offset_frames / target.fps,
+            t.n(t.a0) / reference.fps,
+            (t.n(t.a1) + 1) / reference.fps,
+            t.offset_frames / reference.fps,
             measured="image",
             method="synced segment",
             visual=True,
@@ -254,15 +254,15 @@ def segments_from_video(segments: list, target: Video, with_unverified: bool = T
     ]
     segs += [
         AudioSegment(a, b, A, measured=GAP_LABELS[c][0], method=GAP_LABELS[c][1])
-        for a, b, A, c in unverified_gaps(segments, target.fps)
+        for a, b, A, c in unverified_gaps(segments, reference.fps)
         if with_unverified or c is not None
     ]
     return sorted(segs, key=lambda g: g.start)
 
 
-# AUDIO ANALYSIS: waveform validation against the target audio
+# AUDIO ANALYSIS: waveform validation against the reference audio
 #
-# The target audio is the reference. There is a single source audio clip for each visual segment, with one
+# The reference audio is the base. There is a single source audio clip for each visual segment, with one
 # offset:
 # 1. inside the segment, the offset is measured in 6 s windows every 2 s (sample-accurate GCC-PHAT + onset
 # envelope, see measure_delay); the segment offset is the median of all of them above the noise of the film
@@ -273,8 +273,8 @@ def segments_from_video(segments: list, target: Video, with_unverified: bool = T
 # offset;
 # 3. between two segments with the same offset (unverified range), the source audio continues (flagged as
 # UNVERIFIED).
-# Source audio is not searched on its own, without a picture reference: whatever no segment (or its extension)
-# covers plays with the target audio.
+# Source audio is not searched on its own, without a matching picture: whatever no segment (or its extension)
+# covers plays with the reference audio.
 AUDIO_WINDOW = 6.0  # s
 AUDIO_STEP = 2.0  # s
 DRIFT_GAIN = 0.5  # a drift correction is kept only if it at least halves the deviation of the waveform
@@ -290,7 +290,7 @@ MEASURE_SR = 8000  # sample rate of the audio used for measuring (see audio_engi
 
 
 def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray | None:
-    """The audio for measuring kept from an earlier analysis (in the target's work folder, like the signatures), if it
+    """The audio for measuring kept from an earlier analysis (in the reference's work folder, like the signatures), if it
     is newer than the video and has the same track, sample rate and speed, and was extracted keeping the
     audio on its timestamps (an older one may be shifted, see audio.extraction._audio_filters)."""
     cache = cache_file_track(Path(path), ".measure_audio.npz", track)
@@ -311,7 +311,7 @@ def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray |
 
 
 def _save_audio(path: Path, track: int, sr: int, speed: float, x: np.ndarray) -> None:
-    """Keeps the audio for measuring in the target's work folder for the next analyses (see _cached_audio)."""
+    """Keeps the audio for measuring in the reference's work folder for the next analyses (see _cached_audio)."""
     try:
         np.savez(cache_write(Path(path), track_suffix(".measure_audio.npz", track)), x=x, track=track, sr=sr, speed=speed,
                  timing=2)  # fmt: skip
@@ -341,14 +341,14 @@ def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None 
     the same audio) or, if there is none, from the video itself. It is then kept for the next analyses."""
     import tempfile
 
-    from .target_level import SR as LOUD_SR
+    from .reference_level import SR as LOUD_SR
     from .eq import SR as SPEC_SR
     from .eq import save_profile as save_spectrum
-    from .target_level import save_profile
+    from .reference_level import save_profile
 
     source = state.run.audio_copies.get((str(path), track))
     copy = source is not None and Path(source).exists()
-    # in the same reading, the audio its loudness is measured on (audio/target_level: so the video is not
+    # in the same reading, the audio its loudness is measured on (audio/reference_level: so the video is not
     # read again for it)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         loud, spec = Path(tmp) / "loud.raw", Path(tmp) / "spec.raw"
@@ -376,7 +376,7 @@ def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None 
 
 
 def prefetch_audio(args: argparse.Namespace, speed_factor: float, sr: int = MEASURE_SR) -> None:
-    """Starts extracting, in the background, the source and target audio that the audio analysis will
+    """Starts extracting, in the background, the source and reference audio that the audio analysis will
     need, while the picture is still being analysed (extracting audio uses little processor). It is the
     same extraction that _measure_audio would do, so the audio is identical; _measure_audio takes it from
     here if the parameters are the same and otherwise extracts it as always. Audio kept from an earlier
@@ -385,7 +385,7 @@ def prefetch_audio(args: argparse.Namespace, speed_factor: float, sr: int = MEAS
 
     for path, track, speed in (
         (args.source, args.source_track, speed_factor),
-        (args.target, args.target_track, 1.0),
+        (args.reference, args.reference_track, 1.0),
     ):
         key = (str(path), track, sr, speed)
         if key in _PREFETCH or _cached_audio(path, track, sr, speed) is not None:
@@ -432,7 +432,7 @@ def _audio_for_measuring(path, track, sr: int, speed: float, label: str) -> np.n
 
 
 def _measure_audio(args: argparse.Namespace, speed_factor: float, sr: int, x_dst: np.ndarray | None = None):
-    """Source audio (speed corrected) and target audio at sr Hz, mono. The mono downmix is done by ffmpeg
+    """Source audio (speed corrected) and reference audio at sr Hz, mono. The mono downmix is done by ffmpeg
     with its standard matrix (5.1 included) only for measuring: the original audio is not touched."""
     x_src = _audio_for_measuring(
         args.source,
@@ -443,14 +443,14 @@ def _measure_audio(args: argparse.Namespace, speed_factor: float, sr: int, x_dst
     )
     if x_dst is None:
         x_dst = _audio_for_measuring(
-            args.target, args.target_track, sr, 1.0, _t("extracting the target audio")
+            args.reference, args.reference_track, sr, 1.0, _t("extracting the reference audio")
         )
-    method = _t("source against target")
+    method = _t("source against reference")
     return x_src, x_dst, x_src, method
 
 
 def _validate(x_src: np.ndarray, x_dst: np.ndarray, p, A, long: int, sr: int, margin):
-    """Validates offset A in the window starting at target sample p. The reliability is always computed over
+    """Validates offset A in the window starting at reference sample p. The reliability is always computed over
     the same delay range (±0.5 s, as in the other measurements, so it is comparable) and the peak must
     fall less than `margin` samples from A; if it falls far away, the window does not validate A
     (reliability 0). Returns (refined A, reliability), or None if there is no signal."""
@@ -464,13 +464,13 @@ def _validate(x_src: np.ndarray, x_dst: np.ndarray, p, A, long: int, sr: int, ma
 
 def audio_engine(
     segments: list,
-    target: Video,
+    reference: Video,
     args: argparse.Namespace,
     speed_factor: float,
     sr: int = MEASURE_SR,
     image_speed=None,
 ):
-    """Source audio ranges synced with the target. Returns (segments, approximate gain, source audio at 8
+    """Source audio ranges synced with the reference. Returns (segments, approximate gain, source audio at 8
     kHz, final source audio speed: the video one, or corrected for drift (unless --no-correct-drift) and the
     audio drifts).
 
@@ -478,15 +478,15 @@ def audio_engine(
     picture offsets are converted to the audio speed to search around them."""
     x_src, x_dst, x_source, cmp_method = _measure_audio(args, speed_factor, sr)
     state.run.measure_audio.update(x_src=x_src, x_dst=x_dst, sr=sr)
-    fps = target.fps
-    total = len(target) / fps
+    fps = reference.fps
+    total = len(reference) / fps
     long, step = int(AUDIO_WINDOW * sr), int(AUDIO_STEP * sr)
     max_lag = int(0.5 * sr)
     vis = [(t.n(t.a0) / fps, (t.n(t.a1) + 1) / fps, t.offset_frames / fps) for t in segments]
     f_speed = speed_factor / image_speed if image_speed else 1.0
 
     def expected(k, c):
-        """Audio offset corresponding to the picture of segment k at target time c (with the audio at a
+        """Audio offset corresponding to the picture of segment k at reference time c (with the audio at a
         different speed from the video, source time c - A becomes c - f·(c - A))."""
         return c - f_speed * (c - vis[k][2])
 
@@ -508,7 +508,7 @@ def audio_engine(
         x_src = -x_src
         x_source = x_src
         state.run.measure_audio["x_src"] = x_src
-        log.info(_t("  the source audio has its phase inverted against the target audio ({0} of {1} windows): it is inverted")
+        log.info(_t("  the source audio has its phase inverted against the reference audio ({0} of {1} windows): it is inverted")
                  .format(pol["inverted"], pol["inverted"] + pol["same"]))  # fmt: skip
 
     # 1) Every window against the offset of the segment containing it AND of the previous and next ones: the
@@ -534,7 +534,7 @@ def audio_engine(
     state.run.measure_audio["noise"] = noise
     state.run.measure_audio["noise_edge"] = noise_edge
 
-    # The windows of each segment are kept: they give its offset, the target audio gain and the drift.
+    # The windows of each segment are kept: they give its offset, the reference audio gain and the drift.
     per_segment = [[] for _ in vis]
     gains = []
     for (p, _), r in zip(jobs, measurements):
@@ -600,7 +600,7 @@ def audio_engine(
     state.run.measure_audio["spread"] = _spread(per_segment, A_segment, noise)
 
     # 3) Drift: once synced, how far each measurement still deviates from its segment offset. If the source
-    # audio runs slightly slower or faster than the target by a constant factor, that error grows with the same
+    # audio runs slightly slower or faster than the reference by a constant factor, that error grows with the same
     # slope inside every segment: its speed is corrected with that single factor (the whole audio, no cuts)
     # and the audio sync is repeated. Only a clear factor for the whole film, never one per segment, and only
     # if it is worth it and proves itself: without it the waveform must deviate more than a quarter of a frame
@@ -625,7 +625,7 @@ def audio_engine(
                 ).format(k_right * 60000, k_right * total * 1000, 1 / audio_speed)
             )
             kept = dict(state.run.measure_audio)
-            corrected = audio_engine(segments, target, args, audio_speed, sr, image_speed=speed_factor)
+            corrected = audio_engine(segments, reference, args, audio_speed, sr, image_speed=speed_factor)
             after = state.run.measure_audio.get("spread")
             if after is not None and after <= DRIFT_GAIN * before:
                 log.info(
@@ -680,7 +680,7 @@ def audio_engine(
         start = _precise_edge(x_src, x_dst, sr, A, min(v0, last_ok + AUDIO_WINDOW / 2), last_ok, False, cuts, noise_edge, same)
         return float(max(start, limit))
 
-    cuts = [p.start / fps for p in getattr(target, "shots", []) if p.start > 0]
+    cuts = [p.start / fps for p in getattr(reference, "shots", []) if p.start > 0]
     ext = [(extend(k, False), extend(k, True)) for k in range(len(vis))]
     segs = []
     for k, (v0, v1, _) in enumerate(vis):
@@ -878,7 +878,7 @@ def _consensus(measurements, noise: float):
 
 
 def _cut_between(x_src: np.ndarray, x_dst: np.ndarray, sr: int, a, b, A1, A2):
-    """Change point between two validated offsets in the target range [a, b]: where the target envelope
+    """Change point between two validated offsets in the reference range [a, b]: where the reference envelope
     stops resembling the source at A1 and starts resembling it at A2."""
     if b - a < 0.2:
         return (a + b) / 2
@@ -914,7 +914,7 @@ def _precise_edge(
     music under other sound gives each chunk a low reliability, but a wrong place does not give the same delay
     again and again; a quiet chunk that finds that offset does not count against either, and if the chunks keep
     finding it up to the edge given, the range reaches that edge. If
-    there is a target shot change there, the edge goes to that cut (edit changes are made at cuts);
+    there is a reference shot change there, the edge goes to that cut (edit changes are made at cuts);
     otherwise, to the middle of the chunk."""
     long = int(2 * sr)
     steps = (
@@ -962,7 +962,7 @@ def _precise_edge(
 FOUND_MIN = 2.0  # (s) shorter pieces are not searched: the waveform alone does not tell them apart
 # (s) how far apart the offsets of the chunks of a found piece may be. Wider than in the rest of the program
 # (half a frame): the piece is placed with one offset, and a long piece of the source can run slightly faster
-# or slower than the target (opening credits: 0.4 % in a film, 0.34 s over 90 s); one offset then stays within
+# or slower than the reference (opening credits: 0.4 % in a film, 0.34 s over 90 s); one offset then stays within
 # this of the exact one. Wrong offsets of repeated music (a bar or more away) remain far outside it.
 FOUND_TOLERANCE = 0.2
 AGREE_SPREAD = 0.1  # (s) see _precise_edge: chunks that agree on the offset this closely
@@ -970,12 +970,12 @@ FOUND_AGREE = 8  # (chunks of 0.25 s: 2 s) see _precise_edge: at the edges of a 
 
 
 def place_unused_audio(segs: list, x_src: np.ndarray, x_dst: np.ndarray, sr: int, fps: float, cuts=()) -> list:
-    """After the analysis: source audio that nothing uses, placed in the gap of the target (where the target
+    """After the analysis: source audio that nothing uses, placed in the gap of the reference (where the reference
     audio plays) that lies between the same neighbours, if its waveform matches there clearly (e.g. the same
     music under opening credits that are different in each version).
 
     The order of the film is kept: an unused piece of the source that comes between the source audio of clips
-    P and N can only go into the gap of the target between P and N, never elsewhere even if it matches; and
+    P and N can only go into the gap of the reference between P and N, never elsewhere even if it matches; and
     no source audio is used twice. Pieces and gaps shorter than FOUND_MIN are not searched. The match is
     looked for with 2 s chunks every 0.5 s of the gap against that part of the source, kept only if at
     least two of them agree on one offset well above the noise level of 2 s chunks of this film and no other
@@ -1042,7 +1042,7 @@ def place_unused_audio(segs: list, x_src: np.ndarray, x_dst: np.ndarray, sr: int
 
 
 def _match_gap(x_src, x_dst, sr: int, h0, h1, p0, p1, long: int, noise: float, same: float):
-    """Where the target audio of the gap [h0, h1] matches the source piece [p0, p1]: (A, first and last time of
+    """Where the reference audio of the gap [h0, h1] matches the source piece [p0, p1]: (A, first and last time of
     the chunks that agree) or None. Each 2 s chunk of the gap (every 0.5 s) is looked for in the whole piece by
     normalized cross-correlation, at a quarter of the sample rate (enough to find where; it is fast); the
     offsets found are then checked at full rate as the program checks any offset (_validate)."""
@@ -1069,7 +1069,7 @@ def _match_gap(x_src, x_dst, sr: int, h0, h1, p0, p1, long: int, noise: float, s
         j = int(np.argmax(ncc))
         if ncc[j] < 0.3:
             continue
-        A = c - (p0 + j * k / sr)  # target time c is source time c - A
+        A = c - (p0 + j * k / sr)  # reference time c is source time c - A
         v = _validate(x_src, x_dst, p, A, long, sr, int(same * sr))
         if v is not None and v[1] > noise and abs(v[0] - A) <= same:
             hits.append((v[0], c))

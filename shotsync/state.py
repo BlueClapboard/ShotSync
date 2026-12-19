@@ -11,31 +11,31 @@ class RunState:
     """Everything one run of the program decides as it goes (speeds, plan, joins...)."""
 
     match_threshold: float = 0.80  # minimum similarity for two frames to count as the same frame
-    ratio: float = 1.0  # target frames per source frame, set from the frame rates
+    ratio: float = 1.0  # reference frames per source frame, set from the frame rates
     bits: int = 16  # bit depth of the WAV master: the highest one requested by the outputs
     audio_plan: list = field(default_factory=list)  # source audio segments (or video segments without audio)
-    speed: float = 1.0  # speed factor from source to target
+    speed: float = 1.0  # speed factor from source to reference
     temp_dir: Path | None = None  # temporary folder of this run
-    target: Path | None = None  # target video: its '<target>.shotsync' folder keeps what is computed (see video.reader.cache_file)
+    reference: Path | None = None  # reference video: its '<reference>.shotsync' folder keeps what is computed (see video.reader.cache_file)
     splices: list = field(default_factory=list)  # source audio joins moved to a quiet point
     audio_found: list = field(default_factory=list)  # [start, end] of unused source audio placed in its gap
     markers: list = field(default_factory=list)  # the user's markers (editor): {t, text, color}
     clip_markers: list = field(default_factory=list)  # markers of the editor's clips: {kind: video/audio, t, text}
-    gap_gains: list = field(default_factory=list)  # level over the automatic one in a target audio range (editor): {t, gain_db}
+    gap_gains: list = field(default_factory=list)  # level over the automatic one in a reference audio range (editor): {t, gain_db}
     blank_ranges: list = field(default_factory=list)  # [start, end] (s) left silent in the editor where there is no source audio
-    measure_audio: dict = field(default_factory=dict)  # source and target audio at 8 kHz used to measure
-    target_gain_db: float | None = None  # overall target audio gain measured while building the audio
-    loudness: dict | None = None  # the overall reference of the target audio level, measured in the analysis
-    eq: dict | None = None  # the overall reference of the target audio equalization (audio/eq), measured in the analysis
-    source_polarity: int | None = None  # the polarity of the source audio against the target audio, detected in the analysis (audio/polarity)
-    gap_eq: list = field(default_factory=list)  # equalization set in the editor for a target audio range: {t, a, b, curve, amount} or {t, a, b, off}
-    # (audio/target_level): {gain_db, ceiling}; None for an analysis from before it
+    measure_audio: dict = field(default_factory=dict)  # source and reference audio at 8 kHz used to measure
+    reference_gain_db: float | None = None  # overall reference audio gain measured while building the audio
+    loudness: dict | None = None  # the overall baseline of the reference audio level, measured in the analysis
+    eq: dict | None = None  # the overall baseline of the reference audio equalization (audio/eq), measured in the analysis
+    source_polarity: int | None = None  # the polarity of the source audio against the reference audio, detected in the analysis (audio/polarity)
+    gap_eq: list = field(default_factory=list)  # equalization set in the editor for a reference audio range: {t, a, b, curve, amount} or {t, a, b, off}
+    # (audio/reference_level): {gain_db, ceiling}; None for an analysis from before it
     soft_pulldown: set = field(default_factory=set)  # 29.97 videos that are 23.976 with flag-based telecine
     confirmed_gaps: dict = field(
         default_factory=dict
     )  # (n0, n1) -> how the picture confirms a same-offset gap
-    reframed: set = field(default_factory=set)  # target shots matched thanks to correcting the framing
-    edit_gaps: list = field(default_factory=list)  # (n0, n1) target frames between two segments with the same
+    reframed: set = field(default_factory=set)  # reference shots matched thanks to correcting the framing
+    edit_gaps: list = field(default_factory=list)  # (n0, n1) reference frames between two segments with the same
     # offset kept apart because the picture there is clearly different (an edit difference, see merge_segments)
     audio_copies: dict = field(
         default_factory=dict

@@ -205,7 +205,7 @@ def check_tracks(args: argparse.Namespace) -> None:
     errors = []
     for path, n, option, what in (
         (args.source, args.source_track, "--source-track", _t("(source audio)")),
-        (args.target, args.target_track, "--target-track", _t("(target audio)")),
+        (args.reference, args.reference_track, "--reference-track", _t("(reference audio)")),
     ):
         if n is None:
             continue
@@ -242,8 +242,8 @@ DIFF_KINDS = {
         "extra in source (repeated frames)",
     ),
     "replaced": ("REPLACED MATERIAL", "replaced"),
-    "black_longer": ("BLACK OF DIFFERENT LENGTH (longer in the target)", "black longer in target"),
-    "black_shorter": ("BLACK OF DIFFERENT LENGTH (shorter in the target)", "black shorter in target"),
+    "black_longer": ("BLACK OF DIFFERENT LENGTH (longer in the reference)", "black longer in reference"),
+    "black_shorter": ("BLACK OF DIFFERENT LENGTH (shorter in the reference)", "black shorter in reference"),
 }
 
 

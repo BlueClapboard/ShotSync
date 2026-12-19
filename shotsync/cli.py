@@ -29,10 +29,10 @@ def build_parser() -> argparse.ArgumentParser:
         help=_t("source version (e.g. an earlier edit, an SD copy, a TV broadcast or an analogue source)"),
     )
     p.add_argument(
-        "target",
-        metavar="TARGET",
+        "reference",
+        metavar="REFERENCE",
         type=Path,
-        help=_t("target version (e.g. a restored or high-definition edit)"),
+        help=_t("reference version (e.g. a restored or high-definition edit)"),
     )
     p.add_argument("--csv", type=Path, help=_t("save the report as CSV"))
     p.add_argument("--snapshots", type=Path, help=_t("folder for snapshots of each difference"))
@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const=Path("__DEFAULT__"),
         help=_t(
-            "save the synced audio as a file, in the --codec format. Without a name: '<target>.synced.audio.<language>.<ext>'"
+            "save the synced audio as a file, in the --codec format. Without a name: '<reference>.synced.audio.<language>.<ext>'"
         ),
     )
     p.add_argument(
@@ -60,12 +60,12 @@ def build_parser() -> argparse.ArgumentParser:
         help=_t("source audio track (0 = first)"),
     )
     p.add_argument(
-        "--target-track",
-        dest="target_track",
+        "--reference-track",
+        dest="reference_track",
         metavar="N",
         type=int,
         default=0,
-        help=_t("target audio track to compare with"),
+        help=_t("reference audio track to compare with"),
     )
     p.add_argument(
         "--no-waveform-sync",
@@ -106,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.5,
         help=_t(
-            "unmatched ranges up to this many seconds are NOT covered with the target audio: the source audio on both sides is spliced at the nearest quietest point (default 0.5; 0 = always the target audio). Longer unmatched ranges are covered with the target audio"
+            "unmatched ranges up to this many seconds are NOT covered with the reference audio: the source audio on both sides is spliced at the nearest quietest point (default 0.5; 0 = always the reference audio). Longer unmatched ranges are covered with the reference audio"
         ),
     )
     p.add_argument(
@@ -118,11 +118,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
-        "--target-fade",
-        dest="target_fade",
+        "--reference-fade",
+        dest="reference_fade",
         type=float,
         default=80,
-        help=_t("crossfade (ms) at joins with the target audio (default 80; 0 = hard cut)"),
+        help=_t("crossfade (ms) at joins with the reference audio (default 80; 0 = hard cut)"),
     )
     p.add_argument(
         "--crossfade",
@@ -142,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--silent-gaps",
         dest="silent_gaps",
         action="store_true",
-        help=_t("leave the unmatched ranges silent instead of covering them with the target audio"),
+        help=_t("leave the unmatched ranges silent instead of covering them with the reference audio"),
     )
     p.add_argument(
         "--source-polarity",
@@ -150,16 +150,16 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["auto", "normal", "inverted"],
         default="auto",
         help=_t(
-            "polarity of the source audio in the outputs: auto (inverted if the analysis finds its phase inverted against the target audio, default), normal or inverted"
+            "polarity of the source audio in the outputs: auto (inverted if the analysis finds its phase inverted against the reference audio, default), normal or inverted"
         ),
     )
     p.add_argument(
-        "--target-eq",
-        dest="target_eq",
+        "--reference-eq",
+        dest="reference_eq",
         choices=["auto", "off"],
         default="auto",
         help=_t(
-            "equalization of the target audio where it covers an unmatched range: auto (it sounds like the source audio around it, default) or off"
+            "equalization of the reference audio where it covers an unmatched range: auto (it sounds like the source audio around it, default) or off"
         ),
     )
     p.add_argument(
@@ -168,7 +168,7 @@ def build_parser() -> argparse.ArgumentParser:
         const="__DEFAULT__",
         metavar="FOLDER",
         help=_t(
-            "save the synced subtitles (the source's embedded subtitles and those from --sub / --target-sub) as separate files in this folder, each in its own format (text as SRT/ASS, PGS as .sup, VobSub as .idx + .sub). Without a folder: next to the target. Names: '<target>.synced.sub<n>.<language>[.forced].<ext>' for embedded track n, '<target>.synced.<file name>.<ext>' for a file (.2, .3... if two would be named the same)"
+            "save the synced subtitles (the source's embedded subtitles and those from --sub / --reference-sub) as separate files in this folder, each in its own format (text as SRT/ASS, PGS as .sup, VobSub as .idx + .sub). Without a folder: next to the reference. Names: '<reference>.synced.sub<n>.<language>[.forced].<ext>' for embedded track n, '<reference>.synced.<file name>.<ext>' for a file (.2, .3... if two would be named the same)"
         ),
     )
     p.add_argument("--subs", action="store_true", help=_t("also sync the source subtitles (text: SRT/ASS; pictures: PGS/VobSub)"))
@@ -182,13 +182,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
-        "--target-sub",
-        dest="target_sub",
+        "--reference-sub",
+        dest="reference_sub",
         action="append",
         default=[],
         metavar="FILE",
         help=_t(
-            "subtitle file ALREADY synced with the target: added to the MKV without changing its timing (same format as --sub for language and forced flag)"
+            "subtitle file ALREADY synced with the reference: added to the MKV without changing its timing (same format as --sub for language and forced flag)"
         ),
     )
     p.add_argument(
@@ -196,7 +196,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="mkv_subs",
         metavar="LIST",
         help=_t(
-            "subtitles to put in the MKV, separated by commas: s<n> = embedded track n of the source, f<n> = the n-th --sub file, t<n> = the n-th --target-sub file (e.g. s0,f1). Without it: all of them. Empty (\"\"): none. The target's own subtitles stay in the MKV (unless --mkv-tracks leaves them out)"
+            "subtitles to put in the MKV, separated by commas: s<n> = embedded track n of the source, f<n> = the n-th --sub file, t<n> = the n-th --reference-sub file (e.g. s0,f1). Without it: all of them. Empty (\"\"): none. The reference's own subtitles stay in the MKV (unless --mkv-tracks leaves them out)"
         ),
     )
     p.add_argument(
@@ -218,7 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const=Path("__DEFAULT__"),
         help=_t(
-            "create the final MKV: the target + the synced audio and subtitles. Without a name: '<target>.synced.mkv', next to the target. Only the MKV is saved (the separate audio and subtitles only if requested with --audio and --subs). This is the default output if none is requested"
+            "create the final MKV: the reference + the synced audio and subtitles. Without a name: '<reference>.synced.mkv', next to the reference. Only the MKV is saved (the separate audio and subtitles only if requested with --audio and --subs). This is the default output if none is requested"
         ),
     )
     p.add_argument(
@@ -226,7 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="__DEFAULT__",  # text: keeps the trailing slash
         help=_t(
-            "export a project for video editing applications, in the --project-format format, with its video and audio media. It can be given a folder (everything is saved inside, named after the target) or a name. With nothing: in a folder named after the format next to the target (e.g. 'AAF/<target>.synced.aaf'). The media are named after their video + the format (e.g. '<source>.aaf.mp4', '<target>.aaf.wav')"
+            "export a project for video editing applications, in the --project-format format, with its video and audio media. It can be given a folder (everything is saved inside, named after the reference) or a name. With nothing: in a folder named after the format next to the reference (e.g. 'AAF/<reference>.synced.aaf'). The media are named after their video + the format (e.g. '<source>.aaf.mp4', '<reference>.aaf.wav')"
         ),
     )
     p.add_argument(
@@ -253,12 +253,12 @@ def build_parser() -> argparse.ArgumentParser:
                 "container of the source video if it is copied: auto (MP4 for H.264/HEVC, MPG for MPEG-2, MOV for the rest), same (the same as the file), mp4, mov, mkv (not every editor opens it), avi, mxf, m2ts, ts, mpg (MPEG-1/2 only) or webm (VP8/VP9/AV1 only)"
             ),
         ),
-        "target": (
+        "reference": (
             _t(
-                "how the target video is passed to the project: copy (no re-encoding, -c copy; default) or re-encode to ProRes 422, DNxHR HQ or H.264 (on the CPU), or to H.264 or HEVC on the GPU (gpu-h264, gpu-hevc: NVIDIA, AMD, Intel or Apple)"
+                "how the reference video is passed to the project: copy (no re-encoding, -c copy; default) or re-encode to ProRes 422, DNxHR HQ or H.264 (on the CPU), or to H.264 or HEVC on the GPU (gpu-h264, gpu-hevc: NVIDIA, AMD, Intel or Apple)"
             ),
             _t(
-                "container of the target video if it is copied: auto (MP4 for H.264/HEVC, MPG for MPEG-2, MOV for the rest), same (the same as the file), mp4, mov, mkv (not every editor opens it), avi, mxf, m2ts, ts, mpg (MPEG-1/2 only) or webm (VP8/VP9/AV1 only)"
+                "container of the reference video if it is copied: auto (MP4 for H.264/HEVC, MPG for MPEG-2, MOV for the rest), same (the same as the file), mp4, mov, mkv (not every editor opens it), avi, mxf, m2ts, ts, mpg (MPEG-1/2 only) or webm (VP8/VP9/AV1 only)"
             ),
         ),
     }
@@ -295,7 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--project-audio-format",
         choices=["wav", "aiff", "aac"],
         default="wav",
-        help=_t("format of the project audio media (source audio and target audio): wav, aiff or aac"),
+        help=_t("format of the project audio media (source audio and reference audio): wav, aiff or aac"),
     )
     p.add_argument(
         "--project-hz",
@@ -318,7 +318,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--project-pip-size",
         type=int,
         default=35,
-        help=_t("size of the source picture-in-picture over the target: %% of the screen width (default 35)"),
+        help=_t("size of the source picture-in-picture over the reference: %% of the screen width (default 35)"),
     )
     p.add_argument(
         "--project-pip-corner",
@@ -330,7 +330,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--speed",
         default="auto",
         help=_t(
-            "speed of the source relative to the target. auto (default): the metadata one (if they differ only by the 0.1 %% of NTSC, the video decides whether it is the same speed); fps: the metadata one without exception (e.g. PAL 25/23.976); same: same speed; or a number (1.04271 or 25/23.976)"
+            "speed of the source relative to the reference. auto (default): the metadata one (if they differ only by the 0.1 %% of NTSC, the video decides whether it is the same speed); fps: the metadata one without exception (e.g. PAL 25/23.976); same: same speed; or a number (1.04271 or 25/23.976)"
         ),
     )
     p.add_argument(
@@ -346,7 +346,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="no_unverified",
         action="store_true",
         help=_t(
-            "do not put the source audio in the unverified ranges (ranges with the same offset on both sides that neither the picture nor the audio confirm): the target audio plays there"
+            "do not put the source audio in the unverified ranges (ranges with the same offset on both sides that neither the picture nor the audio confirm): the reference audio plays there"
         ),
     )
     p.add_argument(
@@ -354,7 +354,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="correct_drift",
         action="store_false",
         help=_t(
-            "do not correct the drift of the source audio: by default, after syncing, if the source audio runs slightly slower or faster than the target by a constant factor (the same slope in every segment) its speed is corrected and the audio sync is repeated; if it is not constant, nothing is changed"
+            "do not correct the drift of the source audio: by default, after syncing, if the source audio runs slightly slower or faster than the reference by a constant factor (the same slope in every segment) its speed is corrected and the audio sync is repeated; if it is not constant, nothing is changed"
         ),
     )
     p.add_argument(
@@ -373,7 +373,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const=Path("__DEFAULT__"),
         help=_t(
-            "do not analyse: use a previously saved analysis (each analysis is saved automatically as 'analysis.<id>.json' in the '<target>.shotsync' folder next to the target, the id identifying the source video) and directly generate the audio, subtitles, MKV or project. Without a name: the one of this pair of videos"
+            "do not analyse: use a previously saved analysis (each analysis is saved automatically as 'analysis.<id>.json' in the '<reference>.shotsync' folder next to the reference, the id identifying the source video) and directly generate the audio, subtitles, MKV or project. Without a name: the one of this pair of videos"
         ),
     )
     p.add_argument(
@@ -438,7 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="mkv_tracks",
         metavar="JSON",
         help=_t(
-            'tracks of the final MKV in order, as JSON: [{"id": "tv0"}, {"id": "sync", "name": "Spanish"}, {"id": "ta1", "on": false}, ...]. ids: tv<n>, ta<n>, ts<n> = video, audio, subtitle track n of the target; sync = the synced audio; s<n>, f<n>, t<n> = the synced subtitles (as --mkv-subs). Each one can carry on (include it), name, lang, default and forced. Without it: target video, synced audio, synced subtitles, target audio, target subtitles'
+            'tracks of the final MKV in order, as JSON: [{"id": "tv0"}, {"id": "sync", "name": "Spanish"}, {"id": "ta1", "on": false}, ...]. ids: tv<n>, ta<n>, ts<n> = video, audio, subtitle track n of the reference; sync = the synced audio; s<n>, f<n>, t<n> = the synced subtitles (as --mkv-subs). Each one can carry on (include it), name, lang, default and forced. Without it: reference video, synced audio, synced subtitles, reference audio, reference subtitles'
         ),
     )
     return p

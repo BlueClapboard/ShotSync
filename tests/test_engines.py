@@ -40,7 +40,7 @@ def near(a: float, b: float, tol: float) -> bool:
 
 
 def run_program(folder: Path, *args: str) -> None:
-    subprocess.run([sys.executable, str(PROGRAM), "source.mkv", "target.mkv", *args], cwd=folder,
+    subprocess.run([sys.executable, str(PROGRAM), "source.mkv", "reference.mkv", *args], cwd=folder,
                    capture_output=True, check=True)  # fmt: skip
 
 
@@ -54,21 +54,21 @@ def run_checks(synthetic: Path) -> list:
 
     # ------------------------------------------------------------------ 1) synthetic case
     print(
-        "1) Synthetic case (target 23.976 fps / source 25 fps PAL, other resolution, colour, noise, EQ and level)"
+        "1) Synthetic case (reference 23.976 fps / source 25 fps PAL, other resolution, colour, noise, EQ and level)"
     )
-    analysis = analysis_path(argparse.Namespace(source=synthetic / "source.mkv", target=synthetic / "target.mkv"))
+    analysis = analysis_path(argparse.Namespace(source=synthetic / "source.mkv", reference=synthetic / "reference.mkv"))
     # video engine: with --no-unverified the segments are seen as formed (segments with the same offset are
     # not merged)
     run_program(synthetic, "--analysis-only", "--no-unverified")
     d = json.loads(analysis.read_text(encoding="utf-8"))
     expected = json.loads((synthetic / "expected.json").read_text())
     P = expected["shots"]
-    fps = d["target"]["fps"]
-    segments = [(t["target_start"], t["target_end"], t) for t in d["segments"]]
+    fps = d["reference"]["fps"]
+    segments = [(t["reference_start"], t["reference_end"], t) for t in d["segments"]]
     tol = 1.5 / fps
 
     # P8 has 6 frames fewer in the source: it does not match as a whole shot, but its common part (the first 84
-    # frames) is covered frame by frame by the previous segment; its last 6 target frames do not exist in the
+    # frames) is covered frame by frame by the previous segment; its last 6 reference frames do not exist in the
     # source, so the next segment starts at P9. The D/X gap is not covered.
     p8 = P["P8"]
     p8_cut = p8[0] + 84 / fps
@@ -95,7 +95,7 @@ def run_checks(synthetic: Path) -> list:
     check(21, "the match is recovered after an extra shot in the source (Y) and a replaced one (D/X)",
           len(segments) > 3 and near(jump, -70 / fps, 2 / fps),
           f"offset jump {jump:+.3f} s (expected {-70 / fps:+.3f})")  # fmt: skip
-    total = d["target"]["frames"] / fps
+    total = d["reference"]["frames"] / fps
     # the rest, with the default behaviour (unverified ranges and merged segments)
     run_program(synthetic, "--analysis-only")
     d = json.loads(analysis.read_text(encoding="utf-8"))
@@ -113,9 +113,9 @@ def run_checks(synthetic: Path) -> list:
         return None
 
     # D: same length and same offset on both sides, but a clearly different picture (X): an edit difference,
-    # not an unverified range; longer than --splice-max, so the target audio plays there (no source audio)
+    # not an unverified range; longer than --splice-max, so the reference audio plays there (no source audio)
     gd = [audio_at(t) for t in np.arange(pd_[0] + 1.5, pd_[1] - 0.05, 0.1)]
-    check(4, "neither picture nor audio match (D): an edit difference, with the target audio",
+    check(4, "neither picture nor audio match (D): an edit difference, with the reference audio",
           all(g is None for g in gd), str([g and g["measured"] for g in gd][:5]))  # fmt: skip
     check(5, "repeated music (the D motif plays in the source in P2 and P9): its offset is not used",
           all(g is None or abs(g["A"] - audio_at(P["P3"][0] + 1)["A"]) < 0.002 for g in gd))  # fmt: skip
@@ -148,7 +148,7 @@ def run_checks(synthetic: Path) -> list:
           all("confidence" in g for _, _, g in audio))  # fmt: skip
     check(
         15,
-        "no overlaps in the target",
+        "no overlaps in the reference",
         all(audio[i][1] <= audio[i + 1][0] + 1e-6 for i in range(len(audio) - 1)),
     )
     uses = sorted((g["source_start"], g["source_end"]) for _, _, g in audio)
@@ -160,9 +160,9 @@ def run_checks(synthetic: Path) -> list:
     gaps = sum(
         b - a for a, b in zip([0] + [x[1] for x in audio], [x[0] for x in audio] + [total]) if b - a > 1e-3
     )
-    # everything has a source except D (a replaced shot, an edit difference): there the target audio
+    # everything has a source except D (a replaced shot, an edit difference): there the reference audio
     check(14, "complete coverage without gaps (here everything has a source but D, replaced)",
-          abs(gaps - (pd_[1] - pd_[0])) < 0.1, f"{gaps:.2f} s with the target audio, D {pd_[1] - pd_[0]:.2f} s")  # fmt: skip
+          abs(gaps - (pd_[1] - pd_[0])) < 0.1, f"{gaps:.2f} s with the reference audio, D {pd_[1] - pd_[0]:.2f} s")  # fmt: skip
     check(1, "video and audio match in P1-P3 (visual segment with its validated audio)",
           audio_at(1)["visual"] and audio_at(1)["measured"] == "waveform")  # fmt: skip
     check(
@@ -174,7 +174,7 @@ def run_checks(synthetic: Path) -> list:
     # ------------------------------------------------------------------ 2) audio ranges
     print("\n2) Assembly of the audio ranges")
     offsets_v = [t["offset_seconds"] for t in d["segments"]]
-    check(10, "audio is not searched without a picture reference: each audio range has the offset of a segment",
+    check(10, "audio is not searched without a matching picture: each audio range has the offset of a segment",
           all(any(abs(g["A"] - x) < 0.5 for x in offsets_v) for g in d["audio"]))  # fmt: skip
     groups = []
     for g in sorted(d["audio"], key=lambda g: g["start"]):
@@ -185,7 +185,7 @@ def run_checks(synthetic: Path) -> list:
     # each segment inside a single audio range (two segments with the same offset can share one, when the
     # audio goes on between them: R, other picture with the same audio)
     # (the joins move up to --splice-search, 0.5 s, to a quiet point)
-    per_seg = [sum(1 for a, b, _ in groups if a < t["target_end"] - 0.55 and b > t["target_start"] + 0.55)
+    per_seg = [sum(1 for a, b, _ in groups if a < t["reference_end"] - 0.55 and b > t["reference_start"] + 0.55)
                for t in d["segments"]]  # fmt: skip
     check(15, "a single audio range per visual segment (no gaps or overlaps)",
           all(k == 1 for k in per_seg), f"audio ranges per segment: {per_seg}")  # fmt: skip
@@ -197,9 +197,9 @@ def run_checks(synthetic: Path) -> list:
     # ------------------------------------------------------------------ 3) channels and loudness
     print("\n3) Channels and loudness of the final audio")
 
-    def prepare(folder: Path, source_filter: str | None = None, target_filter: str | None = None) -> Path:
+    def prepare(folder: Path, source_filter: str | None = None, reference_filter: str | None = None) -> Path:
         folder.mkdir(exist_ok=True)
-        for name, flt in (("source", source_filter), ("target", target_filter)):
+        for name, flt in (("source", source_filter), ("reference", reference_filter)):
             dst = folder / f"{name}.mkv"
             if flt is None:
                 if not dst.exists():
@@ -212,31 +212,31 @@ def run_checks(synthetic: Path) -> list:
                      "-metadata:s:a:0", f"language={language}", str(dst)],
                     check=True,
                 )  # fmt: skip
-            cache = synthetic / "target.shotsync" / f"{name}.mkv.signatures.npz"
-            (folder / "target.shotsync").mkdir(exist_ok=True)
-            if cache.exists() and not (folder / "target.shotsync" / cache.name).exists():
-                (folder / "target.shotsync" / cache.name).symlink_to(cache)
+            cache = synthetic / "reference.shotsync" / f"{name}.mkv.signatures.npz"
+            (folder / "reference.shotsync").mkdir(exist_ok=True)
+            if cache.exists() and not (folder / "reference.shotsync" / cache.name).exists():
+                (folder / "reference.shotsync" / cache.name).symlink_to(cache)
         return folder
 
     real_stereo = "pan=stereo|c0=c2|c1=0.6*c2+0.4*c0,aecho=0.8:0.5:23:0.3"
-    # The final track has the source layout; the target audio is adapted to it in channels and mix.
+    # The final track has the source layout; the reference audio is adapted to it in channels and mix.
     configs = [
-        (27, "source 5.1, target 2 channels with duplicated mono", synthetic, 6),
-        (28, "real stereo source, target 2 channels with duplicated mono",
+        (27, "source 5.1, reference 2 channels with duplicated mono", synthetic, 6),
+        (28, "real stereo source, reference 2 channels with duplicated mono",
          prepare(synthetic / "c_stereo", real_stereo), 2),
-        (29, "real stereo source, target 5.1",
+        (29, "real stereo source, reference 5.1",
          prepare(synthetic / "c_51", real_stereo, "pan=5.1|c0=0.5*c0|c1=0.5*c1|c2=c0|c3=0*c0|c4=0.3*c0|c5=0.3*c1"), 2),
     ]  # fmt: skip
     for n, name, folder, wanted_channels in configs:
         out = folder / "final.wav"
-        # with --no-unverified, D plays with the target audio: this tests the source <-> target transitions
+        # with --no-unverified, D plays with the reference audio: this tests the source <-> reference transitions
         run_program(folder, "--audio", str(out), "--no-unverified")
         info = audio_info(out, 0)
         mix_src = _analyse_mix(folder / "source.mkv", 0)
-        mix_dst = _analyse_mix(folder / "target.mkv", 0)
+        mix_dst = _analyse_mix(folder / "reference.mkv", 0)
         check(n, f"{name}: the whole final track with a single layout (the source one)",
               info[1] == wanted_channels,
-              f"{info[1]} channels; source: {mix_src.description}; target: {mix_dst.description}")  # fmt: skip
+              f"{info[1]} channels; source: {mix_src.description}; reference: {mix_dst.description}")  # fmt: skip
         raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-f", "f32le", "-ar", "48000", "-"],
                              capture_output=True, check=True).stdout  # fmt: skip
         x = np.frombuffer(raw, np.float32).reshape(-1, info[1]).astype(np.float64)
@@ -253,9 +253,9 @@ def run_checks(synthetic: Path) -> list:
             rms(pd_[0] + 0.2, pd_[1] - 0.2),
             rms(pd_[1] + 0.2, pd_[1] + 4),
         )
-        check(31, f"{name}: consistent loudness between the source ranges and the target ones",
+        check(31, f"{name}: consistent loudness between the source ranges and the reference ones",
               max(abs(inside - before), abs(inside - after)) < 4.0,
-              f"{before:.1f} / {inside:.1f} / {after:.1f} dB (before / gap with the target / after)")  # fmt: skip
+              f"{before:.1f} / {inside:.1f} / {after:.1f} dB (before / gap with the reference / after)")  # fmt: skip
         rms_c = [20 * np.log10(np.sqrt((x[:, c] ** 2).mean()) + 1e-12) for c in range(info[1])]
         used = [c for c in range(info[1]) if rms_c[c] > -60]
         check(33, f"{name}: the conversion neither cancels phases nor mutes the channels with signal",

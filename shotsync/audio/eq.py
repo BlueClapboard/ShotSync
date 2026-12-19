@@ -1,14 +1,14 @@
-"""The equalization of the target audio where it fills a range without source audio (like iZotope RX's EQ
-Match): one calculation shared by the analysis (the overall reference, measured once and saved), the export,
+"""The equalization of the reference audio where it fills a range without source audio (like iZotope RX's EQ
+Match): one calculation shared by the analysis (the overall baseline, measured once and saved), the export,
 the preview and the editor, so that what is heard while editing is what is exported.
 
 The spectrum of an audio is its level in bands of 1/12 octave from 20 Hz to 20 kHz. The curve of a range, in
 dB per band:
-  automatic: the source audio against the target audio over all the material both share (the overall
-    reference), corrected by the source audio up to 10 s before and after the range (at most ±4 dB per band)
+  automatic: the source audio against the reference audio over all the material both share (the overall
+    baseline), corrected by the source audio up to 10 s before and after the range (at most ±4 dB per band)
   learnt in the editor: the spectrum of a fragment the user chose against the one of the range, by an amount
 smoothed (1/3 octave), at most ±12 dB and as loud as without it (K-weighted), so the level of the range stays
-the one of audio/target_level.
+the one of audio/reference_level.
 
 The source audio is measured as the analysis reads it: its speed corrected changing the pitch. With the pitch
 correction on it sounds at its original pitch, so its spectrum is moved by the speed before comparing it (an
@@ -29,7 +29,7 @@ NFFT = 16384
 K0, K1 = -68, 52  # the bands: 1000 Hz · 2^(k/12), 20 Hz to 20 kHz
 BANDS = 1000.0 * 2.0 ** (np.arange(K0, K1 + 1) / 12)
 LIMIT = 12.0  # dB: the most a band is raised or lowered
-LOCAL_MAX = 4.0  # dB: the most the surroundings of a range move the overall reference in a band
+LOCAL_MAX = 4.0  # dB: the most the surroundings of a range move the overall baseline in a band
 CONTEXT = 10.0  # s of source audio before and after a range that its local correction listens to
 SILENT = -70.0  # dB: a second quieter than this (its loudest band) does not count
 WEAK = 60.0  # dB: a band this far under the loudest one of a spectrum is not reliable (it is left as it is)
@@ -113,13 +113,13 @@ class _Scaled:
 _PROFILES = {}
 
 
-def load_profile(path, track: int, speed: float, target=None):
-    """The spectrum of a whole track kept by the analysis (frames × bands, dB) or None. target: the target video,
+def load_profile(path, track: int, speed: float, reference=None):
+    """The spectrum of a whole track kept by the analysis (frames × bands, dB) or None. reference: the reference video,
     whose work folder keeps it (needed outside the analysis: the editor, the preview)."""
     from ..video.reader import cache_file_track
 
     try:
-        cache = cache_file_track(Path(path), ".spectrum.npz", int(track or 0), Path(target) if target else None)
+        cache = cache_file_track(Path(path), ".spectrum.npz", int(track or 0), Path(reference) if reference else None)
         key = (str(cache), cache.stat().st_mtime, float(speed))
         if key not in _PROFILES:
             if cache.stat().st_mtime <= Path(path).stat().st_mtime:
@@ -248,15 +248,15 @@ def _loudness_neutral(c: np.ndarray, dst: np.ndarray) -> np.ndarray:
     return np.round(np.clip(c, -LIMIT, LIMIT), 2)
 
 
-def reference(segs, src_frames, dst_frames) -> dict | None:
-    """The overall reference: the mean spectrum of the source audio (as measured) and of the target audio over
-    all the material both share, from their profiles. segs: (start, end, A) on the target's timeline."""
+def baseline(segs, src_frames, dst_frames) -> dict | None:
+    """The overall baseline: the mean spectrum of the source audio (as measured) and of the reference audio over
+    all the material both share, from their profiles. segs: (start, end, A) on the reference's timeline."""
     if src_frames is None or dst_frames is None:
         return None
     s, d = _shared(segs, src_frames, dst_frames)
     if s is None:
         return None
-    return {"source": np.round(s, 2).tolist(), "target": np.round(d, 2).tolist(), "version": PROFILE_VERSION}
+    return {"source": np.round(s, 2).tolist(), "reference": np.round(d, 2).tolist(), "version": PROFILE_VERSION}
 
 
 def _shared(segs, src_frames, dst_frames, minimum: int = 3):
@@ -281,9 +281,9 @@ def _shared(segs, src_frames, dst_frames, minimum: int = 3):
 
 def range_curve(a: float, b: float, left, right, edge: bool, ref: dict | None, profiles, speed: float,
                 keep_pitch: bool, manual: dict | None = None, auto: bool = True):  # fmt: skip
-    """The curve of the target audio in the range [a, b) (s) without source audio, or None (no equalization).
+    """The curve of the reference audio in the range [a, b) (s) without source audio, or None (no equalization).
     left / right: the source clip right before and right after it, (start, end, A), or None. edge: at the start
-    or the end of the film (logos, credits: only the overall reference). profiles: (source frames, target
+    or the end of the film (logos, credits: only the overall baseline). profiles: (source frames, reference
     frames) kept by the analysis, or None. manual: what was set in the editor (EQ Match) for this range
     ({"off": True}; {"curve": [...], "amount": 0-1}: a learnt one; {"amount": 0-1}: the automatic one, by that
     amount)."""
@@ -299,7 +299,7 @@ def range_curve(a: float, b: float, left, right, edge: bool, ref: dict | None, p
     if not auto or not ref or len(ref.get("source") or []) != len(BANDS):
         return None
     src = heard(np.asarray(ref["source"]), speed, keep_pitch)
-    dst = np.asarray(ref["target"], np.float64)
+    dst = np.asarray(ref["reference"], np.float64)
     c = curve(src, dst)
     if profiles is None or edge or c is None:
         return c if c is None or scale == 1.0 else np.round(c * scale, 2)

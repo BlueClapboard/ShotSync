@@ -1,16 +1,16 @@
-"""Generates a pair of synthetic videos (source/target) whose expected result is known in advance.
+"""Generates a pair of synthetic videos (source/reference) whose expected result is known in advance.
 
-Target (23.976 fps, 320x180, original version): shots P1..P12.
+Reference (23.976 fps, 320x180, original version): shots P1..P12.
 Source (25 fps PAL speed-up, 256x144, different colour, noise, dubbed with another voice and another EQ):
   P1 P2 P3 | X (replaces D: same length, similar but different picture, different audio)
   P5 P6 P7 | P8 trimmed by 6 frames at the end | P9 | Y (extra shot only in the source) | P10
   | R (replaces P11: different picture, SAME audio) | P12
-The target also has D (with a musical motif that plays twice elsewhere in the source).
+The reference also has D (with a musical motif that plays twice elsewhere in the source).
 
-Expected (target times):
+Expected (reference times):
   visual segments: P1-P3, P5-P7 (not P8: different length), P9, P10 (different offset: Y), P12
-  audio: D -> target audio (neither picture nor audio match; the repeated motif must not match)
-         P8 -> source audio in the common part (the last 6 target frames do not exist in the source)
+  audio: D -> reference audio (neither picture nor audio match; the repeated motif must not match)
+         P8 -> source audio in the common part (the last 6 reference frames do not exist in the source)
          P11/R -> source audio validated by the audio only (different picture, same audio)
          a 3 s silence inside R -> source audio by continuity (same offset on both sides)
 
@@ -26,12 +26,12 @@ from pathlib import Path
 
 import numpy as np
 
-FPS_TARGET = 24000 / 1001
+FPS_REFERENCE = 24000 / 1001
 FPS_SOURCE = 25.0
 SR = 48000
 
 # (name, frames, video source)
-TARGET_SHOTS = [
+REFERENCE_SHOTS = [
     ("P1", 120, "img:1:1.0"),
     ("P2", 96, "img:2:-1.0"),
     ("P3", 144, "img:3:0.8"),
@@ -45,7 +45,7 @@ TARGET_SHOTS = [
     ("P11", 240, "img:11:1.0"),
     ("P12", 100, "img:12:-1.1"),
 ]
-SHOT_SOURCE = {n: f for n, _, f in TARGET_SHOTS}
+SHOT_SOURCE = {n: f for n, _, f in REFERENCE_SHOTS}
 # source: (name, frames, video source). X: similar to D (same pattern, other moment). R: other picture.
 SOURCE_SHOTS = [
     ("P1", 120, None),
@@ -90,7 +90,7 @@ def clip(source: str, frames: int, out: Path, transform: bool) -> None:
         vf += ",scale=256:144,eq=contrast=1.25:brightness=0.06:saturation=0.6,noise=alls=8:allf=t"
     vf += ",format=yuv420p"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-framerate", f"{FPS_TARGET:.6f}", "-i", str(png),
+        ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-framerate", f"{FPS_REFERENCE:.6f}", "-i", str(png),
          "-frames:v", str(frames), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
          "-crf", "30" if transform else "20", str(out)],
         check=True,
@@ -161,71 +161,71 @@ def write_flac(x: np.ndarray, path: Path, channels: int = 1) -> None:
 
 
 def generate(out: Path, source_channels: int = 6) -> Path:
-    """Creates source.mkv, target.mkv and expected.json in out. Returns out."""
+    """Creates source.mkv, reference.mkv and expected.json in out. Returns out."""
     from scipy.signal import butter, lfilter
 
     out.mkdir(parents=True, exist_ok=True)
     # --- audio: music and effects per shot (shared by both versions), different voices
     me = {
-        n: music_and_effects(n_frames / FPS_TARGET, 100 + i)
-        for i, (n, n_frames, _) in enumerate(TARGET_SHOTS)
+        n: music_and_effects(n_frames / FPS_REFERENCE, 100 + i)
+        for i, (n, n_frames, _) in enumerate(REFERENCE_SHOTS)
     }
-    me["X"] = music_and_effects(200 / FPS_TARGET, 900)
-    me["Y"] = music_and_effects(70 / FPS_TARGET, 901)
+    me["X"] = music_and_effects(200 / FPS_REFERENCE, 900)
+    me["Y"] = music_and_effects(70 / FPS_REFERENCE, 901)
     me["R"] = me["P11"].copy()  # R: other picture, same audio
     motif = music_and_effects(5.0, 555)  # repeated musical motif
     d_start = int(1.5 * SR)
-    me["D"][d_start : d_start + len(motif)] = motif  # in the target, in D
-    for name in ("P2", "P9"):  # in the source (and the target) twice
+    me["D"][d_start : d_start + len(motif)] = motif  # in the reference, in D
+    for name in ("P2", "P9"):  # in the source (and the reference) twice
         m = min(len(motif), len(me[name]))
         me[name][:m] = motif[:m]
     sil0, sil1 = int(4.0 * SR), int(7.0 * SR)  # 3 s silence inside P11 / R
     me["P11"][sil0:sil1] *= 0.0005
     me["R"][sil0:sil1] *= 0.0005
 
-    target_audio = np.concatenate([me[n] for n, _, _ in TARGET_SHOTS])
+    reference_audio = np.concatenate([me[n] for n, _, _ in REFERENCE_SHOTS])
     starts, t = {}, 0
-    for n, n_frames, _ in TARGET_SHOTS:
-        starts[n] = t / FPS_TARGET
+    for n, n_frames, _ in REFERENCE_SHOTS:
+        starts[n] = t / FPS_REFERENCE
         t += n_frames
-    source_me = np.concatenate([me[n][: int(n_frames / FPS_TARGET * SR)] for n, n_frames, _ in SOURCE_SHOTS])
-    target_audio = target_audio + 0.8 * voice(len(target_audio) / SR, 1)
+    source_me = np.concatenate([me[n][: int(n_frames / FPS_REFERENCE * SR)] for n, n_frames, _ in SOURCE_SHOTS])
+    reference_audio = reference_audio + 0.8 * voice(len(reference_audio) / SR, 1)
     source_audio = source_me + 0.8 * voice(len(source_me) / SR, 2)
     i11 = int(starts["P11"] * SR)
-    target_audio[i11 + sil0 : i11 + sil1] *= 0.0005
-    r_start = int(sum(n_frames for _, n_frames, _ in SOURCE_SHOTS[:11]) / FPS_TARGET * SR)
+    reference_audio[i11 + sil0 : i11 + sil1] *= 0.0005
+    r_start = int(sum(n_frames for _, n_frames, _ in SOURCE_SHOTS[:11]) / FPS_REFERENCE * SR)
     source_audio[sil0 + r_start :][: sil1 - sil0] *= 0.0005
     # the dub: different level and different EQ
     b, a = butter(2, 5000 / (SR / 2))
     source_audio = 0.5 * lfilter(b, a, source_audio)
-    target_audio *= 0.9 / np.abs(target_audio).max()
+    reference_audio *= 0.9 / np.abs(reference_audio).max()
     source_audio *= 0.45 / np.abs(source_audio).max()
 
     tmp = out / "tmp"
     tmp.mkdir(exist_ok=True)
-    target_clips = []
-    for n, n_frames, f in TARGET_SHOTS:
-        c = tmp / f"target_{n}.mp4"
+    reference_clips = []
+    for n, n_frames, f in REFERENCE_SHOTS:
+        c = tmp / f"reference_{n}.mp4"
         clip(f, n_frames, c, False)
-        target_clips.append(c)
+        reference_clips.append(c)
     source_clips = []
     for n, n_frames, f in SOURCE_SHOTS:
         c = tmp / f"source_{n}.mp4"
         clip(f or SHOT_SOURCE[n], n_frames, c, True)
         source_clips.append(c)
-    concat(target_clips, tmp / "target_video.mp4", FPS_TARGET)
+    concat(reference_clips, tmp / "reference_video.mp4", FPS_REFERENCE)
     concat(source_clips, tmp / "source_video.mp4", FPS_SOURCE)
-    write_flac(target_audio, tmp / "target_audio.flac", 2)
+    write_flac(reference_audio, tmp / "reference_audio.flac", 2)
     # source audio sped up like the video (PAL): the same samples at 48000*25/23.976
     write_flac(source_audio, tmp / "source_audio_slow.flac", source_channels)
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-i", str(tmp / "source_audio_slow.flac"),
-         "-af", f"asetrate={SR * FPS_SOURCE / FPS_TARGET:.4f},aresample={SR}", "-c:a", "flac",
+         "-af", f"asetrate={SR * FPS_SOURCE / FPS_REFERENCE:.4f},aresample={SR}", "-c:a", "flac",
          str(tmp / "source_audio.flac")],
         check=True,
     )  # fmt: skip
     for video, audio, result, language in (
-        (tmp / "target_video.mp4", tmp / "target_audio.flac", out / "target.mkv", "eng"),
+        (tmp / "reference_video.mp4", tmp / "reference_audio.flac", out / "reference.mkv", "eng"),
         (tmp / "source_video.mp4", tmp / "source_audio.flac", out / "source.mkv", "spa"),
     ):
         subprocess.run(
@@ -234,15 +234,15 @@ def generate(out: Path, source_channels: int = 6) -> Path:
             check=True,
         )  # fmt: skip
 
-    # --- the expected result, in target seconds
+    # --- the expected result, in reference seconds
     shots, t = {}, 0
-    for n, n_frames, _ in TARGET_SHOTS:
-        shots[n] = (t / FPS_TARGET, (t + n_frames) / FPS_TARGET)
+    for n, n_frames, _ in REFERENCE_SHOTS:
+        shots[n] = (t / FPS_REFERENCE, (t + n_frames) / FPS_REFERENCE)
         t += n_frames
     expected = dict(
         shots=shots,
         visual_segments=[["P1", "P3"], ["P5", "P7"], ["P9", "P9"], ["P10", "P10"], ["P12", "P12"]],
-        target_audio=["D"],
+        reference_audio=["D"],
         audio_only=["P11"],
         partial="P8",
         silence_p11=[shots["P11"][0] + 4.0, shots["P11"][0] + 7.0],

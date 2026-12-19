@@ -83,7 +83,7 @@ class CompactHead(QWidget):
         line.addWidget(self._label("Folder" if d == "project" else "File"))
         name = QLineEdit(str(V[d]["val"]))
         name.setCursorPosition(0)
-        name.setPlaceholderText(T(NAME_HINTS.get(d, "empty = automatic name next to the target")))
+        name.setPlaceholderText(T(NAME_HINTS.get(d, "empty = automatic name next to the reference")))
         name.setToolTip(opts[d].get("help") or "")
         name.textEdited.connect(lambda t: v.changed(d, t.replace("\r", "").replace("\n", ""), render=False))
         name.editingFinished.connect(lambda: v.finished(d))

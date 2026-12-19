@@ -1,7 +1,7 @@
 """The editor's changes: saving them in the analysis and measuring how well an audio clip matches.
 
 The editor changes the picture segments (source frames a0..a1 and their offset) and the source audio clips
-(target range and offset A). Everything else in the analysis is worked out again from them, as the analysis
+(reference range and offset A). Everything else in the analysis is worked out again from them, as the analysis
 itself does: the times of each segment, the differences between the segments (what lies between two of
 them), the source times of each audio clip and the joins between clips at different offsets. The first time
 an analysis is saved from the editor, a copy of it as the analysis made it is kept next to it
@@ -20,13 +20,13 @@ import numpy as np
 AUDIO = {}  # audio for measuring of each video (path, mtime) -> (samples 8 kHz, speed)
 
 
-def _measure_audio(path: str, target: str):
-    """The audio the analysis keeps of a video (8 kHz, at the speed it was measured), or None. target: the
-    target video, whose work folder keeps it."""
+def _measure_audio(path: str, reference: str):
+    """The audio the analysis keeps of a video (8 kHz, at the speed it was measured), or None. reference: the
+    reference video, whose work folder keeps it."""
     p = Path(path)
     from .data import audio_cache
 
-    cache = audio_cache(p, ".measure_audio.npz", target)
+    cache = audio_cache(p, ".measure_audio.npz", reference)
     if not p.is_file() or not cache.is_file():
         return None
     key = (str(cache), cache.stat().st_mtime)
@@ -42,7 +42,7 @@ def _measure_audio(path: str, target: str):
 
 
 def _source_window(x: np.ndarray, t0: float, n: int, A: float, k: float, sr: int):
-    """n samples of the source audio for target time t0 on, with the clip offset A (target time t plays source
+    """n samples of the source audio for reference time t0 on, with the clip offset A (reference time t plays source
     time t - A); k: speed of the analysis / speed of the saved audio (1 when they are the same)."""
     idx = np.round(((t0 + np.arange(n) / sr) - A) * k * sr).astype(np.int64)
     if idx[0] < 0 or idx[-1] >= len(x):
@@ -76,14 +76,14 @@ def _noise(x_src, x_dst, k: float, key) -> float:
     return NOISE[key]
 
 
-def audio_match(d: dict, source: str, target: str, start: float, end: float, A: float) -> dict:
-    """How well the source audio of a clip matches the target audio with offset A, measured as the analysis
+def audio_match(d: dict, source: str, reference: str, start: float, end: float, A: float) -> dict:
+    """How well the source audio of a clip matches the reference audio with offset A, measured as the analysis
     measures (audio.sync.refine_offsets): 6 s windows spread over the clip, ±0.5 s, only the windows above
     the noise of the film; the reliability-weighted median of their deviations is the correction that best
     fits the whole clip, and their lowest and highest show whether the clip keeps one offset."""
     from ..audio.measure import measure_delay
 
-    xs, xt = _measure_audio(source, target), _measure_audio(target, target)
+    xs, xt = _measure_audio(source, reference), _measure_audio(reference, reference)
     if xs is None or xt is None:
         return {"ok": False, "error": "no_audio"}
     (x_src, sp_src), (x_dst, _) = xs, xt
@@ -95,7 +95,7 @@ def audio_match(d: dict, source: str, target: str, start: float, end: float, A: 
     if end - start < 6.0:
         return {"ok": False, "error": "short"}
     L = 6 * sr
-    noise = _noise(x_src, x_dst, k, (source, target, round(k, 9)))
+    noise = _noise(x_src, x_dst, k, (source, reference, round(k, 9)))
     starts = np.arange(start, end - 6.0 + 1e-6, 2.0)
     if len(starts) > 40:
         starts = starts[np.linspace(0, len(starts) - 1, 40).round().astype(int)]
@@ -176,7 +176,7 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
     from ..video.engine import differences
     from ..video.segments import Segment
 
-    fps_s, fps_t = float(d["source"]["fps"]), float(d["target"]["fps"])
+    fps_s, fps_t = float(d["source"]["fps"]), float(d["reference"]["fps"])
     ratio = float(d["ratio"])
     speed = float(d.get("audio_speed") or d.get("speed") or 1.0)
     segs = []
@@ -188,13 +188,13 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
         t.edited = bool(x.get("edited"))
         t.markers = [dict(m) for m in x.get("markers", []) if t.a0 <= int(m.get("a", -1)) <= t.a1]  # the clip's markers
         segs.append(t)
-    diffs = differences(segs, _Frames(int(d["source"]["frames"])), _Frames(int(d["target"]["frames"])), ratio)
+    diffs = differences(segs, _Frames(int(d["source"]["frames"])), _Frames(int(d["reference"]["frames"])), ratio)
     d = dict(d)
     d["segments"] = [
         dict(
             a0=t.a0, a1=t.a1, offset_frames=t.offset_frames, shots=t.shots, confidence=t.confidence,
             source_start=t.a0 / fps_s, source_end=(t.a1 + 1) / fps_s,
-            target_start=t.n(t.a0, ratio) / fps_t, target_end=(t.n(t.a1, ratio) + 1) / fps_t,
+            reference_start=t.n(t.a0, ratio) / fps_t, reference_end=(t.n(t.a1, ratio) + 1) / fps_t,
             frames=t.a1 - t.a0 + 1, offset_seconds=t.offset_frames / fps_t,
             non_matching_shots=[list(v) for v in t.interleaved],
             different_length_shots=[list(v) for v in t.different_length],
@@ -236,7 +236,7 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
     # a new one gets the level of the source audio repeated or skipped there
     old = d.get("splices", [])
     level = quiet = None
-    xs = _measure_audio(source, d.get("target", {}).get("path", "")) if source else None
+    xs = _measure_audio(source, d.get("reference", {}).get("path", "")) if source else None
     joins = []
     for left, right in zip(clips, clips[1:]):
         D = right["A"] - left["A"]
@@ -262,7 +262,7 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
     d["splices"] = joins
     if gap_gains is not None:
         d["gap_gains"] = [{"t": float(e["t"]), "gain_db": float(e["gain_db"])} for e in gap_gains if float(e["gain_db"])]
-    if gap_eq is not None:  # the equalization set for a target audio range (audio/eq, EQ Match)
+    if gap_eq is not None:  # the equalization set for a reference audio range (audio/eq, EQ Match)
         def kept(e):
             if e.get("off"):
                 return {"off": True}
@@ -279,10 +279,10 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
             {"t": float(m["t"]), "text": str(m.get("text", ""))[:200], "color": str(m.get("color", ""))[:20]}
             for m in sorted(markers, key=lambda m: float(m["t"]))
         ]
-    if ref_markers is not None:  # the markers of the clips of V1 and A2 (the target): only for the editor
+    if ref_markers is not None:  # the markers of the clips of V1 and A2 (the reference): only for the editor
         d["ref_markers"] = [
             {"row": str(m["row"]), "t": float(m["t"]), "text": str(m.get("text", ""))[:200], "color": str(m.get("color", ""))[:20]}
-            for m in sorted(ref_markers, key=lambda m: float(m["t"])) if m.get("row") in ("frames", "target")
+            for m in sorted(ref_markers, key=lambda m: float(m["t"])) if m.get("row") in ("frames", "reference")
         ]  # fmt: skip
     d["edited"] = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "by": "ShotSync editor"}
     return d

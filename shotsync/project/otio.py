@@ -10,8 +10,8 @@ from .media import _uri
 
 
 def write_otio(path: Path, m: dict) -> Path:
-    """OpenTimelineIO project (.otio, JSON). Tracks: V1 the target, V2 the source (as picture-in-picture),
-    A1 the full target audio, A2 the source audio by segments, A3 the target audio in the gaps. Besides
+    """OpenTimelineIO project (.otio, JSON). Tracks: V1 the reference, V2 the source (as picture-in-picture),
+    A1 the full reference audio, A2 the source audio by segments, A3 the reference audio in the gaps. Besides
     the standard data, it carries the metadata some editors read on import (the 'PremierePro_OTIO'
     namespace, the same written when exporting to OTIO): audio channels (e.g. 5.1 tracks), linked video
     and audio (LinkID) and the position and scale of the source (Motion effect). Other applications
@@ -128,17 +128,17 @@ def write_otio(path: Path, m: dict) -> Path:
             "kind": kind,
         }
 
-    # links: the target video with its full audio; each source audio clip with the shots of its segment (the
+    # links: the reference video with its full audio; each source audio clip with the shots of its segment (the
     # same LinkID on all of them)
     segment_link = {}
     for c in m["source_audio_clips"]:
         if c["seg"] is not None and c["seg"] not in segment_link:
-            segment_link[c["seg"]] = len(segment_link) + 2  # 1 is the target one
-    vd, vo, ad, ao = m["target_video"], m["source_video"], m["target_audio"], m["source_audio"]
+            segment_link[c["seg"]] = len(segment_link) + 2  # 1 is the reference one
+    vd, vo, ad, ao = m["reference_video"], m["source_video"], m["reference_audio"], m["source_audio"]
     whole = dict(n0=0, n1=m["total"], t_in=0.0)
     list_tracks = [
         track(
-            _t("V1 target"),
+            _t("V1 reference"),
             "Video",
             [(0, m["total"], clip(vd, vd["fps"], dict(whole, name=vd["path"].name), link_entry=1))],
         ),
@@ -155,13 +155,13 @@ def write_otio(path: Path, m: dict) -> Path:
             ],
         ),
         track(
-            _t("A1 full target"),
+            _t("A1 full reference"),
             "Audio",
             [
                 (
                     0,
                     m["total"],
-                    clip(ad, m["hz"], dict(whole, name=_t("Full target audio")), audio=True, link_entry=1),
+                    clip(ad, m["hz"], dict(whole, name=_t("Full reference audio")), audio=True, link_entry=1),
                 )
             ],
             track_channels,
@@ -176,15 +176,15 @@ def write_otio(path: Path, m: dict) -> Path:
             track_channels,
         ),
     ]
-    if m["target_gap_clips"]:
+    if m["reference_gap_clips"]:
         g = round(m["gap_gain"] or 0.0, 2)
         list_tracks.append(
             track(
-                _t("A3 target in the gaps"),
+                _t("A3 reference in the gaps"),
                 "Audio",
                 [
                     (c["n0"], c["n1"], clip(ad, m["hz"], c, audio=True, extra={"gain_db": g}))
-                    for c in m["target_gap_clips"]
+                    for c in m["reference_gap_clips"]
                 ],
                 track_channels,
             )

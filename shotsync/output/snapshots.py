@@ -14,8 +14,8 @@ from ..utils import progress_bar
 from ..video.reader import Video
 
 
-def snapshots(folder: Path, diffs: list, source: Video, target: Video) -> None:
-    """For each difference: top row the source, bottom row the target."""
+def snapshots(folder: Path, diffs: list, source: Video, reference: Video) -> None:
+    """For each difference: top row the source, bottom row the reference."""
     folder.mkdir(parents=True, exist_ok=True)
 
     def frame(video: Video, idx: int):
@@ -56,7 +56,7 @@ def snapshots(folder: Path, diffs: list, source: Video, target: Video) -> None:
         # last common frame before, first and last frame of the difference, first common frame after
         ia = [d["a0"] - 1, d["a0"], d["a1"], d["a1"] + 1] if d["frames_src"] > 0 else [d["a0"] - 1, d["a0"]]
         in_ = [d["n0"] - 1, d["n0"], d["n1"], d["n1"] + 1] if d["frames_dst"] > 0 else [d["n0"] - 1, d["n0"]]
-        fa, fn = row(source, ia, _t("SRC")), row(target, in_, _t("TGT"))
+        fa, fn = row(source, ia, _t("SRC")), row(reference, in_, _t("TGT"))
         width = max(fa.shape[1], fn.shape[1])
         fa = cv2.copyMakeBorder(fa, 0, 4, 0, width - fa.shape[1], cv2.BORDER_CONSTANT)
         fn = cv2.copyMakeBorder(fn, 0, 0, 0, width - fn.shape[1], cv2.BORDER_CONSTANT)

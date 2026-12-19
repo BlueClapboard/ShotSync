@@ -1,4 +1,4 @@
-"""Building the synced audio: splices at silence and loudness matching (ITU-R BS.1770) of the target audio."""
+"""Building the synced audio: splices at silence and loudness matching (ITU-R BS.1770) of the reference audio."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ def splice_at_silence(
     left, right, level, args: argparse.Namespace, left_limit, right_limit, fps: float | None = None,
     quiet: float | None = None,
 ):
-    """Small gap between two segments: instead of using the target audio, the source audio is spliced at the
+    """Small gap between two segments: instead of using the reference audio, the source audio is spliced at the
     nearby point where the stretch that has to be repeated (if the source is missing frames) or skipped
     (if it has extra frames) is as quiet as possible. Returns (point, level in dB, is_silence)."""
 
@@ -105,8 +105,8 @@ def splice_at_silence(
 
 
 def splice_joins(segs: list, args: argparse.Namespace, x_src: np.ndarray, fps: float):
-    """Final pass, with the definitive delay of each range (after syncing it with the target audio):
-    - gaps of up to --splice-max seconds (0.5 by default) are always spliced with the source audio on both sides: they never get the target audio;
+    """Final pass, with the definitive delay of each range (after syncing it with the reference audio):
+    - gaps of up to --splice-max seconds (0.5 by default) are always spliced with the source audio on both sides: they never get the reference audio;
     - each join between two source audio ranges with different delays is moved to the nearest quietest point (within --splice-search), on a frame boundary.
     Returns the adjusted ranges and leaves each join made in state.run.splices."""
     if x_src is None:
@@ -122,7 +122,7 @@ def splice_joins(segs: list, args: argparse.Namespace, x_src: np.ndarray, fps: f
         gap_item = right.start - left.end
         D = right.A - left.A
         if gap_item > MAX + 1e-9:
-            continue  # a real gap: covered with target audio
+            continue  # a real gap: covered with reference audio
         if gap_item <= 1e-6 and abs(D) < 0.0005:
             continue  # continuous audio: nothing to splice
         r = splice_at_silence(left, right, level, args, left.start + 0.05, right.end - 0.05, fps, quiet)
@@ -179,7 +179,7 @@ def _bs1770_weights(channels: int) -> np.ndarray:
 def _multichannel_loudness(x: np.ndarray, sr: int, k):
     """Loudness (dB) in 400 ms frames of MULTICHANNEL audio, like a LUFS meter: the (K-weighted) energy of
     each channel is added with its weight. This way a 5.1 and a stereo mix compare correctly (averaging
-    the channels distorts the loudness of the mix with fewer active channels, e.g. stereo target audio
+    the channels distorts the loudness of the mix with fewer active channels, e.g. stereo reference audio
     inside a 5.1)."""
     from scipy.signal import lfilter
 
@@ -202,7 +202,7 @@ def _multichannel_loudness(x: np.ndarray, sr: int, k):
 def quick_global_gain(
     segs: list, args: argparse.Namespace, speed_factor: float, sr: int = 16000, windows=30, long=20.0
 ):
-    """Gain (dB) that matches the overall loudness of the target audio to that of the source audio (BS.1770
+    """Gain (dB) that matches the overall loudness of the reference audio to that of the source audio (BS.1770
     loudness of the complete mixes, with their channels), measured in a few windows spread over the
     common material: seconds instead of preparing the whole audio. For the project when the audio is not
     built."""
@@ -212,7 +212,7 @@ def quick_global_gain(
     if not usable or free_total <= 0:
         return None
     ca = audio_info(args.source, args.source_track)[1]
-    cv = audio_info(args.target, args.target_track)[1]
+    cv = audio_info(args.reference, args.reference_track)[1]
     l_src_t, l_dst_t = [], []
     for i in range(windows):
         pos = free_total * (i + 0.5) / windows
@@ -238,7 +238,7 @@ def quick_global_gain(
             )
             v = np.frombuffer(
                 extract_audio(
-                    args.target, args.target_track, sr, None, 1.0, "f32le", begin=t0, chunk_duration=long
+                    args.reference, args.reference_track, sr, None, 1.0, "f32le", begin=t0, chunk_duration=long
                 ),
                 np.float32,
             )
@@ -296,16 +296,16 @@ def _integrated_difference(l_src: np.ndarray, l_dst: np.ndarray, minimum=10):
     )
 
 
-# overall gain of the target audio (dB) measured while building the audio: the one used in the project
+# overall gain of the reference audio (dB) measured while building the audio: the one used in the project
 
 
 def build_audio(
-    segs: list, target: Video, args: argparse.Namespace, speed_factor: float, target_gain: float, out: Path
+    segs: list, reference: Video, args: argparse.Namespace, speed_factor: float, reference_gain: float, out: Path
 ):
-    """Builds the source audio over the target duration following the plan.
-    - Crossfaded joins: 10 ms between source audio clips (--crossfade) and 80 ms with the target audio (--target-fade); with 0, a hard cut.
-    - In the gaps, the target audio converted to the same channel layout, MATCHED IN EACH GAP to the surrounding source audio (up to 10 s before and after):
-        perceived loudness (K-weighting, like LUFS meters), with crossfades at its joins (--target-fade).
+    """Builds the source audio over the reference duration following the plan.
+    - Crossfaded joins: 10 ms between source audio clips (--crossfade) and 80 ms with the reference audio (--reference-fade); with 0, a hard cut.
+    - In the gaps, the reference audio converted to the same channel layout, MATCHED IN EACH GAP to the surrounding source audio (up to 10 s before and after):
+        perceived loudness (K-weighting, like LUFS meters), with crossfades at its joins (--reference-fade).
     out None: only the loudness of each unmatched range is computed (for the project), nothing is written.
     Returns the seconds covered and the list of ranges with the applied gain."""
     sr_orig, channels, layout = audio_info(args.source, args.source_track)
@@ -334,14 +334,14 @@ def build_audio(
             n_dst = {"mono": 1, "stereo": 2}.get(mix.effective, channels)
             f_dst = Path(tmp) / "vo.raw"
             extract_audio(
-                args.target,
-                args.target_track,
+                args.reference,
+                args.reference_track,
                 sr,
                 n_dst,
                 1.0,
                 "s32le",
                 str(f_dst),
-                progress_label=_t("preparing the target audio"),
+                progress_label=_t("preparing the reference audio"),
             )
             dst_audio = np.memmap(f_dst, np.int32, "r").reshape(-1, n_dst)
 
@@ -350,7 +350,7 @@ def build_audio(
 
         sign = effective(getattr(args, "source_polarity", "auto"), state.run.source_polarity)
         if sign < 0:
-            log.info(_t("  the source audio is inverted (its phase, against the target audio)"))
+            log.info(_t("  the source audio is inverted (its phase, against the reference audio)"))
 
         def read_source(start, end, A):
             out = np.zeros((end - start, channels), np.float64)
@@ -360,7 +360,7 @@ def build_audio(
                 out[a - start_from : b - start_from] = x[a:b]
             return -out if sign < 0 else out
 
-        def read_target(start, end):
+        def read_reference(start, end):
             out = np.zeros((end - start, channels), np.float64)
             if dst_audio is None:
                 return out
@@ -375,8 +375,8 @@ def build_audio(
                     out[a - start : b - start, c] = v[:, kk % dst_audio.shape[1]]
             return out
 
-        # blocks covering the whole target
-        total = int(round(len(target) / target.fps * sr))
+        # blocks covering the whole reference
+        total = int(round(len(reference) / reference.fps * sr))
         blocks, pos = [], 0
         gains, clip_of = [], []  # level of each block (set in the editor) and its clip
         for s in segs:
@@ -396,7 +396,7 @@ def build_audio(
             gains.append(1.0)
             clip_of.append(None)
         # the ranges left silent in the editor: inside the ranges without source audio, blocks of silence
-        # (no target audio there; the crossfades with them are fades to and from silence)
+        # (no reference audio there; the crossfades with them are fades to and from silence)
         blank = [False] * len(blocks)
         silent = sorted((int(round(float(a) * sr)), int(round(float(b) * sr))) for a, b in state.run.blank_ranges)
         if silent:
@@ -419,20 +419,20 @@ def build_audio(
             blocks, gains, clip_of, blank = nb, ng, nc, nk
 
         def gap_override(start, end):
-            """Level over the automatic one set in the editor for the target audio range [start, end)."""
+            """Level over the automatic one set in the editor for the reference audio range [start, end)."""
             return sum(float(e["gain_db"]) for e in state.run.gap_gains if start <= float(e["t"]) * sr < end)
 
-        # reference loudness: INTEGRATED loudness (like a LUFS meter) of the source audio versus the target
+        # baseline loudness: INTEGRATED loudness (like a LUFS meter) of the source audio versus the reference
         # audio over all the common material. The integrated value is used rather than the frame-by-frame
-        # median because modern target audio usually has much more dynamic range than older source audio:
-        # matching the median left the loud passages of the target audio (music, distributor logos) 3-6 dB
+        # median because modern reference audio usually has much more dynamic range than older source audio:
+        # matching the median left the loud passages of the reference audio (music, distributor logos) 3-6 dB
         # above the source audio.
-        g_overall = 20 * np.log10(max(target_gain, 1e-6))
+        g_overall = 20 * np.log10(max(reference_gain, 1e-6))
         ceiling = None
-        ref = state.run.loudness  # (measured in the analysis: the level of each range is target_level's)
+        ref = state.run.loudness  # (measured in the analysis: the level of each range is reference_level's)
         if cover_gaps and ref:
             g_overall = float(ref["gain_db"])
-            state.run.target_gain_db = g_overall
+            state.run.reference_gain_db = g_overall
         if cover_gaps and not ref:  # (an analysis from before: measured here, as then)
             l_src_t, l_dst_t, short_t = [], [], []
             n_common = sum(b[1] - b[0] for b in blocks if b[2] is not None)
@@ -442,48 +442,48 @@ def build_audio(
                     continue
                 for t0 in range(start, end, 60 * sr):
                     t1 = min(end, t0 + 60 * sr)
-                    progress_bar(_t("measuring the loudness of the source and target audio"), done, n_common)
+                    progress_bar(_t("measuring the loudness of the source and reference audio"), done, n_common)
                     done += t1 - t0
-                    x_src_, xv_ = read_source(t0, t1, A) / 2**31, read_target(t0, t1) / 2**31
+                    x_src_, xv_ = read_source(t0, t1, A) / 2**31, read_reference(t0, t1) / 2**31
                     l_src_t.append(_multichannel_loudness(x_src_, sr, k))
                     l_dst_t.append(_multichannel_loudness(xv_, sr, k))
                     short_t.append(_short_term(l_src_t[-1]))
-            progress_bar(_t("measuring the loudness of the source and target audio"), 1, 1)
+            progress_bar(_t("measuring the loudness of the source and reference audio"), 1, 1)
             log.info("")
             empty = np.array([])
             g_mix = _integrated_difference(
                 np.concatenate(l_src_t) if l_src_t else empty, np.concatenate(l_dst_t) if l_dst_t else empty
             )
-            # goal: the overall loudness of the target audio equal to the overall loudness of the source audio
+            # goal: the overall loudness of the reference audio equal to the overall loudness of the source audio
             # (BS.1770 integrated loudness of both complete mixes over the common material)
             g = g_mix
             if g is not None:
                 g_overall = float(np.clip(g, -30, 30))
-                state.run.target_gain_db = g_overall
+                state.run.reference_gain_db = g_overall
                 msg = (
                     _t(
-                        "  loudness: target audio lowered by {0:.1f} dB to match the overall loudness of the source audio"
+                        "  loudness: reference audio lowered by {0:.1f} dB to match the overall loudness of the source audio"
                     )
                     if g_overall < 0
                     else _t(
-                        "  loudness: target audio raised by {0:.1f} dB to match the overall loudness of the source audio"
+                        "  loudness: reference audio raised by {0:.1f} dB to match the overall loudness of the source audio"
                     )
                 )
                 log.info(msg.format(abs(g_overall)))
             # ceiling: the loudest the source audio gets in the film (95th percentile of its short-term
-            # loudness). The target audio of an unmatched range does not go above it.
+            # loudness). The reference audio of an unmatched range does not go above it.
             short = np.concatenate(short_t) if short_t else empty
             short = short[short > -70]
             ceiling = float(np.percentile(short, 95)) if len(short) >= 10 else None
             if ceiling is not None:
                 log.info(
                     _t(
-                        "  ceiling for the target audio: {0:.1f} LUFS short-term (the loudest part of the source audio, 95th percentile)"
+                        "  ceiling for the reference audio: {0:.1f} LUFS short-term (the loudest part of the source audio, 95th percentile)"
                     ).format(ceiling)
                 )
 
         # adjustment of each range to its surroundings (up to 10 s before and after): a local loudness
-        # correction of at most ±3 dB over the overall reference
+        # correction of at most ±3 dB over the overall baseline
         CONTEXT = 10 * sr
         LOCAL_MAX = 3.0
         limited = set()
@@ -493,19 +493,19 @@ def build_audio(
         done_list = 0
         reader = None
         if cover_gaps and ref and n_gaps:
-            from .target_level import Reader, range_level
+            from .reference_level import Reader, range_level
 
-            reader = Reader(args.source, args.source_track, args.target, args.target_track, speed_factor,
+            reader = Reader(args.source, args.source_track, args.reference, args.reference_track, speed_factor,
                             args.pitch == "keep")  # fmt: skip
         # the equalization of each range (audio/eq: the same as the editor's and the preview's)
         from . import eq
 
         curves = {}
-        eq_auto = getattr(args, "target_eq", "auto") != "off"
+        eq_auto = getattr(args, "reference_eq", "auto") != "off"
         eq_prof = None
         if cover_gaps and n_gaps and (state.run.eq or state.run.gap_eq):
-            ps = eq.load_profile(args.source, args.source_track, speed_factor, args.target)
-            pt = eq.load_profile(args.target, args.target_track, 1.0, args.target)
+            ps = eq.load_profile(args.source, args.source_track, speed_factor, args.reference)
+            pt = eq.load_profile(args.reference, args.reference_track, 1.0, args.reference)
             eq_prof = (ps, pt) if ps is not None and pt is not None else None
 
         def eq_side(j):
@@ -515,7 +515,7 @@ def build_audio(
         for i, (start, end, A) in enumerate(blocks):
             if A is not None or not cover_gaps or blank[i]:
                 continue
-            progress_bar(_t("matching the loudness of the target audio"), done_list, n_gaps)
+            progress_bar(_t("matching the loudness of the reference audio"), done_list, n_gaps)
             done_list += 1
             manual = next((e for e in state.run.gap_eq if start <= float(e["t"]) * sr < end), None)
             c = eq.range_curve(start / sr, end / sr, eq_side(i - 1), eq_side(i + 1), i == 0 or i == len(blocks) - 1,
@@ -544,7 +544,7 @@ def build_audio(
                 c0, c1 = (max(b0, b1 - CONTEXT), b1) if side == "left" else (b0, min(b1, b0 + CONTEXT))
                 if c1 - c0 < sr:
                     continue
-                x_src_, xv_ = read_source(c0, c1, Aj) * gains[j], read_target(c0, c1)
+                x_src_, xv_ = read_source(c0, c1, Aj) * gains[j], read_reference(c0, c1)
                 src_mc.append(x_src_ / 2**31)
                 dst_mc.append(xv_ / 2**31)
             g_db = g_overall
@@ -554,16 +554,16 @@ def build_audio(
                     _multichannel_loudness(np.concatenate(dst_mc), sr, k),
                 )
                 # in the ranges at the start and end (distributor logos, credits) the surroundings do not
-                # resemble what plays in the range: only the overall reference
+                # resemble what plays in the range: only the overall baseline
                 edge = i == 0 or i == len(blocks) - 1
                 local = None if edge else _integrated_difference(l_src, l_dst, minimum=8)
                 corr = float(np.clip(local - g_overall, -LOCAL_MAX, LOCAL_MAX)) if local is not None else 0.0
                 g_db = g_overall + corr
-            # ceiling: the target audio of the unmatched range (its loudest short-term moment) does not exceed
+            # ceiling: the reference audio of the unmatched range (its loudest short-term moment) does not exceed
             # the loudest the source audio gets in the film (e.g. a logo or credits that are much louder in
-            # the target audio than the source mix)
+            # the reference audio than the source mix)
             if ceiling is not None:
-                st = _short_term(_multichannel_loudness(read_target(start, end) / 2**31, sr, k))
+                st = _short_term(_multichannel_loudness(read_reference(start, end) / 2**31, sr, k))
                 st = st[st > -70]
                 if len(st):
                     excess = float(st.max()) + g_db - ceiling
@@ -574,21 +574,21 @@ def build_audio(
             settings[i] = 10 ** (g_db / 20)
             report_rows.append((start / sr, end / sr, g_db, i in limited))  # (start, end, gain, limited)
         if n_gaps and cover_gaps:
-            progress_bar(_t("matching the loudness of the target audio"), 1, 1)
+            progress_bar(_t("matching the loudness of the reference audio"), 1, 1)
             log.info("")
 
-        def matched_target(i, t0, t1):
-            """Target audio of [t0, t1) with the loudness and the equalization of unmatched range i."""
+        def matched_reference(i, t0, t1):
+            """Reference audio of [t0, t1) with the loudness and the equalization of unmatched range i."""
             if i in curves:
-                return eq.apply(read_target, t0, t1, curves[i], sr) * settings.get(i, 1.0)
-            return read_target(t0, t1) * settings.get(i, 1.0)
+                return eq.apply(read_reference, t0, t1, curves[i], sr) * settings.get(i, 1.0)
+            return read_reference(t0, t1) * settings.get(i, 1.0)
 
         # writing with crossfades
         if out is None:
             x = dst_audio = None  # release the memory-mapped files before the folder is deleted
             return _unmatched_report(report_rows, mix, args)
 
-        # no clipping: a range whose level would take its loudest sample over -1 dBFS (the target audio
+        # no clipping: a range whose level would take its loudest sample over -1 dBFS (the reference audio
         # raised to match the source, or a level set in the editor) gets its level lowered just enough, the
         # whole range at once (its sound is not changed, only its level); it is never lowered below its
         # original level
@@ -596,12 +596,12 @@ def build_audio(
         lowered = []
         for i, (start, end, A) in enumerate(blocks):
             g = settings.get(i, 1.0) if A is None else gains[i]
-            if g <= 1.0 or blank[i] or (A is None and reader is not None):  # (target_level already did it)
+            if g <= 1.0 or blank[i] or (A is None and reader is not None):  # (reference_level already did it)
                 continue
             peak = 0.0
             for t0 in range(start, end, 60 * sr):
                 t1 = min(end, t0 + 60 * sr)
-                data = read_target(t0, t1) if A is None else read_source(t0, t1, A)
+                data = read_reference(t0, t1) if A is None else read_source(t0, t1, A)
                 if len(data):
                     peak = max(peak, float(np.abs(data).max()))
             if peak * g <= ceiling_peak:
@@ -629,7 +629,7 @@ def build_audio(
             stdin=subprocess.PIPE,
         )
         f_short = int(args.crossfade / 1000 * sr)
-        f_dst = int(args.target_fade / 1000 * sr)
+        f_dst = int(args.reference_fade / 1000 * sr)
         fades = [
             f_dst if (blocks[i][2] is None or blocks[i + 1][2] is None) else f_short
             for i in range(len(blocks) - 1)
@@ -708,7 +708,7 @@ def build_audio(
                 if blank[i]:
                     data = np.zeros((t1 + extra - t0, channels), np.float64)
                 elif A is None:
-                    data = matched_target(i, t0, t1 + extra)
+                    data = matched_reference(i, t0, t1 + extra)
                 else:
                     data = read_source(t0, t1 + extra, A) * gains[i]
                 n_in, n_out = env[i]
@@ -751,12 +751,12 @@ def build_audio(
 
 
 def _unmatched_report(report_rows, mix, args: argparse.Namespace):
-    """Prints the unmatched ranges covered with the target audio and the level applied to each."""
+    """Prints the unmatched ranges covered with the reference audio and the level applied to each."""
     covered_seconds = sum(x[1] - x[0] for x in report_rows)
     if report_rows:
         log.info(
             _t(
-                "  unmatched ranges covered with the target audio in {0}, matched to the loudness of the surrounding audio:"
+                "  unmatched ranges covered with the reference audio in {0}, matched to the loudness of the surrounding audio:"
             ).format(_t(mix.effective))
         )
         for a, b, g, capped in report_rows[:30]:

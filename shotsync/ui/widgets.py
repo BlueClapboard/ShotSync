@@ -14,7 +14,7 @@ from . import theme
 
 def svg_pixmap(svg: str, size: int, color: str = "#cfcfcf", ratio: float = 2.0) -> QPixmap:
     """An SVG icon as a picture of size×size (logical px), currentColor and var(--…) replaced."""
-    svg = svg.replace("currentColor", color).replace("var(--source)", theme.SOURCE).replace("var(--target)", theme.TARGET)
+    svg = svg.replace("currentColor", color).replace("var(--source)", theme.SOURCE).replace("var(--reference)", theme.REFERENCE)
     if "xmlns" not in svg:
         svg = svg.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ', 1)
     r = QSvgRenderer(QByteArray(svg.encode("utf-8")))

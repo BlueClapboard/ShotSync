@@ -86,14 +86,14 @@ class PreviewWindow(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(lambda: self.player and self.player.tick())
 
-    def open(self, d: dict, source: str, target: str, t: float, keep_pitch: bool, silent_gaps: bool, language: str):
-        key = (json.dumps(d, sort_keys=True), source, target, silent_gaps, language)  # (its pitch: its own button)
+    def open(self, d: dict, source: str, reference: str, t: float, keep_pitch: bool, silent_gaps: bool, language: str):
+        key = (json.dumps(d, sort_keys=True), source, reference, silent_gaps, language)  # (its pitch: its own button)
         if key != self.key:  # another analysis or other options: a new player
             if self.player is not None:
                 self.player.shutdown()
                 self.player.setParent(None)
                 self.player.deleteLater()
-            self.player = Player(d, source, target, keep_pitch, silent_gaps, language)
+            self.player = Player(d, source, reference, keep_pitch, silent_gaps, language)
             self.inner.insertWidget(1, self.player, 1)
             self.key = key
         else:
@@ -232,10 +232,10 @@ class GainDialog(QDialog):
                 raw = [None] * len(ranges)
                 for path in dict.fromkeys(paths):
                     idx = [i for i, p in enumerate(paths) if p == path]
-                    for i, v in zip(idx, clip_peaks(path, self.c.get("target", ""), [ranges[i] for i in idx])):
+                    for i, v in zip(idx, clip_peaks(path, self.c.get("reference", ""), [ranges[i] for i in idx])):
                         raw[i] = v
             else:
-                raw = clip_peaks(self.c.get("source", ""), self.c.get("target", ""), ranges)
+                raw = clip_peaks(self.c.get("source", ""), self.c.get("reference", ""), ranges)
         except Exception:  # noqa: BLE001 (shown as not measured)
             raw = None
         try:

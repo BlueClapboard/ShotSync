@@ -17,34 +17,34 @@ from .reader import Video
 @dataclass
 class Segment:
     """Visual sync segment: a continuous run of complete shots that match in both versions (same content,
-    same length, same frames) with a single offset. Source frames a0..a1; in the target, n(a) =
+    same length, same frames) with a single offset. Source frames a0..a1; in the reference, n(a) =
     round(ratio·a + offset)."""
 
     a0: int
     a1: int
-    offset_frames: float  # target_frame = round(ratio * source_frame + offset)
+    offset_frames: float  # reference_frame = round(ratio * source_frame + offset)
     shots: int = 0  # complete shots included
     confidence: float = 0.0  # mean similarity of the sample frames (0-1)
 
     def n(self, a: int, ratio: float = None) -> int:
-        """Target frame of source frame a."""
+        """Reference frame of source frame a."""
         r = state.run.ratio if ratio is None else ratio
         return int(round(r * a + self.offset_frames))
 
 
 # VIDEO ANALYSIS: segments of matching complete shots
 #
-# The unit is the complete target shot (from cut to cut). With an offset d (source frame = (target frame - d)
-# / RATIO), a target shot corresponds to a source shot if:
+# The unit is the complete reference shot (from cut to cut). With an offset d (source frame = (reference frame - d)
+# / RATIO), a reference shot corresponds to a source shot if:
 # 1. it has the same content: frames spread over the whole shot (one in ~6, up to 40) resemble their source
 # counterparts (normalised signature: resolution, colour, contrast, grain and compression do not matter);
-# 2. it has the same length and the same frames: the source has its cuts exactly where the target ones fall
+# 2. it has the same length and the same frames: the source has its cuts exactly where the reference ones fall
 # (to the frame; with a RATIO other than 1, IVTC or an analogue source, ±1-2), and at the edges that are a
 # dissolve or a fade (no exact cut frame) the picture keeps matching up to the shot's last own frame.
 # The lengths of the shots detected separately in each version are not compared: a dissolve may be detected a
 # few frames earlier or later in each copy, and that is not a difference in length.
 #
-# The target is walked shot by shot in order. A segment grows while the next target shot matches with the same
+# The reference is walked shot by shot in order. A segment grows while the next reference shot matches with the same
 # offset; when it does not, the segment is closed and the next match is searched in the whole source (shots
 # added, removed, replaced or reordered). A new segment requires two consecutive matching shots, or a single
 # long, sharp one with no other similar candidate: this way merely similar shots are not mistaken for the same
@@ -68,7 +68,7 @@ def _dense_samples(p):
 
 
 class _Cuts:
-    """Source cuts, to check that they fall where the target ones do. Besides the detected cuts, a clear
+    """Source cuts, to check that they fall where the reference ones do. Besides the detected cuts, a clear
     picture change between two consecutive frames also counts as a cut even if it does not reach the
     detection threshold (in a lower-quality copy a cut may fall short)."""
 
@@ -134,7 +134,7 @@ def _detail_signature(img: np.ndarray):
 
 
 def _framed_signatures(v: Video, idx, enc, side: str) -> np.ndarray:
-    """Signatures of frames idx of v ("a": the source, "n": the target) with the framing enc (as in
+    """Signatures of frames idx of v ("a": the source, "n": the reference) with the framing enc (as in
     _framing_similarity), so they can be compared in a single matrix multiplication."""
     if enc is None:
         return v.signatures[idx]
@@ -165,16 +165,16 @@ def _window(img: np.ndarray, z: float, fx: float, fy: float) -> np.ndarray:
     return cv2.warpAffine(img, M, (W, H), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR)
 
 
-def _framing_similarity(source: Video, fa: int, target: Video, fn: int, enc) -> float:
+def _framing_similarity(source: Video, fa: int, reference: Video, fn: int, enc) -> float:
     """Like Video.sim, but with the framing enc = (zoomed version, z, fx, fy): 'a' if the source is zoomed
-    in relative to the target (a window of the target is taken), 'n' if it is the other way round."""
-    if not (0 <= fa < len(source) and 0 <= fn < len(target)):
+    in relative to the reference (a window of the reference is taken), 'n' if it is the other way round."""
+    if not (0 <= fa < len(source) and 0 <= fn < len(reference)):
         return -1.0
-    if not source.valid[fa] or not target.valid[fn]:
-        return 1.0 if (not source.valid[fa] and not target.valid[fn]) else 0.0
+    if not source.valid[fa] or not reference.valid[fn]:
+        return 1.0 if (not source.valid[fa] and not reference.valid[fn]) else 0.0
     which, z, fx, fy = enc[:4]
     detail = len(enc) > 4 and enc[4]
-    A, B = _active(source, fa), _active(target, fn)
+    A, B = _active(source, fa), _active(reference, fn)
     if z != 1:
         if which == "a":
             B = _window(B, z, fx, fy)
@@ -182,13 +182,13 @@ def _framing_similarity(source: Video, fa: int, target: Video, fn: int, enc) -> 
             A = _window(A, z, fx, fy)
     if detail:
         return float(_detail_signature(A) @ _detail_signature(B))
-    return float(_image_signature(A, source.mode)[0] @ _image_signature(B, target.mode)[0])
+    return float(_image_signature(A, source.mode)[0] @ _image_signature(B, reference.mode)[0])
 
 
-def _shot_framing(source: Video, target: Video, pn, d: float, a_de, samples_):
-    """The framing that best matches target shot pn with the source (offset d), searched on three frames of
+def _shot_framing(source: Video, reference: Video, pn, d: float, a_de, samples_):
+    """The framing that best matches reference shot pn with the source (offset d), searched on three frames of
     the shot. None if none improves the normal comparison."""
-    key = (id(target), pn.start, pn.end, round(d, 3))
+    key = (id(reference), pn.start, pn.end, round(d, 3))
     if key in _FRAMINGS:
         return _FRAMINGS[key]
     chosen = [
@@ -201,9 +201,9 @@ def _shot_framing(source: Video, target: Video, pn, d: float, a_de, samples_):
     )
     best = None
     if chosen:
-        imgs = [(_active(source, int(round(a_de(i)))), _active(target, i)) for i in chosen]
+        imgs = [(_active(source, int(round(a_de(i)))), _active(reference, i)) for i in chosen]
         fixed_src = [_image_signature(A, source.mode)[0] for A, _ in imgs]
-        fixed_dst = [_image_signature(B, target.mode)[0] for _, B in imgs]
+        fixed_dst = [_image_signature(B, reference.mode)[0] for _, B in imgs]
         base = np.mean([fa @ fn for fa, fn in zip(fixed_src, fixed_dst)])
         best = (base, None)
         det_src = [_detail_signature(A) for A, _ in imgs]
@@ -223,7 +223,7 @@ def _shot_framing(source: Video, target: Video, pn, d: float, a_de, samples_):
                     for k, (A, B) in enumerate(imgs):
                         if which == "a":
                             w = _window(B, z, fx, fy)
-                            img.append(fixed_src[k] @ _image_signature(w, target.mode)[0])
+                            img.append(fixed_src[k] @ _image_signature(w, reference.mode)[0])
                             det.append(det_src[k] @ _detail_signature(w))
                         else:
                             w = _window(A, z, fx, fy)
@@ -249,12 +249,12 @@ def _shot_framing(source: Video, target: Video, pn, d: float, a_de, samples_):
     return enc
 
 
-def source_cut_near(source: Video, target: Video, pn, d: float, ratio: float, side: str):
-    """Source hard cuts near one end of target shot pn (in target frames, with offset d): inside the first
+def source_cut_near(source: Video, reference: Video, pn, d: float, ratio: float, side: str):
+    """Source hard cuts near one end of reference shot pn (in reference frames, with offset d): inside the first
     or last quarter of the shot or less than 1 s outside it. Used to see whether an end that is a fade or
-    a dissolve in the target is a hard cut in the source."""
+    a dissolve in the reference is a hard cut in the source."""
     long = pn.end - pn.start + 1
-    outer_margin, inner_margin = target.fps, max(target.fps, 0.25 * long)
+    outer_margin, inner_margin = reference.fps, max(reference.fps, 0.25 * long)
     if side == "in":
         lo, hi = pn.start - outer_margin, pn.start + inner_margin
     else:
@@ -265,7 +265,7 @@ def source_cut_near(source: Video, target: Video, pn, d: float, ratio: float, si
 
 def verify_shot(
     source: Video,
-    target: Video,
+    reference: Video,
     pn,
     d: float,
     ratio: float,
@@ -274,7 +274,7 @@ def verify_shot(
     continuation: bool = False,
     only_side: str = None,
 ):
-    """Is target shot pn, with offset d, a source shot with the same content, the same length and the same
+    """Is reference shot pn, with offset d, a source shot with the same content, the same length and the same
     frames? Returns the mean similarity or None.
 
     continuation=True: it is the next shot of an open segment, at the expected position; that context
@@ -297,7 +297,7 @@ def verify_shot(
         kind, edge = (pn.transition_in, pn.start) if only_side == "in" else (pn.transition_out, pn.end + 1)
         if kind != "cut" or not cuts_src.near(a_de(edge), tol):
             return None
-        # the other end can only differ if it is a transition in the target (fade or dissolve): two hard cuts
+        # the other end can only differ if it is a transition in the reference (fade or dissolve): two hard cuts
         # that do not match mean shots of different length
         if (pn.transition_out if only_side == "in" else pn.transition_in) == "cut":
             return None
@@ -308,10 +308,10 @@ def verify_shot(
         return None
     # Only frames with a picture count: two black frames "match" at any offset, so they prove nothing (a fade
     # from black would match anywhere).
-    samples_ = [i for i in _dense_samples(pn) if target.valid[i]]
+    samples_ = [i for i in _dense_samples(pn) if reference.valid[i]]
     if len(samples_) < min(3, pn.end - pn.start + 1):
         return None
-    sims = np.array([source.sim(int(round(a_de(i))), target, i) for i in samples_])
+    sims = np.array([source.sim(int(round(a_de(i))), reference, i) for i in samples_])
     media, threshold = (
         (state.run.match_threshold - 0.10, state.run.match_threshold - 0.15)
         if continuation
@@ -326,10 +326,10 @@ def verify_shot(
             or getattr(source, "trim", None) is None
         ):
             return None
-        enc = _shot_framing(source, target, pn, d, a_de, samples_)
+        enc = _shot_framing(source, reference, pn, d, a_de, samples_)
         if enc is None:
             return None
-        sims = np.array([_framing_similarity(source, int(round(a_de(i))), target, i, enc) for i in samples_])
+        sims = np.array([_framing_similarity(source, int(round(a_de(i))), reference, i, enc) for i in samples_])
         if sims.mean() < media or np.mean(sims >= threshold) < 0.75:
             return None
     # dissolve edges: the picture must match up to the end of the shot. In a fade the edge frame is nearly
@@ -338,14 +338,14 @@ def verify_shot(
         if only_side is not None:
             continue  # the segment side is a cut already checked; the other one may differ
         if kind in ("dissolve", "fade") and source_cut_near(
-            source, target, pn, d, ratio, "in" if inwards == 1 else "out"
+            source, reference, pn, d, ratio, "in" if inwards == 1 else "out"
         ):
-            continue  # fade in the target and hard cut in the source: that end is not compared
+            continue  # fade in the reference and hard cut in the source: that end is not compared
         if kind == "fade":
             edge = min(max(edge + 3 * inwards, pn.start), pn.end)
-        if kind in ("dissolve", "fade") and target.valid[edge]:
+        if kind in ("dissolve", "fade") and reference.valid[edge]:
             fa = int(round(a_de(edge)))
-            s_b = _framing_similarity(source, fa, target, edge, enc) if enc else source.sim(fa, target, edge)
+            s_b = _framing_similarity(source, fa, reference, edge, enc) if enc else source.sim(fa, reference, edge)
             if s_b < threshold:
                 return None
     if enc is None:
@@ -355,7 +355,7 @@ def verify_shot(
 
         idx = np.array(samples_)
         fa = np.array([int(round(a_de(i))) for i in samples_])
-        sims = _vetoed(target, source, idx, fa, sims, state.run.match_threshold - 0.10)
+        sims = _vetoed(reference, source, idx, fa, sims, state.run.match_threshold - 0.10)
         if sims.mean() < media or np.mean(sims >= threshold) < 0.75:
             return None
     if enc is not None:
@@ -364,9 +364,9 @@ def verify_shot(
 
 
 def different_length_shots(
-    segments: list, source: Video, target: Video, ratio: float, shots_src: list, shots_dst: list, rules=None
+    segments: list, source: Video, reference: Video, ratio: float, shots_src: list, shots_dst: list, rules=None
 ):
-    """Shots of different length: a target shot between two segments that are already synced (with different
+    """Shots of different length: a reference shot between two segments that are already synced (with different
     offsets: if it is the same, it is an unverified range) that is clearly the same picture as a part of
     the source lying between those two segments (the part the segments do not use), even if its length
     differs or the detector did not find the same shot in the source.
@@ -379,7 +379,7 @@ def different_length_shots(
     if abs(ratio - 1) > 1e-6 or not shots_src or not shots_dst:
         return segments
     T = sorted(segments, key=lambda t: t.n(t.a0, ratio))
-    covered = np.zeros(len(target), bool)
+    covered = np.zeros(len(reference), bool)
     for t in T:
         covered[max(0, t.n(t.a0, ratio)) : t.n(t.a1, ratio) + 1] = True
     matched = set().union(*[getattr(t, "matched_shots", set()) for t in T]) if T else set()
@@ -405,7 +405,7 @@ def different_length_shots(
         g1 = max(nxt.a0, pn.end + 1 - int(nxt.offset_frames))
         # after a dissolve or fade, the transition frames may belong to both shots: the source shot may start
         # (or end) inside what the neighbouring segment uses
-        K = max(3, int(round(target.fps * 0.25)))
+        K = max(3, int(round(reference.fps * 0.25)))
         if pn.transition_in in ("dissolve", "fade"):
             g0 -= 2 * K
         if pn.transition_out in ("dissolve", "fade"):
@@ -427,19 +427,19 @@ def different_length_shots(
                 common = range(n0, n0 + min(L_n, L_a))
                 for enc in (None, "search"):
                     if enc == "search":
-                        mu = [i for i in _dense_samples(pn) if target.valid[i]]
-                        enc = _shot_framing(source, target, pn, d, lambda i, d=d: i - d, mu) if mu else None
+                        mu = [i for i in _dense_samples(pn) if reference.valid[i]]
+                        enc = _shot_framing(source, reference, pn, d, lambda i, d=d: i - d, mu) if mu else None
                         if enc is None:
                             break
                     vals = np.array(
                         [
                             (
-                                _framing_similarity(source, f - d, target, f, enc)
+                                _framing_similarity(source, f - d, reference, f, enc)
                                 if enc
-                                else source.sim(f - d, target, f)
+                                else source.sim(f - d, reference, f)
                             )
                             for f in common
-                            if target.valid[f] and source.valid[f - d]
+                            if reference.valid[f] and source.valid[f - d]
                         ]
                     )
                     if (
@@ -461,10 +461,10 @@ def different_length_shots(
                 continue
             rows = np.arange(pn.start, pn.end + 1)
             cols = np.arange(g0, g1)
-            val = target.valid[rows][:, None] & source.valid[cols][None, :]
+            val = reference.valid[rows][:, None] & source.valid[cols][None, :]
 
             def evaluate(enc):
-                Fn = _framed_signatures(target, rows, enc, "n")
+                Fn = _framed_signatures(reference, rows, enc, "n")
                 Fa = _framed_signatures(source, cols, enc, "a")
                 M = Fn @ Fa.T
                 res = []
@@ -498,9 +498,9 @@ def different_length_shots(
                     ok = val[rr, cc]
                     if ok.sum() >= 3 and M[rr, cc][ok].sum() > best_s:
                         best_d, best_s = d, float(M[rr, cc][ok].sum())
-                mu = [i for i in _dense_samples(pn) if target.valid[i] and g0 <= i - (best_d or 0) < g1]
+                mu = [i for i in _dense_samples(pn) if reference.valid[i] and g0 <= i - (best_d or 0) < g1]
                 enc = (
-                    _shot_framing(source, target, pn, best_d, lambda i, d=best_d: i - d, mu)
+                    _shot_framing(source, reference, pn, best_d, lambda i, d=best_d: i - d, mu)
                     if best_d is not None and mu
                     else None
                 )
@@ -516,9 +516,9 @@ def different_length_shots(
         media, ia, d, n0, n1, _ = best
         if ia is not None:
             used.add(ia)
-        k = L_n - (n1 - n0 + 1)  # target frames left out
-        excess_in = "target"
-        if k == 0 and best[1] is not None:  # the target shot fits whole: the extra frames are in the source
+        k = L_n - (n1 - n0 + 1)  # reference frames left out
+        excess_in = "reference"
+        if k == 0 and best[1] is not None:  # the reference shot fits whole: the extra frames are in the source
             k, excess_in = best[5], "source"
         for t in T:  # remove from the neighbours whatever they had extended into the shot
             t0, t1 = t.n(t.a0, ratio), t.n(t.a1, ratio)
@@ -529,14 +529,14 @@ def different_length_shots(
             elif pn.start <= t0 and t1 <= pn.end:
                 t.a1 = t.a0 - 1
         # Extend its ends frame by frame with the same rules as the other segments (the picture matches or
-        # follows the fade, without crossing a target cut that is not in the source), without overlapping the
-        # neighbouring segments (neither their target nor their source frames)
+        # follows the fade, without crossing a reference cut that is not in the source), without overlapping the
+        # neighbouring segments (neither their reference nor their source frames)
         if rules is not None:
             matches, in_fade, crosses = rules
             before = [u for u in T if u.a1 >= u.a0 and u.n(u.a1, ratio) < n0]
             after = [u for u in T if u.a1 >= u.a0 and u.n(u.a0, ratio) > n1]
             lim0 = max([u.n(u.a1, ratio) + 1 for u in before], default=0)
-            lim1 = min([u.n(u.a0, ratio) - 1 for u in after], default=len(target) - 1)
+            lim1 = min([u.n(u.a0, ratio) - 1 for u in after], default=len(reference) - 1)
             o_lim0 = max([u.a1 + 1 for u in before], default=0)
             o_lim1 = min([u.a0 - 1 for u in after], default=len(source) - 1)
             f = n0 - 1
@@ -549,7 +549,7 @@ def different_length_shots(
                 g += 1
             n0, n1 = f + 1, g - 1
         t = Segment(int(n0 - d), int(n1 - d), float(d), shots=1, confidence=media)
-        # (start and end of the shot in the target, extra frames, the version they are extra in)
+        # (start and end of the shot in the reference, extra frames, the version they are extra in)
         t.different_length = [(pn.start, pn.end, k, excess_in)]
         new_items.append(t)
         covered[min(pn.start, n0) : max(pn.end, n1) + 1] = True
@@ -560,7 +560,7 @@ def different_length_shots(
     return sorted(segments + new_items, key=lambda t: t.n(t.a0, ratio))
 
 
-def trim_segment_starts(segments: list, source: Video, target: Video, ratio: float, shots_dst: list):
+def trim_segment_starts(segments: list, source: Video, reference: Video, ratio: float, shots_dst: list):
     """The start of each segment is checked frame by frame, with the normal comparison and, if it does not
     match, with the corrected framing or only the detail (as in very dark images). If the first frames do
     not match and there is an abrupt picture change in the source (a cut, seen with the normal or the
@@ -574,12 +574,12 @@ def trim_segment_starts(segments: list, source: Video, target: Video, ratio: flo
         fa = f - int(d)
         if not (0 <= fa < len(source)):
             return False
-        if source.sim(fa, target, f) >= threshold:
+        if source.sim(fa, reference, f) >= threshold:
             return True
         pn = shots_dst[max(0, int(np.searchsorted(starts_list, f, side="right")) - 1)]
-        mu = [i for i in _dense_samples(pn) if target.valid[i] and 0 <= i - int(d) < len(source)]
-        enc = _shot_framing(source, target, pn, d, lambda i: i - d, mu) if mu else None
-        return enc is not None and _framing_similarity(source, fa, target, f, enc) >= threshold
+        mu = [i for i in _dense_samples(pn) if reference.valid[i] and 0 <= i - int(d) < len(source)]
+        enc = _shot_framing(source, reference, pn, d, lambda i: i - d, mu) if mu else None
+        return enc is not None and _framing_similarity(source, fa, reference, f, enc) >= threshold
 
     total = 0
     for t in segments:
@@ -587,10 +587,10 @@ def trim_segment_starts(segments: list, source: Video, target: Video, ratio: flo
         f, new0 = n0, n0
         while f <= n1:
             fa = f - int(t.offset_frames)
-            if not target.valid[f]:
+            if not reference.valid[f]:
                 if 0 <= fa < len(source) and not source.valid[fa]:
                     break  # black in both versions: it matches
-                f += 1  # black only in the target: undecided
+                f += 1  # black only in the reference: undecided
                 continue
             if matches(f, t.offset_frames):
                 break

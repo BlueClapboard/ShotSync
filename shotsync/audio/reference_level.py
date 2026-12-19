@@ -1,11 +1,11 @@
-"""The level of the target audio where it fills a range without source audio: one calculation shared by the
-analysis (the overall reference, measured once and saved), the export and the editor, so that what the editor
+"""The level of the reference audio where it fills a range without source audio: one calculation shared by the
+analysis (the overall baseline, measured once and saved), the export and the editor, so that what the editor
 shows and plays is what is exported.
 
 The level of each such range, in dB:
-  overall reference (the whole film: the target audio as loud as the source audio, ITU-R BS.1770)
+  overall baseline (the whole film: the reference audio as loud as the source audio, ITU-R BS.1770)
   + local correction (the source audio up to 10 s before and after the range, at most ±3 dB)
-  - what goes over the ceiling (the target audio no louder than the loudest of the source audio)
+  - what goes over the ceiling (the reference audio no louder than the loudest of the source audio)
   + the level set in the editor
   - what would clip (its loudest sample never over -1 dBFS; never below its original level)
 """
@@ -32,20 +32,20 @@ from .mixing import (
 
 SR = 16000  # the rate the loudness is measured at (analysis, export and editor: the same)
 CONTEXT = 10.0  # s of source audio before and after a range that its local correction listens to
-LOCAL_MAX = 3.0  # dB: the most the local correction moves the overall reference
+LOCAL_MAX = 3.0  # dB: the most the local correction moves the overall baseline
 MIN_CONTEXT = 1.0  # s: a side with less source audio than this does not count
 
 
 class Reader:
-    """Pieces of the source audio (at a timeline offset, with the speed corrected) and of the target audio,
+    """Pieces of the source audio (at a timeline offset, with the speed corrected) and of the reference audio,
     at the measuring rate, with their own channels, as float in [-1, 1]. Nothing is kept on disk."""
 
-    def __init__(self, source, source_track, target, target_track, speed: float = 1.0, keep_pitch: bool = False):
+    def __init__(self, source, source_track, reference, reference_track, speed: float = 1.0, keep_pitch: bool = False):
         self.source, self.source_track = source, int(source_track or 0)
-        self.target, self.target_track = target, int(target_track or 0)
+        self.reference, self.reference_track = reference, int(reference_track or 0)
         self.speed, self.keep_pitch = float(speed or 1.0), bool(keep_pitch)
         self.cs = audio_info(Path(source), self.source_track)[1]
-        self.ct = audio_info(Path(target), self.target_track)[1]
+        self.ct = audio_info(Path(reference), self.reference_track)[1]
 
     def _read(self, path, track, channels, begin, length, speed, keep_pitch) -> np.ndarray:
         n = int(round(length * SR))
@@ -71,8 +71,8 @@ class Reader:
         """The source audio that plays at [t0, t1) of the timeline with offset A."""
         return self._read(self.source, self.source_track, self.cs, (t0 - A) / self.speed, t1 - t0, self.speed, self.keep_pitch)
 
-    def target_audio(self, t0: float, t1: float) -> np.ndarray:
-        return self._read(self.target, self.target_track, self.ct, t0, t1 - t0, 1.0, False)
+    def reference_audio(self, t0: float, t1: float) -> np.ndarray:
+        return self._read(self.reference, self.reference_track, self.ct, t0, t1 - t0, 1.0, False)
 
 
 FRAME = 0.4  # s: the loudness frames (BS.1770 blocks)
@@ -112,7 +112,7 @@ def save_profile(path, track: int, speed: float, raw: Path, channels: int, repor
 def _profile(path, track: int, speed: float, label: str) -> np.ndarray:
     """The loudness of a whole audio track in 400 ms frames (LUFS, BS.1770, K-weighted, with its channels), on
     its timeline (the speed corrected). Normally measured in the same reading as the audio the analysis
-    measures and kept in the target's work folder; if it is not there (that audio came from an earlier
+    measures and kept in the reference's work folder; if it is not there (that audio came from an earlier
     analysis), the track is read now, once (from the copy made while reading the video, if there is one)."""
     from ..video.reader import cache_file_track
 
@@ -131,7 +131,7 @@ def _profile(path, track: int, speed: float, label: str) -> np.ndarray:
 
 def read_profiles(path, track: int, speed: float, label: str) -> tuple:
     """Reads a whole audio track once (from the copy made while reading the video, if there is one) and keeps
-    its loudness profile and its spectrum (audio/eq) in the target's work folder: (loudness, spectrum)."""
+    its loudness profile and its spectrum (audio/eq) in the reference's work folder: (loudness, spectrum)."""
     from . import eq
     from .extraction import extract_measure_and_loudness
 
@@ -164,9 +164,9 @@ def spectrum_profile(path, track: int, speed: float, label: str):
         return None
 
 
-def measure_reference(segs: list, args, speed: float) -> dict | None:
-    """The overall reference, measured once in the analysis over all the material both audios share: the gain
-    (dB) that makes the target audio as loud as the source audio (integrated loudness, BS.1770) and the ceiling
+def measure_baseline(segs: list, args, speed: float) -> dict | None:
+    """The overall baseline, measured once in the analysis over all the material both audios share: the gain
+    (dB) that makes the reference audio as loud as the source audio (integrated loudness, BS.1770) and the ceiling
     (LUFS short-term: the loudest part of the source audio, 95th percentile). None if it cannot be measured.
     The two videos are read one after the other (at the same time, from the same disk, it is slower)."""
     common = sorted((g.start, g.end, g.A) for g in segs if g.A is not None and g.end > g.start)
@@ -174,7 +174,7 @@ def measure_reference(segs: list, args, speed: float) -> dict | None:
         return None
     try:
         ls = _profile(args.source, args.source_track, speed, _t("measuring the loudness of the source audio"))
-        lt = _profile(args.target, args.target_track, 1.0, _t("measuring the loudness of the target audio"))
+        lt = _profile(args.reference, args.reference_track, 1.0, _t("measuring the loudness of the reference audio"))
     except (subprocess.CalledProcessError, OSError) as e:
         log.info(_t("  the loudness of the audio could not be measured ({0})").format(e))
         return None
@@ -200,9 +200,9 @@ def measure_reference(segs: list, args, speed: float) -> dict | None:
 
 def range_level(reader: Reader, a: float, b: float, left, right, ref: dict, user_db: float = 0.0,
                 edge: bool = False) -> dict:  # fmt: skip
-    """The level of the target audio in the range [a, b) (s) without source audio. left / right: the source
+    """The level of the reference audio in the range [a, b) (s) without source audio. left / right: the source
     clip right before and right after it, (start, end, A, gain dB), or None. edge: the range at the start or the
-    end of the film (logos, credits: its surroundings say nothing, only the overall reference counts).
+    end of the film (logos, credits: its surroundings say nothing, only the overall baseline counts).
     Returns its parts in dB: overall, local, ceiling (what is taken off, <= 0), user, clip (what is taken off so
     that it does not clip, <= 0) and total."""
     k = _k_weighting(SR)
@@ -216,14 +216,14 @@ def range_level(reader: Reader, a: float, b: float, left, right, ref: dict, user
         if c1 - c0 < MIN_CONTEXT:
             continue
         src.append(_multichannel_loudness(reader.source_audio(c0, c1, A) * 10 ** (float(g_db or 0) / 20), SR, k))
-        dst.append(_multichannel_loudness(reader.target_audio(c0, c1), SR, k))
+        dst.append(_multichannel_loudness(reader.reference_audio(c0, c1), SR, k))
     local = 0.0
     if src and not edge:
         d = _integrated_difference(np.concatenate(src), np.concatenate(dst), minimum=8)
         if d is not None:
             local = float(np.clip(d - overall, -LOCAL_MAX, LOCAL_MAX))
     level = overall + local
-    x = reader.target_audio(a, b)
+    x = reader.reference_audio(a, b)
     cut = 0.0
     if ref.get("ceiling") is not None:
         st = _short_term(_multichannel_loudness(x, SR, k))

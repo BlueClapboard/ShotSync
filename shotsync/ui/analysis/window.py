@@ -39,7 +39,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
             self.opts.load(json.loads(self.settings.value("options", "null") or "null"))
         except ValueError:
             self.opts.load(None)
-        for side in ("source", "target"):
+        for side in ("source", "reference"):
             self.opts.V[side] = str(self.opts.V.get(side) or "").replace("\r", "").replace("\n", "")
         self.analysis_info = None
         self.model = SyncModel()
@@ -53,7 +53,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
         self.cuda_job = False
         self.perf_sent = None
         self.options_dlg = self.advanced_dlg = self.log_dlg = None
-        self.previous = {s: (self.opts.V.get(s) or "").strip() for s in ("source", "target")}
+        self.previous = {s: (self.opts.V.get(s) or "").strip() for s in ("source", "reference")}
         self._probed.connect(self._show_probe)
         self.probed = {}  # what was read of each video (info, frame), to draw its card again (language)
         self.setWindowTitle("ShotSync")
@@ -74,7 +74,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
         self.player_timer.setInterval(400)
         self.player_timer.timeout.connect(self._poll_player)
         self.opts.update_auto_names()
-        for s in ("source", "target"):
+        for s in ("source", "reference"):
             if self.opts.V.get(s):
                 self.probe(s)
         self.check_analysis()
@@ -113,9 +113,9 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
 
         V, o = self.opts.V, self.opts
         o.has_analysis, self.analysis_info = False, None
-        if V.get("target"):
+        if V.get("reference"):
             try:
-                j = find_analysis(o.analysis_path(), V.get("target") or "", V.get("source") or "", *o.audio_tracks())
+                j = find_analysis(o.analysis_path(), V.get("reference") or "", V.get("source") or "", *o.audio_tracks())
                 o.has_analysis, self.analysis_info = bool(j.get("ok")), j
             except Exception:  # noqa: BLE001
                 pass
@@ -125,7 +125,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
             from ..data import analysis_model
 
             try:
-                j = analysis_model(o.analysis_path(), V.get("target") or "", V.get("source") or "", *o.audio_tracks()) if V.get("target") else {"ok": False}
+                j = analysis_model(o.analysis_path(), V.get("reference") or "", V.get("source") or "", *o.audio_tracks()) if V.get("reference") else {"ok": False}
             except Exception:  # noqa: BLE001
                 j = {"ok": False}
             self.sync.bar.mark = None
@@ -137,9 +137,9 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
     def update_subtitle(self) -> None:
         """What is open, next to the name of the program."""
         V, o = self.opts.V, self.opts
-        name = file_name(V.get("target") or "")
+        name = file_name(V.get("reference") or "")
         a = self.analysis_info or {}
-        if not V.get("target"):
+        if not V.get("reference"):
             text = T("Choose the two versions")
         elif o.has_analysis:
             text = (T("{0} · analysis saved {1} (source: {2})", name, a.get("date"), a.get("source")) if a.get("source")

@@ -71,7 +71,7 @@ class EditorTools:
                     add("Fit to the waveform", "", lambda: None, False)
                 menu.addSeparator()
                 add("Delete (silence)", "Supr", lambda: self._op("remove"), not locked)
-                add("Use the target audio here", "", lambda: self._op("cliptarget"), not locked)
+                add("Use the reference audio here", "", lambda: self._op("clipreference"), not locked)
                 add("Zoom to the clip", "F", tl.zoom_to_selection)
                 menu.addSeparator()
                 add("Delete and close the gap", "Mayús+Supr", lambda: self._done(m.ripple_delete()), not locked)
@@ -98,7 +98,7 @@ class EditorTools:
                 add("Remove fade", "Supr", lambda: self._op("remove"), not locked)
             else:  # a range with nothing
                 if it.track == "audio" and it.blank:
-                    add("Use the target audio here", "", lambda: self._op("target"), not locked)
+                    add("Use the reference audio here", "", lambda: self._op("reference"), not locked)
                     add("Put the source audio here", "", lambda: self._op("fill"), not locked)
                     menu.addSeparator()
                 elif it.track == "audio":
@@ -113,7 +113,7 @@ class EditorTools:
     # --- equalization (audio/eq: like iZotope RX's EQ Match) ----------------------------------------------
 
     def _open_eq_match(self) -> None:
-        """The EQ Match window (Effects panel), for the target audio clips selected: it keeps them while it is
+        """The EQ Match window (Effects panel), for the reference audio clips selected: it keeps them while it is
         open (the Range tool marks the fragment to learn from)."""
         from .eqmatch import EQMatchDialog
 
@@ -121,7 +121,7 @@ class EditorTools:
             self.eq_dialog = EQMatchDialog(self)
         if not self.eq_dialog.isVisible():
             if not EQMatchDialog.selected_clips(self.model):
-                self._message(T("Select one or more target audio clips first."))
+                self._message(T("Select one or more reference audio clips first."))
                 return
             self.eq_dialog.start()
         self.eq_dialog.show()
@@ -130,7 +130,7 @@ class EditorTools:
         self.eq_dialog.refresh()
 
     def _eq_text(self, s) -> str:
-        """The equalization of a target audio range, in the line under the pictures."""
+        """The equalization of a reference audio range, in the line under the pictures."""
         e = self.model.gap_eq(s)
         if e is None:
             return T("equalization: automatic") if self.eq_auto and self.analysis.get("eq") else T("equalization: none")
@@ -175,7 +175,7 @@ class EditorTools:
         self.timeline._done(msg)
 
     def _eq_button(self) -> None:
-        """EQ Match… only with one or more target audio clips selected (or while its window is open)."""
+        """EQ Match… only with one or more reference audio clips selected (or while its window is open)."""
         from .eqmatch import EQMatchDialog
 
         b = getattr(getattr(self, "effects", None), "eq_btn", None)
@@ -183,8 +183,8 @@ class EditorTools:
             return
         on = bool(EQMatchDialog.selected_clips(self.model)) or bool(self.eq_dialog and self.eq_dialog.isVisible())
         b.setEnabled(on)
-        b.setToolTip(T("The equalization of the selected target audio ranges, as iZotope RX's EQ Match") if on else
-                     T("Select one or more target audio clips first."))  # fmt: skip
+        b.setToolTip(T("The equalization of the selected reference audio ranges, as iZotope RX's EQ Match") if on else
+                     T("Select one or more reference audio clips first."))  # fmt: skip
 
     def _info(self) -> None:
         """What is selected, in a line (under the pictures)."""
@@ -199,7 +199,7 @@ class EditorTools:
 
             text = T("{0} items selected", len(items)) + (f" · {count(ns, '1 segment', '{0} segments')}" if ns else "") + \
                 (f" · {count(nc, '1 audio clip', '{0} audio clips')}" if nc else "") + \
-                (f" · {count(ng, '1 range with the target audio', '{0} ranges with the target audio')}" if ng else "")  # fmt: skip
+                (f" · {count(ng, '1 range with the reference audio', '{0} ranges with the reference audio')}" if ng else "")  # fmt: skip
         elif not s:
             text = ""
         elif s.kind == "segment":
@@ -225,7 +225,7 @@ class EditorTools:
                     + (f" · {T('gain')} {gain:+g} dB" if gain else "")
                     + (f" · {T('edited')}" if m.d["audio_edited"][i] else ""))  # fmt: skip
         elif s.kind == "gap":
-            what = ("Silence here" if s.blank else "Target audio here") if s.track == "audio" else "No synced picture here"
+            what = ("Silence here" if s.blank else "Reference audio here") if s.track == "audio" else "No synced picture here"
             gg = m.gap_gain(s) if s.track == "audio" and not s.blank else 0
             text = f"{T(what)} · {tc(s.a, fps)} – {tc(s.b, fps)} · {s.b - s.a:.2f} s"
             if s.track == "audio" and not s.blank and self.level_ref:
@@ -248,9 +248,9 @@ class EditorTools:
             text = (f"{T('Fade in' if s.key == 'in' else 'Fade out')} · {tc(b['t0'], fps)} · "
                     f"{round((b['t1'] - b['t0']) * 1000)} ms · {T(fadecurve.NAMES[b['curve']])}") if b else ""  # fmt: skip
         elif s.kind == "ref":
-            name = self.target.replace("\\", "/").split("/")[-1]
-            text = (f"{T('Target picture' if s.track == 'frames' else 'Target audio')} · {name} · {tc(0, fps)} – "
-                    f"{tc(m.duration, fps)} · {T('reference: it cannot be changed (M: a marker of the clip)')}")
+            name = self.reference.replace("\\", "/").split("/")[-1]
+            text = (f"{T('Reference picture' if s.track == 'frames' else 'Reference audio')} · {name} · {tc(0, fps)} – "
+                    f"{tc(m.duration, fps)} · {T('it cannot be changed (M: a marker of the clip)')}")
         elif s.kind == "marker":
             text = f"{T('Clip marker' if s.clip else 'Marker')} · {tc(m.marker_t(s), fps)}" + (f" · {s.obj['text']}" if s.obj.get("text") else "")
         else:
@@ -354,7 +354,7 @@ class EditorTools:
             try:
                 from ..editing import audio_match
 
-                res = audio_match(self.analysis, self.source, self.target, g[0], g[1], g[2])
+                res = audio_match(self.analysis, self.source, self.reference, g[0], g[1], g[2])
             except Exception:  # noqa: BLE001 (shown as not measured)
                 res = {"ok": False}
             want["res"], want["pending"] = res, False
@@ -388,7 +388,7 @@ class EditorTools:
             box.selectAll()
 
     def _level_text(self, s) -> str:
-        """The level of a target audio range: the automatic one, the one set here and the total."""
+        """The level of a reference audio range: the automatic one, the one set here and the total."""
         lv = self.level_of(s.a, s.b)
         if lv is None:
             return T("level: calculating…")
@@ -396,13 +396,13 @@ class EditorTools:
         return T("automatic {0} dB · set here {1} dB · total {2} dB", f"{auto:+.1f}", f"{lv['user']:+.1f}", f"{lv['total']:+.1f}")
 
     def _gap_gain_dialog(self, gap) -> None:
-        """The Audio gain window for a target audio range: its whole level (the automatic one and the one set
+        """The Audio gain window for a reference audio range: its whole level (the automatic one and the one set
         here); what is changed goes to the one set here."""
         from ...playback.preview import GainDialog
 
         m = self.model
         if not self.level_ref:  # (an analysis from before the levels were measured)
-            self._message(T("This analysis is from before the loudness was measured: analyse again to set the level of the target audio."))
+            self._message(T("This analysis is from before the loudness was measured: analyse again to set the level of the reference audio."))
             return
         lv = self.level_of(gap.a, gap.b)
         if lv is None:
@@ -424,8 +424,8 @@ class EditorTools:
                 return
             self._done(m.op("gainset", float(r["gains"][0]) - auto))
 
-        dlg = GainDialog(self, {"id": 1, "gains": [lv["total"]], "ranges": [[a, b]], "owner": [0], "source": self.target,
-                                "target": self.target, "text": text}, done)  # fmt: skip
+        dlg = GainDialog(self, {"id": 1, "gains": [lv["total"]], "ranges": [[a, b]], "owner": [0], "source": self.reference,
+                                "reference": self.reference, "text": text}, done)  # fmt: skip
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.exec()
         self._after()
@@ -437,13 +437,13 @@ class EditorTools:
                 "nopeak": T("could not be measured"), "comma": i18n.language() == "es"}  # fmt: skip
 
     def _mixed_gain_dialog(self, clips: list, gaps: list) -> None:
-        """The Audio gain window over source clips and ranges with the target audio at once: the clips by their
+        """The Audio gain window over source clips and ranges with the reference audio at once: the clips by their
         gain, the ranges by their whole level (what changes goes to the level set here)."""
         from ...playback.preview import GainDialog
 
         m, tl = self.model, self.timeline
         if not self.level_ref:
-            self._message(T("This analysis is from before the loudness was measured: analyse again to set the level of the target audio."))
+            self._message(T("This analysis is from before the loudness was measured: analyse again to set the level of the reference audio."))
             return
         levels = [self.level_of(g.a, g.b) for g in gaps]
         if any(lv is None for lv in levels):
@@ -464,7 +464,7 @@ class EditorTools:
         for j, g in enumerate(gaps):
             ranges.append([g.a, g.b])
             owner.append(len(groups) + j)
-            paths.append(self.target)
+            paths.append(self.reference)
 
         def done(r):
             if r.get("cancel") or not r.get("gains"):
@@ -478,7 +478,7 @@ class EditorTools:
                 self._message(T("Some clips needed more than ±20 dB: they were left at the limit."))
 
         dlg = GainDialog(self, {"id": 1, "gains": gains, "ranges": ranges, "owner": owner, "paths": paths,
-                                "source": self.source, "target": self.target, "text": self._gain_text()}, done)  # fmt: skip
+                                "source": self.source, "reference": self.reference, "text": self._gain_text()}, done)  # fmt: skip
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.exec()
         self._after()
@@ -528,7 +528,7 @@ class EditorTools:
                 self._message(T("Some clips needed more than ±20 dB: they were left at the limit."))
 
         dlg = GainDialog(self, {"id": 1, "gains": gains, "ranges": ranges, "owner": owner, "source": self.source,
-                                "target": self.target, "text": text}, done)  # fmt: skip
+                                "reference": self.reference, "text": text}, done)  # fmt: skip
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.exec()
         self._after()

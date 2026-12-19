@@ -18,7 +18,7 @@ CHUNK = 1.0  # seconds of real samples per reading
 
 
 HEAD = {"picture": {"id": "V2", "v": True}, "frames": {"id": "V1", "v": True, "fixed": True},
-        "source": {"id": "A1", "v": False}, "target": {"id": "A2", "v": False, "fixed": True}}  # fmt: skip
+        "source": {"id": "A1", "v": False}, "reference": {"id": "A2", "v": False, "fixed": True}}  # fmt: skip
 
 
 def rgba(css: str) -> QColor:

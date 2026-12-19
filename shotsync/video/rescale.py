@@ -133,7 +133,7 @@ def _ncc(a: np.ndarray, b: np.ndarray, mask: np.ndarray | None = None) -> float:
 
 @functools.lru_cache(maxsize=64)
 def _shown(shape: tuple, scale: float, dx: float, dy: float) -> np.ndarray:
-    """Part of the target picture that the corrected source picture covers (what both versions show). The same
+    """Part of the reference picture that the corrected source picture covers (what both versions show). The same
     for every frame of a gap (same size and correction): worked out once and kept (read only)."""
     m = _warp(np.ones(shape, np.float32), scale, dx, dy) > 0.99
     m.flags.writeable = False
@@ -149,7 +149,7 @@ def _warp(img: np.ndarray, scale: float, dx: float, dy: float) -> np.ndarray:
 
 
 def _fit(src: np.ndarray, tgt: np.ndarray) -> tuple:
-    """Size and position of the source picture that fit the target best: (similarity, scale, dx, dy)."""
+    """Size and position of the source picture that fit the reference best: (similarity, scale, dx, dy)."""
     import cv2
 
     window = cv2.createHanningWindow(tgt.shape[::-1], cv2.CV_32F)
@@ -170,8 +170,8 @@ def _fit(src: np.ndarray, tgt: np.ndarray) -> tuple:
 class _Matcher:
     """The comparisons 1-4 (see the module description) for one segment edge, at one offset."""
 
-    def __init__(self, target, source, tf: _Frames, sf: _Frames, ratio, d, edge, inward):
-        self.T, self.S, self.tf, self.sf, self.ratio, self.d = target, source, tf, sf, ratio, d
+    def __init__(self, reference, source, tf: _Frames, sf: _Frames, ratio, d, edge, inward):
+        self.T, self.S, self.tf, self.sf, self.ratio, self.d = reference, source, tf, sf, ratio, d
         self.U = state.run.match_threshold - 0.10  # threshold of a frame (as in the frame-by-frame alignment)
         self.fit = None
         self.edge, self.inward = (
@@ -182,7 +182,7 @@ class _Matcher:
     def a(self, n: int) -> int:
         return int(round((n - self.d) / self.ratio))
 
-    def _reference(self) -> int | None:
+    def _match_frame(self) -> int | None:
         """A frame of the segment near its edge, with picture in both versions, that matches (to measure the
         size): the closest one within 2 seconds."""
         T, S = self.T, self.S
@@ -196,7 +196,7 @@ class _Matcher:
     def _scale(self):
         if self.fit is None:
             self.fit = False
-            n = self._reference()
+            n = self._match_frame()
             if n is None:
                 return self.fit
             ti, si = self.tf.get(n), self.sf.get(self.a(n))
@@ -208,7 +208,7 @@ class _Matcher:
         return self.fit
 
     def undecided(self, n: int) -> bool:
-        """Target frame n does not match, but it cannot be seen to be different either: black in one version
+        """Reference frame n does not match, but it cannot be seen to be different either: black in one version
         and a picture in the other (see score), a picture with nothing to compare (nearly flat), or one that
         even with all the comparisons stays doubtful (not clearly below the threshold, as in the frame-by-frame
         alignment: very dark, degraded...). It neither proves nor disproves the offset."""
@@ -235,7 +235,7 @@ class _Matcher:
         return 0 <= a < len(self.S) and 0 <= k < len(self.T) and self.score(k) >= self.U
 
     def score(self, n: int, full: bool = False) -> float:
-        """Similarity of target frame n with its source frame (-2 if there is none): the first comparison that
+        """Similarity of reference frame n with its source frame (-2 if there is none): the first comparison that
         matches, or with full=True the best of all of them (to compare two offsets on equal terms)."""
         T, S, a = self.T, self.S, self.a(n)
         if not (0 <= a < len(S) and 0 <= n < len(T)):
@@ -298,7 +298,7 @@ class _Matcher:
 GAP_PARALLEL_MAX = 500  # gaps up to this many frames are extended several at a time (bigger ones, one by one)
 
 
-def extend_segments(segments: list, source: Video, target: Video, ratio: float) -> list:
+def extend_segments(segments: list, source: Video, reference: Video, ratio: float) -> list:
     """See the module description. Returns the segments, extended where their frames match.
 
     Each gap only moves the end of the segment on its left and the start of the one on its right, which no
@@ -316,7 +316,7 @@ def extend_segments(segments: list, source: Video, target: Video, ratio: float) 
     for k in gaps:
         L = segs[k - 1] if k > 0 else None
         R = segs[k] if k < len(segs) else None
-        size[k] = (R.n(R.a0, ratio) if R else len(target)) - (L.n(L.a1, ratio) + 1 if L else 0)
+        size[k] = (R.n(R.a0, ratio) if R else len(reference)) - (L.n(L.a1, ratio) + 1 if L else 0)
     # how far each segment may be trimmed from each side (half of it): the two gaps next to a segment are
     # processed at the same time, each one trimming one side
     mid = {id(t): (t.a0 + t.a1) // 2 for t in segs}
@@ -327,7 +327,7 @@ def extend_segments(segments: list, source: Video, target: Video, ratio: float) 
     done, lock, total = [0], threading.Lock(), max(len(small) + len(big), 1)
 
     def work(k):
-        r = _extend_gap(k, segs, source, target, ratio, mid)
+        r = _extend_gap(k, segs, source, reference, ratio, mid)
         with lock:
             done[0] += 1
             events.progress(_t("extending the segments"), done[0] / total)
@@ -348,7 +348,7 @@ def extend_segments(segments: list, source: Video, target: Video, ratio: float) 
     return [t for t in segs if t.a1 >= t.a0]
 
 
-def _trim_edges(L, R, source: Video, target: Video, ratio: float, mid: dict, tf, sf) -> int:
+def _trim_edges(L, R, source: Video, reference: Video, ratio: float, mid: dict, tf, sf) -> int:
     """A segment starts and ends on a frame that really matches (the same comparisons 1-4 as the
     extension): frames at its edges that do not (e.g. black in one version against a picture fading in in
     the other: neutral inside a segment, but no evidence at its edge) are taken out, up to half the segment.
@@ -359,7 +359,7 @@ def _trim_edges(L, R, source: Video, target: Video, ratio: float, mid: dict, tf,
     # frames with nothing to compare (black in one version) stay when, past them, the picture matches again at
     # the same offset: the segment goes on through them
     if L:
-        m = _Matcher(target, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
+        m = _Matcher(reference, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
         while L.a1 > mid[id(L)] and m.score(L.n(L.a1, ratio)) < m.U:
             n = L.n(L.a1, ratio)
             if m.undecided(n) and m.matches_beyond(n, 1):
@@ -367,7 +367,7 @@ def _trim_edges(L, R, source: Video, target: Video, ratio: float, mid: dict, tf,
             L.a1 -= 1
             removed += 1
     if R:
-        m = _Matcher(target, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
+        m = _Matcher(reference, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
         while R.a0 <= mid[id(R)] and m.score(R.n(R.a0, ratio)) < m.U:
             n = R.n(R.a0, ratio)
             if m.undecided(n) and m.matches_beyond(n, -1):
@@ -375,8 +375,8 @@ def _trim_edges(L, R, source: Video, target: Video, ratio: float, mid: dict, tf,
             R.a0 += 1
             removed += 1
     if L and R and L.a0 < R.a0 <= L.a1 < R.a1:  # the same source frames at the end of L and the start of R
-        mL = _Matcher(target, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
-        mR = _Matcher(target, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
+        mL = _Matcher(reference, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
+        mR = _Matcher(reference, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
         shared = range(R.a0, L.a1 + 1)
         sL = {a: mL.score(L.n(a, ratio), True) for a in shared}
         sR = {a: mR.score(R.n(a, ratio), True) for a in shared}
@@ -392,25 +392,25 @@ def _trim_edges(L, R, source: Video, target: Video, ratio: float, mid: dict, tf,
     return removed
 
 
-def _extend_gap(k: int, segs: list, source: Video, target: Video, ratio: float, mid: dict) -> int:
+def _extend_gap(k: int, segs: list, source: Video, reference: Video, ratio: float, mid: dict) -> int:
     """Extends into gap k (between segs[k-1] and segs[k]) the segments on both sides, after taking out of
     their edges the frames that do not match (_trim_edges). Returns (frames added, frames taken out)."""
     from concurrent.futures import ThreadPoolExecutor
 
     L = segs[k - 1] if k > 0 else None
     R = segs[k] if k < len(segs) else None
-    removed = _trim_edges(L, R, source, target, ratio, mid, _Frames(target), _Frames(source))
-    g0 = L.n(L.a1, ratio) + 1 if L else 0  # target frames of the gap: g0 .. g1
-    g1 = R.n(R.a0, ratio) - 1 if R else len(target) - 1
+    removed = _trim_edges(L, R, source, reference, ratio, mid, _Frames(reference), _Frames(source))
+    g0 = L.n(L.a1, ratio) + 1 if L else 0  # reference frames of the gap: g0 .. g1
+    g1 = R.n(R.a0, ratio) - 1 if R else len(reference) - 1
     if g1 < g0:
         return 0, removed
     a_lo = L.a1 + 1 if L else 0  # source frames free for the gap: a_lo .. a_hi
     a_hi = R.a0 - 1 if R else len(source) - 1
     if a_hi < a_lo:
         return 0, removed
-    tf, sf = _Frames(target), _Frames(source)
-    mL = _Matcher(target, source, tf, sf, ratio, L.offset_frames, g0 - 1, -1) if L else None
-    mR = _Matcher(target, source, tf, sf, ratio, R.offset_frames, g1 + 1, 1) if R else None
+    tf, sf = _Frames(reference), _Frames(source)
+    mL = _Matcher(reference, source, tf, sf, ratio, L.offset_frames, g0 - 1, -1) if L else None
+    mR = _Matcher(reference, source, tf, sf, ratio, R.offset_frames, g1 + 1, 1) if R else None
     loaded = [False]
 
     def load():  # the gap continues past its first frames: all its frames are read in one go (both at once)
@@ -494,7 +494,7 @@ def _extend_gap(k: int, segs: list, source: Video, target: Video, ratio: float, 
     return added, removed
 
 
-def continue_offsets(segments: list, source: Video, target: Video, ratio: float) -> list:
+def continue_offsets(segments: list, source: Video, reference: Video, ratio: float) -> list:
     """A segment keeps its offset while its picture keeps matching, as a person comparing the two versions
     would do: the offset only changes where the picture stops matching at the current one.
 
@@ -513,8 +513,8 @@ def continue_offsets(segments: list, source: Video, target: Video, ratio: float)
         if not segs or all(abs(t.offset_frames - L.offset_frames) < 1e-6 for t in segs[:1]):
             out.append(L)
             continue
-        tf, sf = _Frames(target), _Frames(source)
-        m = _Matcher(target, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
+        tf, sf = _Frames(reference), _Frames(source)
+        m = _Matcher(reference, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
         # source frames that the continuation must not take: those of the segments already decided and of the
         # ones it has not reached
         used = [(t.a0, t.a1) for t in out]
@@ -527,7 +527,7 @@ def continue_offsets(segments: list, source: Video, target: Video, ratio: float)
         end_before = L.n(L.a1, ratio)
         n = end_before + 1
         last = None
-        while n < len(target):
+        while n < len(reference):
             a = m.a(n)
             if not (L.a1 < a < len(source)) or not free(a, n) or m.score(n) < m.U:
                 break
@@ -545,7 +545,7 @@ def continue_offsets(segments: list, source: Video, target: Video, ratio: float)
             # shot); where the change really is, is decided by looking closer (see _change_point)
             R = segs[0]
             z0 = max(R.n(R.a0, ratio), end_before + 1)
-            mR = _Matcher(target, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
+            mR = _Matcher(reference, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
             cut = _change_point(m, mR, z0, last)
             L.a1 = m.a(max(cut - 1, end_before))  # it never ends before where it already ended
             if cut <= last:
@@ -582,7 +582,7 @@ SIGNIFICANCE = 0.01  # chance below which a difference between two offsets is no
 
 
 def _change_point(mL: _Matcher, mR: _Matcher, z0: int, z1: int) -> int:
-    """Where the offset changes inside target frames z0..z1, where the picture matches at both the offset of
+    """Where the offset changes inside reference frames z0..z1, where the picture matches at both the offset of
     the segment before (mL) and that of the segment after (mR). Returns the first frame of the segment after.
 
     Every frame is compared closer with both (all the comparisons, also at higher resolution: in a nearly

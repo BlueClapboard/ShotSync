@@ -1,4 +1,4 @@
-"""Retiming of subtitles from the source timeline to the target timeline: text ones (SRT, ASS, VTT) here,
+"""Retiming of subtitles from the source timeline to the reference timeline: text ones (SRT, ASS, VTT) here,
 picture ones (PGS, VobSub) in bitmap_subs with the same rule."""
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ TEXT_SUBS = {
 
 
 def map_time(t_old: float):
-    """Source time -> target time, following the same plan as the audio (so the subtitles go with the source
-    audio). None if that moment is not in the target."""
+    """Source time -> reference time, following the same plan as the audio (so the subtitles go with the source
+    audio). None if that moment is not in the reference."""
     for sg in state.run.audio_plan:
         t = t_old * state.run.speed + sg.A
         if sg.start <= t < sg.end:
@@ -36,8 +36,8 @@ def map_time(t_old: float):
 
 
 def retime(events, *_):
-    """events: list of (start, end, data) in the source. Returns the events on the target timeline. A
-    subtitle that starts or ends in material that is not in the target is trimmed; if it falls completely
+    """events: list of (start, end, data) in the source. Returns the events on the reference timeline. A
+    subtitle that starts or ends in material that is not in the reference is trimmed; if it falls completely
     outside, it is dropped."""
     res, discarded = [], 0
     for start, end, data in events:
@@ -145,7 +145,7 @@ def external_sub_info(path: Path):
     return path, dict(n="ext", codec="", language=language, title=path.stem, forced=forced, default=False)
 
 
-def _retime_text(text: str, ext, segments: list, source: Video, target: Video, out: Path):
+def _retime_text(text: str, ext, segments: list, source: Video, reference: Video, out: Path):
     """Retimes an SRT or ASS subtitle (as text) and saves it. Returns (count, dropped)."""
     if ext == "srt":
         events = []
@@ -156,7 +156,7 @@ def _retime_text(text: str, ext, segments: list, source: Video, target: Video, o
                     a, b = text_line.split("-->")
                     events.append((_time_srt(a), _time_srt(b.split()[0]), "\n".join(lines[k + 1 :])))
                     break
-        new_items, desc = retime(events, segments, source, target)
+        new_items, desc = retime(events, segments, source, reference)
         with open(out, "w", encoding="utf-8") as f:
             for k, (a, b, txt) in enumerate(new_items, 1):
                 f.write(f"{k}\n{_srt_time(a)} --> {_srt_time(b)}\n{txt}\n\n")
@@ -169,7 +169,7 @@ def _retime_text(text: str, ext, segments: list, source: Video, target: Video, o
                 events.append((_time_ass(field_order[1]), _time_ass(field_order[2]), (kind, field_order)))
             else:
                 header_lines.append(text_line)
-        new_items, desc = retime(events, segments, source, target)
+        new_items, desc = retime(events, segments, source, reference)
         with open(out, "w", encoding="utf-8-sig") as f:
             f.write("\n".join(header_lines).rstrip() + "\n")
             for a, b, (kind, field_order) in new_items:
@@ -204,7 +204,7 @@ def _retime_bitmap(kind: str, get, out: Path) -> tuple:
 
 
 def _copy_bitmap(path: Path, out: Path) -> None:
-    """A picture subtitle that already matches the target, copied as it is (an .idx with its .sub)."""
+    """A picture subtitle that already matches the reference, copied as it is (an .idx with its .sub)."""
     import shutil
 
     shutil.copyfile(path, out)
@@ -215,7 +215,7 @@ def _copy_bitmap(path: Path, out: Path) -> None:
 def sync_subtitles(
     segments: list,
     source: Video,
-    target: Video,
+    reference: Video,
     folder: Path,
     base: str,
     internal: bool = True,
@@ -223,9 +223,9 @@ def sync_subtitles(
     already_synced=(),
     folder_of=None,
 ):
-    """Retimes the source subtitles, text or picture (embedded and/or external files) to the target. Returns a list of
+    """Retimes the source subtitles, text or picture (embedded and/or external files) to the reference. Returns a list of
     (file, track info); the track info has its id: 's<n>' embedded track n, 'f<n>' the n-th external file,
-    't<n>' the n-th file already synced with the target. folder_of(id): the folder where that one is written,
+    't<n>' the n-th file already synced with the reference. folder_of(id): the folder where that one is written,
     or None to leave it out (by default: folder, all of them)."""
     done_list, used = [], set()
     if folder_of is None:
@@ -251,7 +251,7 @@ def sync_subtitles(
                 out.name,
             )
             + (
-                _t("  ({0} dropped: they fell in material that is not in the target)").format(desc)
+                _t("  ({0} dropped: they fell in material that is not in the reference)").format(desc)
                 if desc
                 else ""
             )
@@ -299,7 +299,7 @@ def sync_subtitles(
             check=True,
         ).stdout.decode("utf-8", "replace")
         out = unique(dest / f"{name_}.{ext}")
-        n, desc = _retime_text(text, ext, segments, source, target, out)
+        n, desc = _retime_text(text, ext, segments, source, reference, out)
         report(out, p, n, desc)
         done_list.append((out, p))
 
@@ -336,11 +336,11 @@ def sync_subtitles(
             ).stdout.decode("utf-8", "replace")
             ext = "srt"
         out = unique(dest / f"{base}.{path.stem}.{ext}")
-        n, desc = _retime_text(text, ext, segments, source, target, out)
+        n, desc = _retime_text(text, ext, segments, source, reference, out)
         report(out, p, n, desc)
         done_list.append((out, p))
 
-    # the ones that already match the target: copied as UTF-8 without touching their timing
+    # the ones that already match the reference: copied as UTF-8 without touching their timing
     for k, option in enumerate(already_synced, 1):
         path, p = external_sub_info(Path(option))
         p["id"] = f"t{k}"
@@ -358,7 +358,7 @@ def sync_subtitles(
             out = unique(dest / f"{base}.{path.stem}.{ext}")
             _copy_bitmap(path, out)
             log.info(
-                _t("  {0} ({1}{2}): already matches the target, added unchanged -> {3}").format(
+                _t("  {0} ({1}{2}): already matches the reference, added unchanged -> {3}").format(
                     path.name, p["language"], _t(", forced") if p["forced"] else "", out.name
                 )
             )
@@ -374,7 +374,7 @@ def sync_subtitles(
         out = unique(dest / f"{base}.{path.stem}.{ext}")
         out.write_text(text, encoding="utf-8-sig" if ext == "ass" else "utf-8")
         log.info(
-            _t("  {0} ({1}{2}): already matches the target, added unchanged -> {3}").format(
+            _t("  {0} ({1}{2}): already matches the reference, added unchanged -> {3}").format(
                 path.name, p["language"], _t(", forced") if p["forced"] else "", out.name
             )
         )
@@ -395,11 +395,11 @@ def project_subtitles(base: Path, subs) -> list:
             log.info(_t("  {0}: picture subtitles are not added to the project (editors do not import them)").format(path.name))
             continue
         name_ = f"{p.get('language') or 'und'}" + (".forced" if p.get("forced") else "")
-        target, k = Path(f"{base}.{name_}{path.suffix}"), 2
-        while target in used:
-            target, k = Path(f"{base}.{name_}.{k}{path.suffix}"), k + 1
-        used.add(target)
-        if path.resolve() != target.resolve():
-            shutil.copyfile(path, target)
-        done_list.append(target)
+        reference, k = Path(f"{base}.{name_}{path.suffix}"), 2
+        while reference in used:
+            reference, k = Path(f"{base}.{name_}.{k}{path.suffix}"), k + 1
+        used.add(reference)
+        if path.resolve() != reference.resolve():
+            shutil.copyfile(path, reference)
+        done_list.append(reference)
     return done_list

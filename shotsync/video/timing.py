@@ -12,10 +12,10 @@ from ..utils import ANCHOR_THRESHOLD, progress_bar
 from .reader import Video
 
 
-def _anchors_on_card(source: Video, target: Video, indices, window: int, xp) -> list:
+def _anchors_on_card(source: Video, reference: Video, indices, window: int, xp) -> list:
     """global_anchors' search on the graphics card: the same, but only the best match of each source frame,
     its value and the best one outside its window come back from the card."""
-    fn = on_card(target) * xp.asarray(target.valid[:, None])
+    fn = on_card(reference) * xp.asarray(reference.valid[:, None])
     src = on_card(source)
     cols = xp.arange(fn.shape[0])
     anchors = []
@@ -38,21 +38,21 @@ def _anchors_on_card(source: Video, target: Video, indices, window: int, xp) -> 
     return anchors
 
 
-def global_anchors(source: Video, target: Video, every_s: float = 0.5):
-    """Searches the WHOLE target for the twin of a source frame every half second. Used to find the coarse
+def global_anchors(source: Video, reference: Video, every_s: float = 0.5):
+    """Searches the WHOLE reference for the twin of a source frame every half second. Used to find the coarse
     map even if scenes have been cut or moved."""
     step = max(1, round(source.fps * every_s))
     indices = [i for i in range(0, len(source), step) if source.valid[i]]
-    window = int(target.fps * 2)
+    window = int(reference.fps * 2)
     xp = gpu()
     if xp is not None:
         try:
-            anchors = _anchors_on_card(source, target, indices, window, xp)
+            anchors = _anchors_on_card(source, reference, indices, window, xp)
             log.info("")
             return increasing_chain(anchors)
         except Exception as e:  # noqa: BLE001 - out of card memory, driver...: the processor
             log.info(_t("\n  (graphics card failed: {0}; using the processor)").format(e))
-    fn = np.where(target.valid[:, None], target.signatures, 0)
+    fn = np.where(reference.valid[:, None], reference.signatures, 0)
     anchors = []
     for k in range(0, len(indices), 256):
         batch = indices[k : k + 256]
@@ -99,20 +99,20 @@ FILM_RATES = (24000 / 1001, 24.0, 25.0)
 
 
 def time_scale(coarse, fps_src: float, fps_dst: float):
-    """Speed of the source relative to the target ACCORDING TO THE METADATA (fps_src / fps_dst), for the
+    """Speed of the source relative to the reference ACCORDING TO THE METADATA (fps_src / fps_dst), for the
     video and for the audio. A measured speed is never used.
 
     Only exception: if the frame rates differ only by the 0.1 % of NTSC (23.976 vs 24, 29.97 vs 30), the
     metadata is not enough: a 24 fps video may be the same 23.976 master with duplicated frames. The
     video then chooses between those two possibilities, both taken from the metadata.
 
-    Returns (scale, description): t_target = scale * t_source + offset."""
+    Returns (scale, description): t_reference = scale * t_source + offset."""
     meta = fps_src / fps_dst
     if abs(meta - 1) < 1e-6:
         return 1.0, _t("same speed (metadata)")
     ntsc = abs(abs(meta - 1) - 0.001) <= 0.0002
     if ntsc:
-        dup = _t("the target") if fps_dst > fps_src else _t("the source")
+        dup = _t("the reference") if fps_dst > fps_src else _t("the source")
         candidates = {
             _t("same speed: {0} has 1 duplicated frame every 1000 to go from {1:.3f} to {2:.3f} fps").format(
                 dup, min(fps_src, fps_dst), max(fps_src, fps_dst)
@@ -123,7 +123,7 @@ def time_scale(coarse, fps_src: float, fps_dst: float):
         # PAL (25 vs 23.976/24) or another large difference: normally it is sped up, but there is PAL video at
         # real speed (converted by repeating or blending fields, like NTSC telecine). The video decides
         # between those two possibilities.
-        faster = _t("the source") if fps_src > fps_dst else _t("the target")
+        faster = _t("the source") if fps_src > fps_dst else _t("the reference")
         candidates = {
             _t("according to the metadata x{0:.5f} (e.g. PAL speed-up)").format(meta): meta,
             _t(

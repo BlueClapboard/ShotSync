@@ -15,13 +15,13 @@ BORDER_HOVER = "#566070"
 TEXT = "#e6e8ec"
 MUTED = "#9aa1ad"
 SOURCE = "#e8912d"
-TARGET = "#3d8fd6"
+REFERENCE = "#3d8fd6"
 ACCENT = "#2f6fd0"
 OK = "#3b7a57"
 IMAGE = "#8a5cc4"
 UNVERIFIED = "#ef5a52"
-TARGET_AUDIO = "#2c5d8f"
-TARGET_AUDIO_BRIGHT = "#5aa2ff"  # (the editor's Sync bar: seen over the green, also when it is very short)
+REFERENCE_AUDIO = "#2c5d8f"
+REFERENCE_AUDIO_BRIGHT = "#5aa2ff"  # (the editor's Sync bar: seen over the green, also when it is very short)
 SOURCE_AUDIO = "#2a4a3a"
 DIFF = "#f0c93a"
 BAD = "#e46a6a"
@@ -42,10 +42,10 @@ EDITOR = {
     "badge_fixed": "#3a4f66",
     "badge_off": "#6a6a6a",
 }
-SYNC_COLORS = {"ok": OK, "srcaudio": SOURCE_AUDIO, "targetaudio": TARGET_AUDIO, "unverified": UNVERIFIED,
+SYNC_COLORS = {"ok": OK, "srcaudio": SOURCE_AUDIO, "referenceaudio": REFERENCE_AUDIO, "unverified": UNVERIFIED,
                "diff": DIFF, "segA": "#5d6fa8", "segB": "#4a5a8c"}  # fmt: skip
 CLIP_COLORS = {"src": ("#7f77c6", "#5f57a8"), "dst": ("#56569a", "#42427e"), "audio": ("#3f8a4e", "#2f6e3c"),
-               "audioDim": ("#2f6a3c", "#2f6e3c"), "target": ("#4c7fb5", "#3a6798")}  # fmt: skip
+               "audioDim": ("#2f6a3c", "#2f6e3c"), "reference": ("#4c7fb5", "#3a6798")}  # fmt: skip
 MARKER_COLORS = ("#f2c94c", "#e46a6a", "#5fc48a", "#5aa2ff", "#c084fc", "#f0f0f0")
 
 # sizes of the editor's timeline (px)
@@ -53,8 +53,8 @@ LABEL_WIDTH = 168
 RULER_HEIGHT = 26
 TRACK_GAP = 2
 CLIP_STRIP = 14
-TRACKS = (("sync", "Sync", 24), ("picture", "Source", 44), ("frames", "Target", 60), ("source", "Source", 92),
-          ("target", "Target", 80))  # fmt: skip
+TRACKS = (("sync", "Sync", 24), ("picture", "Source", 44), ("frames", "Reference", 60), ("source", "Source", 92),
+          ("reference", "Reference", 80))  # fmt: skip
 
 FONT_FAMILIES = '"Inter", "Segoe UI", "Helvetica Neue", "Ubuntu", sans-serif'
 FONT_SIZE = 13

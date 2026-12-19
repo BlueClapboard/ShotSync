@@ -1,4 +1,4 @@
-"""Global frame-by-frame alignment of the target against the source."""
+"""Global frame-by-frame alignment of the reference against the source."""
 
 from __future__ import annotations
 
@@ -31,13 +31,13 @@ from .shots import Shot
 #
 # The segments from the shot analysis are only used to know which offsets are possible in each region. The
 # final decision is made frame by frame for the whole film at once:
-# - The target is divided into blocks between abrupt picture changes (a cut seen with the normal or the detail
+# - The reference is divided into blocks between abrupt picture changes (a cut seen with the normal or the detail
 # signature) and transitions into or out of black. Inside a block the offset does not change: a shot is not
 # split. Detected dissolves also split, but changing offset at them costs much more (they may be false: a
 # camera move).
 # - Each block takes one of the possible offsets in its region (those of the neighbouring segments; if its
 # picture matches none of them, the offsets where its frames are found in the source, a change of any size)
-# or no source (covered with the target audio). Inside the block only
+# or no source (covered with the reference audio). Inside the block only
 # one range at the start or at the end can be left out (what is extra in one version).
 # - Each frame adds how much it resembles the source above the match threshold (or subtracts if it resembles
 # it less); black in both versions matches; black in only one version is neutral (a fade with a different
@@ -318,11 +318,11 @@ def _small_frames(v: Video, frames) -> dict:
     return out
 
 
-def _hires_denies(target: Video, source: Video, frames, fa, det, U: float):
+def _hires_denies(reference: Video, source: Video, frames, fa, det, U: float):
     """For the given frame pairs: the similarity at higher resolution when it does not match either (the
     higher of detail and higher resolution), or nan where it matches or cannot be told."""
     out = np.full(len(frames), np.nan, np.float32)
-    tn, sa = _small_frames(target, frames), _small_frames(source, fa)
+    tn, sa = _small_frames(reference, frames), _small_frames(source, fa)
     for k, (fn, a) in enumerate(zip(frames, fa)):
         hn, ha = tn.get(int(fn)), sa.get(int(a))
         if hn is None or ha is None or hn.std() < TRANSITION_MIN_CONTRAST or ha.std() < TRANSITION_MIN_CONTRAST:
@@ -333,7 +333,7 @@ def _hires_denies(target: Video, source: Video, frames, fa, det, U: float):
     return out
 
 
-def _vetoed(target: Video, source: Video, frames: np.ndarray, fa: np.ndarray, sim: np.ndarray, U: float):
+def _vetoed(reference: Video, source: Video, frames: np.ndarray, fa: np.ndarray, sim: np.ndarray, U: float):
     """The normal comparison is made on a small picture: letters on black (credits with a different text in
     each version) look the same there. Frames it calls a match are checked with the detail; where the detail
     says clearly not (below U by TRANSITION_CLEAR_MISMATCH), the higher resolution decides: if it does not
@@ -342,27 +342,27 @@ def _vetoed(target: Video, source: Video, frames: np.ndarray, fa: np.ndarray, si
     black); elsewhere the normal comparison is reliable, and in grainy films the detail of the small picture
     is little more than noise. Returns the corrected similarities."""
     out = sim.copy()
-    dark_t, dark_s = _mostly_black(target), _mostly_black(source)
+    dark_t, dark_s = _mostly_black(reference), _mostly_black(source)
     cand = [
         k
         for k in np.where(np.isfinite(sim) & (sim >= U))[0]
-        if target.valid[int(frames[k])]
+        if reference.valid[int(frames[k])]
         and source.valid[int(fa[k])]
         and (dark_t[int(frames[k])] or dark_s[int(fa[k])])
     ]
     if not cand:
         return out
-    det = np.array([float(_detail_of(target, int(frames[k])) @ _detail_of(source, int(fa[k]))) for k in cand])
+    det = np.array([float(_detail_of(reference, int(frames[k])) @ _detail_of(source, int(fa[k]))) for k in cand])
     doubt = det < U - TRANSITION_CLEAR_MISMATCH
     if doubt.any():
         ks = np.array(cand)[doubt]
-        res = _hires_denies(target, source, frames[ks], fa[ks], det[doubt], U)
+        res = _hires_denies(reference, source, frames[ks], fa[ks], det[doubt], U)
         ok = np.isfinite(res)
         out[ks[ok]] = res[ok]
     return out
 
 
-def _transition_gains(target: Video, source: Video, frames: np.ndarray, d: int, U: float):
+def _transition_gains(reference: Video, source: Video, frames: np.ndarray, d: int, U: float):
     """Frames that do not match with the normal comparison (fades, dark or degraded pictures...) are
     compared with the detail and, if that is not conclusive, at higher resolution. Returns (gain of each
     frame, still undecided). A clearly different picture counts against; a frame with nothing to compare
@@ -371,13 +371,13 @@ def _transition_gains(target: Video, source: Video, frames: np.ndarray, d: int, 
     undecided = np.zeros(len(frames), bool)
     for k, fn in enumerate(frames):
         fa = int(fn - d)
-        img_n, img_a = _active(target, int(fn)), _active(source, fa)
+        img_n, img_a = _active(reference, int(fn)), _active(source, fa)
         if img_n.std() < TRANSITION_MIN_CONTRAST or img_a.std() < TRANSITION_MIN_CONTRAST:
             undecided[k] = True
             continue
         s = float(_detail_signature(img_n) @ _detail_signature(img_a))
         if U - TRANSITION_CLEAR_MISMATCH <= s < U:  # not conclusive: higher resolution
-            hn, ha = _hires_frame(target, int(fn)), _hires_frame(source, fa)
+            hn, ha = _hires_frame(reference, int(fn)), _hires_frame(source, fa)
             if (
                 hn is None
                 or ha is None
@@ -394,33 +394,33 @@ def _transition_gains(target: Video, source: Video, frames: np.ndarray, d: int, 
     return gains, undecided
 
 
-def _edge_matches(target: Video, source: Video, f: int, d: int, U: float) -> bool:
-    """Can target frame f, at offset d, be the same picture as the source? Only a picture that is clearly
+def _edge_matches(reference: Video, source: Video, f: int, d: int, U: float) -> bool:
+    """Can reference frame f, at offset d, be the same picture as the source? Only a picture that is clearly
     different with the normal comparison, with the detail and at higher resolution says no; a frame that
     cannot be compared, or a doubtful one, does not decide (it counts as a match, as before)."""
     fa = f - d
     if not (0 <= fa < len(source)):
         return False
-    if not (target.valid[f] and source.valid[fa]):
+    if not (reference.valid[f] and source.valid[fa]):
         return True
-    if target.sim(int(f), source, int(fa)) >= U - TRANSITION_CLEAR_MISMATCH:
+    if reference.sim(int(f), source, int(fa)) >= U - TRANSITION_CLEAR_MISMATCH:
         return True
-    c = _closer_similarity(target, source, int(f), d)
+    c = _closer_similarity(reference, source, int(f), d)
     return c is None or c >= U - TRANSITION_CLEAR_MISMATCH
 
 
-def _closer_similarity(target: Video, source: Video, fn: int, d: int) -> float | None:
-    """Similarity of target frame fn and source frame fn-d compared more closely: the detail and, if that is
+def _closer_similarity(reference: Video, source: Video, fn: int, d: int) -> float | None:
+    """Similarity of reference frame fn and source frame fn-d compared more closely: the detail and, if that is
     not conclusive, at higher resolution (the higher of the two). None if there is nothing to compare (nearly
     black or flat frames)."""
     fa = int(fn - d)
-    img_n, img_a = _active(target, int(fn)), _active(source, fa)
+    img_n, img_a = _active(reference, int(fn)), _active(source, fa)
     if img_n.std() < TRANSITION_MIN_CONTRAST or img_a.std() < TRANSITION_MIN_CONTRAST:
         return None
     s = float(_detail_signature(img_n) @ _detail_signature(img_a))
     U = state.run.match_threshold
     if U - TRANSITION_CLEAR_MISMATCH <= s < U:
-        hn, ha = _hires_frame(target, int(fn)), _hires_frame(source, fa)
+        hn, ha = _hires_frame(reference, int(fn)), _hires_frame(source, fa)
         if (
             hn is None
             or ha is None
@@ -433,7 +433,7 @@ def _closer_similarity(target: Video, source: Video, fn: int, d: int) -> float |
 
 
 def _clearly_different(
-    target: Video, source: Video, s: int, e: int, d: int, U: float, sim: np.ndarray
+    reference: Video, source: Video, s: int, e: int, d: int, U: float, sim: np.ndarray
 ) -> bool:
     """Is block s..e, at offset d, clearly a different picture? Up to 7 frames spread over the block that do
     not match with the normal comparison are compared more closely (detail, higher resolution); it is
@@ -449,7 +449,7 @@ def _clearly_different(
         if sim[fn - s] >= U:
             verdicts.append(False)
             continue
-        c = _closer_similarity(target, source, int(fn), d)
+        c = _closer_similarity(reference, source, int(fn), d)
         if c is not None:
             verdicts.append(c < U - TRANSITION_CLEAR_MISMATCH)
     return len(verdicts) > 0 and sum(verdicts) > len(verdicts) / 2
@@ -457,7 +457,7 @@ def _clearly_different(
 
 def _detail_changes(v: Video) -> np.ndarray:
     """How much the detail signature changes from each frame to the previous one (0 where either is black).
-    It is kept in the target's work folder, like the signatures, for the next analyses: it is used again only if it is
+    It is kept in the reference's work folder, like the signatures, for the next analyses: it is used again only if it is
     newer than the video and was computed with the same frames, active area and detail settings."""
     from .reader import cache_file, cache_write
 
@@ -488,18 +488,18 @@ def _detail_changes(v: Video) -> np.ndarray:
     return cd
 
 
-def _abrupt_changes(target: Video):
+def _abrupt_changes(reference: Video):
     """(cuts, blacks): frames that start with an abrupt picture change (normal or detail signature) and
     frames that go into or out of black."""
-    N = len(target)
-    val = target.valid
+    N = len(reference)
+    val = reference.valid
     # abrupt changes with the normal signature
     change = np.zeros(N, np.float32)
     both = val[1:] & val[:-1]
-    change[1:] = np.where(both, 1 - np.einsum("ij,ij->i", target.signatures[1:], target.signatures[:-1]), 0)
+    change[1:] = np.where(both, 1 - np.einsum("ij,ij->i", reference.signatures[1:], reference.signatures[:-1]), 0)
     # and with the detail signature (cuts between very dark images)
-    if getattr(target, "trim", None) is not None:
-        cd = _detail_changes(target)
+    if getattr(reference, "trim", None) is not None:
+        cd = _detail_changes(reference)
         # the detail also changes a lot with movement: only an isolated change counts (a jump over one or two
         # frames, with a still picture before and after), not one lasting several frames
         around = np.zeros(N, np.float32)
@@ -512,15 +512,15 @@ def _abrupt_changes(target: Video):
     return cuts, blacks
 
 
-def _global_limits(target: Video):
-    """Target block boundaries: {frame that starts a block: 'cut' | 'dissolve'}."""
-    cuts, blacks = _abrupt_changes(target)
+def _global_limits(reference: Video):
+    """Reference block boundaries: {frame that starts a block: 'cut' | 'dissolve'}."""
+    cuts, blacks = _abrupt_changes(reference)
     # going into or out of black may be a darkening within a shot: changing there costs as much as at a
     # dissolve
     lim = {f: "black" for f in blacks}
     lim.update({f: "cut" for f in cuts})
     # detected dissolves (expensive change)
-    for p in getattr(target, "shots", []) or []:
+    for p in getattr(reference, "shots", []) or []:
         if p.transition_in == "dissolve" and p.start not in lim:
             lim[int(p.start)] = "dissolve"
     lim.pop(0, None)
@@ -528,7 +528,7 @@ def _global_limits(target: Video):
 
 
 def _emit_live(history: list, prev: dict, fps: float, at: int) -> None:
-    """Sends the interface the best alignment up to target frame `at` (only when events are on). It is
+    """Sends the interface the best alignment up to reference frame `at` (only when events are on). It is
     provisional: the final choice, made at the end of the film, may still change it."""
     if not events.enabled():
         return
@@ -553,7 +553,7 @@ def _emit_live(history: list, prev: dict, fps: float, at: int) -> None:
 CHANCE_SHIFTS = (-2, -1, 1, 2)  # wrong offsets tried: a frame or two away (the real confusion: still picture)
 
 
-def _chance_level(T, blocks, source: Video, target: Video, ratio: float, U: float) -> float:
+def _chance_level(T, blocks, source: Video, reference: Video, ratio: float, U: float) -> float:
     """What a wrong offset wins by chance in a shot of this film: in every block (shot) inside the segments of
     the shot analysis, the total matching (similarity above U, frame by frame) of the offsets a frame or two
     away minus that of the segment's offset. The highest of them (the 99th percentile, with enough of them, as
@@ -566,10 +566,10 @@ def _chance_level(T, blocks, source: Video, target: Video, ratio: float, U: floa
         ok = (a >= 0) & (a < NA)
         g = np.full(len(n), -U, np.float32)
         nn, aa = n[ok], a[ok]
-        vt, vs = target.valid[nn], source.valid[aa]
+        vt, vs = reference.valid[nn], source.valid[aa]
         sim = np.where(
             vt & vs,
-            np.einsum("ij,ij->i", target.signatures[nn], source.signatures[aa]),
+            np.einsum("ij,ij->i", reference.signatures[nn], source.signatures[aa]),
             np.where(~vt & ~vs, 1.0, 0.0),
         )
         g[ok] = sim - U
@@ -594,31 +594,31 @@ def _chance_level(T, blocks, source: Video, target: Video, ratio: float, U: floa
 
 
 
-def _best_in_range(source: Video, target: Video, lo: int, hi: int, f):
-    """For each target frame f, the most similar source frame in lo..hi (as an index from lo) and its
+def _best_in_range(source: Video, reference: Video, lo: int, hi: int, f):
+    """For each reference frame f, the most similar source frame in lo..hi (as an index from lo) and its
     similarity (invalid source frames do not count). On the graphics card if there is one (cuda)."""
     xp = gpu()
     if xp is not None and (hi - lo + 1) * len(f) > 200_000:  # small ones: uploading costs more
         try:
-            S = on_card(source)[lo : hi + 1] @ on_card(target)[xp.asarray(f)].T
+            S = on_card(source)[lo : hi + 1] @ on_card(reference)[xp.asarray(f)].T
             S[xp.asarray(~source.valid[lo : hi + 1])] = -1
             best = S.argmax(axis=0)
             return host(best), host(S[best, xp.arange(len(f))])
         except Exception:  # noqa: BLE001 - out of card memory...: the processor
             pass
-    S = source.signatures[lo : hi + 1] @ target.signatures[f].T  # (source frames, samples)
+    S = source.signatures[lo : hi + 1] @ reference.signatures[f].T  # (source frames, samples)
     S[~source.valid[lo : hi + 1]] = -1
     best = S.argmax(axis=0)
     return best, S[best, np.arange(len(f))]
 
 
-def global_alignment(segments: list, source: Video, target: Video, ratio: float):
+def global_alignment(segments: list, source: Video, reference: Video, ratio: float):
     """Final frame-by-frame alignment of the whole film (see the explanation above). Returns the new segments."""
     if abs(ratio - 1) > 1e-6 or not segments:
         return segments
-    N, NA = len(target), len(source)
+    N, NA = len(reference), len(source)
     T = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
-    lim = _global_limits(target)
+    lim = _global_limits(reference)
     cuts_src_set, blacks_src = _abrupt_changes(source)
     src_limits = cuts_src_set | blacks_src
     cuts_src_sorted = np.array(sorted(cuts_src_set), int)
@@ -629,7 +629,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
     end_t = np.array([t.n(t.a1, ratio) for t in T])
     dst_t = [int(round(t.offset_frames)) for t in T]
     NO_OFFSET = None
-    chance = _chance_level(T, segs, source, target, ratio, U)
+    chance = _chance_level(T, segs, source, reference, ratio, U)
     log.info(
         _t("  chance level of this video (what a wrong offset wins by chance in a shot): {0:.1f} matching frames").format(
             chance / (1 - U)
@@ -653,24 +653,24 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
         nxt = [k for k in range(len(T)) if start_t[k] > e]
         lo = T[prev[-1]].a1 + 1 if prev else 0
         hi = T[nxt[0]].a0 - 1 if nxt else NA - 1
-        f = f[target.valid[f]]
+        f = f[reference.valid[f]]
         if hi < lo or not len(f):
             return set()
         f = f[np.unique(np.linspace(0, len(f) - 1, min(len(f), SEARCH_SAMPLES)).round().astype(int))]
-        best, top = _best_in_range(source, target, lo, hi, f)
+        best, top = _best_in_range(source, reference, lo, hi, f)
         ok = top >= state.run.match_threshold
         # a frame with little content (letters on black) found only with the normal comparison: the detail
         # must not clearly deny it, or it is not its picture (checking that at higher resolution for every
         # offset found would be slow, and a real match also matches in the detail)
-        dark_t, dark_s = _mostly_black(target), _mostly_black(source)
+        dark_t, dark_s = _mostly_black(reference), _mostly_black(source)
         for k, (fn, a) in enumerate(zip(f, best)):
             fa = int(lo + a)
             if ok[k] and (dark_t[int(fn)] or dark_s[fa]):
-                det = float(_detail_of(target, int(fn)) @ _detail_of(source, fa))
+                det = float(_detail_of(reference, int(fn)) @ _detail_of(source, fa))
                 ok[k] = det >= state.run.match_threshold - 0.10 - TRANSITION_CLEAR_MISMATCH
         return {int(fn - (lo + a)) for fn, a, k in zip(f, best, ok) if k}
 
-    brightness_dst = target.frames.reshape(N, -1).mean(axis=1).astype(np.float32)
+    brightness_dst = reference.frames.reshape(N, -1).mean(axis=1).astype(np.float32)
     brightness_src = source.frames.reshape(NA, -1).mean(axis=1).astype(np.float32)
 
     def sims(f, d, enc=None, Fn=None):
@@ -681,7 +681,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
         neg = np.zeros(len(f), np.int8)  # 1: black in both versions; 2: black in only one version
         if not inside.any():
             return sim, neg, inside
-        vn = target.valid[f]
+        vn = reference.valid[f]
         va = np.zeros(len(f), bool)
         va[inside] = source.valid[fa[inside]]
         ok = inside & vn & va
@@ -689,7 +689,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
         neg[inside & (vn != va)] = 2
         if ok.any():
             if enc is None:
-                sim[ok] = np.einsum("ij,ij->i", target.signatures[f[ok]], source.signatures[fa[ok]])
+                sim[ok] = np.einsum("ij,ij->i", reference.signatures[f[ok]], source.signatures[fa[ok]])
             else:
                 sim[ok] = np.einsum("ij,ij->i", Fn[ok], _framed_signatures(source, fa[ok], enc, "a"))
         return sim, neg, inside
@@ -713,7 +713,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
             sim_d, neg_d, inside_d = S[d]
             denied[d] = np.zeros(len(f), bool)
             if np.isfinite(sim_d).any():
-                new_d = _vetoed(target, source, f, f - d, sim_d, U)
+                new_d = _vetoed(reference, source, f, f - d, sim_d, U)
                 denied[d] = np.isfinite(sim_d) & (new_d < sim_d)
                 S[d] = (new_d, neg_d, inside_d)
         media = {d: (np.nanmean(S[d][0]) if np.isfinite(S[d][0]).any() else -1) for d in ds}
@@ -732,7 +732,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
                 p = Shot(int(fx[0]), int(fx[-1]), "cut", "cut")
                 step = max(1, len(fx) // 9)
                 mu = [int(i) for i in fx[::step]]
-                enc = _shot_framing(source, target, p, best, lambda i, m=best: i - m, mu)
+                enc = _shot_framing(source, reference, p, best, lambda i, m=best: i - m, mu)
                 if enc is None:
                     break
                 for d in ds:
@@ -740,7 +740,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
                     if not len(mismatched):
                         continue
                     fm = f[mismatched]
-                    s2 = sims(fm, d, enc, _framed_signatures(target, fm, enc, "n"))[0]
+                    s2 = sims(fm, d, enc, _framed_signatures(reference, fm, enc, "n"))[0]
                     new_s = S[d][0].copy()
                     new_s[mismatched] = np.fmax(new_s[mismatched], s2)
                     S[d] = (new_s, S[d][1], S[d][2])
@@ -767,7 +767,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
             # offset goes on as it was (changing costs, going on does not)
             check = (g < 0) & inside & np.isfinite(sim) & ~denied.get(d, np.zeros(len(f), bool))
             if check.any():
-                closer, fading[check] = _prefetched(_transition_gains, target, source, f[check], d, U)
+                closer, fading[check] = _prefetched(_transition_gains, reference, source, f[check], d, U)
                 # a closer look can only show that a frame does match (or that it cannot be told): it never
                 # makes a frame count more against than the normal comparison did
                 g[check] = np.maximum(g[check], closer)
@@ -791,15 +791,15 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
             # bonus if the block cuts fall on source cuts (the reliable clue in still or dark images)
             # (only if the frame next to the cut is the same picture when the detail is compared: the same
             # cut followed by a different shot in each version is not evidence)
-            if s > 0 and (s - d) in src_limits and _prefetched(_edge_matches, target, source, s, d, U):
+            if s > 0 and (s - d) in src_limits and _prefetched(_edge_matches, reference, source, s, d, U):
                 g[0] += chance
             if (
                 e + 1 < N
                 and (e + 1 - d) in src_limits
-                and _prefetched(_edge_matches, target, source, e, d, U)
+                and _prefetched(_edge_matches, reference, source, e, d, U)
             ):
                 g[-1] += chance
-            # source cuts inside the block: there the source changes shot and the target does not, so a range
+            # source cuts inside the block: there the source changes shot and the reference does not, so a range
             # with this offset cannot cross them
             k0 = int(np.searchsorted(cuts_src_sorted, s - d, side="right"))
             k1 = int(np.searchsorted(cuts_src_sorted, e - d, side="right"))
@@ -853,23 +853,23 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
         """For frames black in only one version: is the other one black too (no brighter than this black, or than
         the black next to it in its own video: only grain) or fading (see above)?"""
         res = brightness_dst[fn] - brightness_src[fa]
-        res = np.where(~target.valid[fn], res >= -FADE_STEP, res <= FADE_STEP)
-        t_black = ~target.valid[fn]
+        res = np.where(~reference.valid[fn], res >= -FADE_STEP, res <= FADE_STEP)
+        t_black = ~reference.valid[fn]
         # each version has its own black level: also compared with the black right next to it in its own video
         if t_black.any():
             res[t_black] |= _own_black(source.valid, brightness_src, fa[t_black])
         if (~t_black).any():
-            res[~t_black] |= _own_black(target.valid, brightness_dst, fn[~t_black])
+            res[~t_black] |= _own_black(reference.valid, brightness_dst, fn[~t_black])
         # only a frame right next to the black of its own video is a hard black/picture edge (the 40:15 case);
         # a flat picture in the middle of a scene (low contrast in one version) stays neutral
         if t_black.any():
             res[t_black] |= ~_next_to_flat(source.valid, fa[t_black])
         if (~t_black).any():
-            res[~t_black] |= ~_next_to_flat(target.valid, fn[~t_black])
+            res[~t_black] |= ~_next_to_flat(reference.valid, fn[~t_black])
         if t_black.any():  # the source has the picture
             res[t_black] |= _fades(source.valid, brightness_src, src_limits, fa[t_black])
-        if (~t_black).any():  # the target has the picture
-            res[~t_black] |= _fades(target.valid, brightness_dst, cuts_dst_set | set(lim), fn[~t_black])
+        if (~t_black).any():  # the reference has the picture
+            res[~t_black] |= _fades(reference.valid, brightness_dst, cuts_dst_set | set(lim), fn[~t_black])
         return res
 
     def proof(sim, i0, i1):
@@ -942,7 +942,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
             G.update(gains(s, e, sorted(found)))
             ds = sorted(set(ds) | found)
         new, info = {}, {}
-        # target audio
+        # reference audio
         # starting an unmatched range on a black is natural: normal cost
         sc, pk = max(
             ((sc0 - (0 if pd is NO_OFFSET else cost), (pd, pf)) for (pd, pf), (sc0, _) in prev.items()),
@@ -957,7 +957,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
             # resolution: very dark, degraded...) counts neither for nor against, so between two matching ones
             # it stays with the segment (at the edge of a segment it is taken out later, see _trim_edges); a
             # shot that is clearly a different picture closes the segment
-            if np.isfinite(A) and not _prefetched(_clearly_different, target, source, s, e, d, U, sim):
+            if np.isfinite(A) and not _prefetched(_clearly_different, reference, source, s, e, d, U, sim):
                 A = max(A, 0.0)
             for reaches_end in (1, 0):
                 options = []
@@ -994,7 +994,7 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
                     # shot analysis: a single short shot is inconclusive)
                     if (
                         ok
-                        and (block_[1] - block_[0] + 1) / target.fps < MIN_SHOT_START
+                        and (block_[1] - block_[0] + 1) / reference.fps < MIN_SHOT_START
                         and not (block_[0] == s and block_[1] == e and cut_start and cut_end)
                     ):
                         ok = False
@@ -1014,8 +1014,8 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
         prev = new
         if s >= next_live:  # the best result so far, for the interface (every 1 % of the film)
             next_live = s + N / 100
-            events.progress(_t("aligning frame by frame"), s / N, at=s / target.fps)
-            _emit_live(history, prev, target.fps, s)
+            events.progress(_t("aligning frame by frame"), s / N, at=s / reference.fps)
+            _emit_live(history, prev, reference.fps, s)
     st = max(prev.items(), key=lambda x: x[1][0])[0]
     chosen = []
     for k in range(len(segs) - 1, -1, -1):
@@ -1042,9 +1042,9 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
     res = []
     for d, n0, n1, k in new_items:
         f = np.arange(n0, n1 + 1)
-        ok = target.valid[f] & source.valid[f - d]
+        ok = reference.valid[f] & source.valid[f - d]
         conf = (
-            float(np.mean(np.einsum("ij,ij->i", target.signatures[f[ok]], source.signatures[f[ok] - d])))
+            float(np.mean(np.einsum("ij,ij->i", reference.signatures[f[ok]], source.signatures[f[ok] - d])))
             if ok.any()
             else 1.0
         )
@@ -1064,26 +1064,26 @@ def global_alignment(segments: list, source: Video, target: Video, ratio: float)
 GAP_DARK_LEVEL = 40
 
 
-def _gap_similarity(target: Video, source: Video, fn: int, fa: int) -> float | None:
-    """Similarity of target frame fn and source frame fa, in the same order as the rest of the program: the
+def _gap_similarity(reference: Video, source: Video, fn: int, fa: int) -> float | None:
+    """Similarity of reference frame fn and source frame fa, in the same order as the rest of the program: the
     normal comparison; if it does not reach the threshold, the detail and higher resolution
     (_closer_similarity); and if the picture is very dark, higher resolution in any case. None if there is
     nothing to compare."""
     U = state.run.match_threshold
-    s = source.sim(fa, target, fn)
+    s = source.sim(fa, reference, fn)
     if s >= U:
         return s
-    c = _closer_similarity(target, source, fn, fn - fa)
-    if (c is None or c < U) and min(_active(target, fn).mean(), _active(source, fa).mean()) < GAP_DARK_LEVEL:
-        hn, ha = _hires_frame(target, fn), _hires_frame(source, fa)
+    c = _closer_similarity(reference, source, fn, fn - fa)
+    if (c is None or c < U) and min(_active(reference, fn).mean(), _active(source, fa).mean()) < GAP_DARK_LEVEL:
+        hn, ha = _hires_frame(reference, fn), _hires_frame(source, fa)
         if hn is not None and ha is not None and min(hn.std(), ha.std()) >= TRANSITION_MIN_CONTRAST:
             h = _hires_similarity(hn, ha)
             c = h if c is None else max(c, h)
     return max(s, c) if c is not None else (s if s > 0 else None)
 
 
-def confirm_gap(target: Video, source: Video, n0: int, n1: int, offsets: tuple, ratio: float) -> str | None:
-    """Does the picture confirm target frames n0..n1, lying between two segments with (nearly) the same offset?
+def confirm_gap(reference: Video, source: Video, n0: int, n1: int, offsets: tuple, ratio: float) -> str | None:
+    """Does the picture confirm reference frames n0..n1, lying between two segments with (nearly) the same offset?
     offsets: the offset of the segment on each side (the change, if any, lies somewhere inside the range, so
     each frame is compared at both and the better one counts). Returns "black" if they are black (or flat) in
     both versions, "picture" if up to 7 frames spread over the range match (normal comparison first; detail
@@ -1095,7 +1095,7 @@ def confirm_gap(target: Video, source: Video, n0: int, n1: int, offsets: tuple, 
     frames = np.unique(np.linspace(n0, n1, min(7, n1 - n0 + 1)).round().astype(int))
     black = matches = compared = 0
     for fn in frames:
-        if fn >= len(target):
+        if fn >= len(reference):
             return None
         best, flat_both, valid = None, False, False
         for offset in dict.fromkeys(offsets):
@@ -1103,15 +1103,15 @@ def confirm_gap(target: Video, source: Video, n0: int, n1: int, offsets: tuple, 
             if fa < 0 or fa >= len(source):
                 continue
             valid = True
-            flat_n = target.valid is not None and not target.valid[fn]
+            flat_n = reference.valid is not None and not reference.valid[fn]
             flat_a = source.valid is not None and not source.valid[fa]
             if flat_n and flat_a:
                 flat_both = True
                 break
             if flat_n or flat_a:
-                other = _active(source, fa) if flat_n else _active(target, int(fn))
-                b_other = (source.frames[fa] if flat_n else target.frames[int(fn)]).mean()
-                b_flat = (target.frames[int(fn)] if flat_n else source.frames[fa]).mean()
+                other = _active(source, fa) if flat_n else _active(reference, int(fn))
+                b_other = (source.frames[fa] if flat_n else reference.frames[int(fn)]).mean()
+                b_flat = (reference.frames[int(fn)] if flat_n else source.frames[fa]).mean()
                 if (
                     b_other <= b_flat + FADE_STEP
                 ):  # no brighter than the black of the other: black too (grain)
@@ -1120,7 +1120,7 @@ def confirm_gap(target: Video, source: Video, n0: int, n1: int, offsets: tuple, 
                 if other.std() >= TRANSITION_MIN_CONTRAST:
                     best = -1.0 if best is None else best  # flat against picture: a mismatch
                 continue
-            c = _gap_similarity(target, source, int(fn), fa)
+            c = _gap_similarity(reference, source, int(fn), fa)
             if c is not None:
                 best = c if best is None else max(best, c)
         if not valid:

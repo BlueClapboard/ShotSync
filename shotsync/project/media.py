@@ -161,7 +161,7 @@ def project_video(
     out_base: Path,
     args: argparse.Namespace,
     scale: float = 1.0,
-    target_fps: float = None,
+    reference_fps: float = None,
     ivtc: bool = False,
     label: str = _t("video"),
     mode: str = "copy",
@@ -181,7 +181,7 @@ def project_video(
                 "  {0}: needs IVTC (removing frames), which cannot be done without re-encoding; copied at 29.97 as it is (the editor will show repeated frames)"
             ).format(label)
         )
-        prev_item, target_fps = [], info["fps"]
+        prev_item, reference_fps = [], info["fps"]
     if mode == "copy":
         container = container_name
         mpeg = info["codec"] in ("mpeg2video", "mpeg1video")
@@ -205,8 +205,8 @@ def project_video(
                 )
             )
         bsf = []
-        if prev_item and target_fps:
-            fr = _fps_text(target_fps)
+        if prev_item and reference_fps:
+            fr = _fps_text(reference_fps)
             if info["codec"] == "mpeg2video":
                 bsf = ["-bsf:v", f"mpeg2_metadata=frame_rate={fr}"]
             elif info["codec"] == "h264":
@@ -217,7 +217,7 @@ def project_video(
                 n, _, d = fr.partition("/")
                 d = d or "1"
                 bsf = ["-bsf:v", f"hevc_metadata=tick_rate={n}/{d}"]
-        target = Path(f"{out_base}.{container}")
+        reference = Path(f"{out_base}.{container}")
         # Plain copy (-c copy). Only if the source is sped up is it slowed down with -itsscale and, if
         # possible, the frame rate stored in the video stream itself is rewritten too.
         meta = bsf[1] if bsf else None
@@ -226,14 +226,14 @@ def project_video(
             # a slowed-down MPEG-2 without its internal frame rate rewritten would still say 25 fps (and some
             # editors would set it to 25): in that case, re-encoding is better
             attempts.append([])
-        final_fps = target_fps or info["fps"]
+        final_fps = reference_fps or info["fps"]
         if args.project_no_media:
-            return target, final_fps
+            return reference, final_fps
         failure = None
         # With -itsscale, the output frame rate is also set with -r and the frames are passed through
         # unchanged (-fps_mode passthrough): otherwise some containers (AVI, MP4...) keep the old frame rate
         # in the header and the video plays wrong in the editor.
-        speed = ["-r", _fps_text(target_fps), "-fps_mode", "passthrough"] if prev_item and target_fps else []
+        speed = ["-r", _fps_text(reference_fps), "-fps_mode", "passthrough"] if prev_item and reference_fps else []
         # XviD/DivX with "packed B-frames": they are unpacked. This way there are no empty frames (N-VOP) and
         # every editor shows each frame in its place (with packing, some decoders show it one frame late).
         if info["codec"] == "mpeg4":
@@ -257,26 +257,26 @@ def project_video(
                 ]
                 + attempt
                 + speed
-                + [str(target)]
+                + [str(reference)]
             )
             try:
                 ffmpeg_with_progress(
                     cmd, _t("copying the {0} without re-encoding ({1})").format(label, container.upper()), dur
                 )
                 # check that the copy has the right duration (and frame rate)
-                failure = _bad_timestamps(target, dur, final_fps if attempt else None)
+                failure = _bad_timestamps(reference, dur, final_fps if attempt else None)
                 if not failure:
-                    return target, final_fps
+                    return reference, final_fps
                 log.info(_t("  {0}: {1}; retrying another way").format(label, failure))
             except subprocess.CalledProcessError as e:
                 failure = (e.stderr or "").strip().splitlines()[-1:] or [_t("ffmpeg failed")]
                 failure = failure[0]
             try:
-                target.unlink()
+                reference.unlink()
             except OSError:
                 pass
         # It never re-encodes on its own: only if a codec is requested with --project-*-video
-        which = "source" if "source" in label else "target"
+        which = "source" if "source" in label else "reference"
         raise RuntimeError(
             _t("the {0} ({1}) cannot be copied to {2} without re-encoding").format(
                 label, info["codec"], container.upper()
@@ -288,7 +288,7 @@ def project_video(
         )
     vfilter = ["fieldmatch,yadif=deint=interlaced,decimate"] if ivtc else []
     if mode == "prores":
-        target, enc = Path(f"{out_base}.mov"), [
+        reference, enc = Path(f"{out_base}.mov"), [
             "-c:v",
             "prores_ks",
             "-profile:v",
@@ -297,7 +297,7 @@ def project_video(
             "yuv422p10le",
         ]
     elif mode == "dnxhr":
-        target, enc = Path(f"{out_base}.mov"), [
+        reference, enc = Path(f"{out_base}.mov"), [
             "-c:v",
             "dnxhd",
             "-profile:v",
@@ -306,10 +306,10 @@ def project_video(
             "yuv422p",
         ]
     elif mode.startswith("gpu-"):
-        target, enc, gpu_name = Path(f"{out_base}.mp4"), *gpu_encoder(mode[4:], args)
+        reference, enc, gpu_name = Path(f"{out_base}.mp4"), *gpu_encoder(mode[4:], args)
         mode = _t("{0} on the GPU, {1}").format(mode[4:].upper(), gpu_name)
     else:
-        target, enc = Path(f"{out_base}.mp4"), [
+        reference, enc = Path(f"{out_base}.mp4"), [
             "-c:v",
             "libx264",
             "-preset",
@@ -320,7 +320,7 @@ def project_video(
             "yuv420p",
         ]
     if args.project_no_media:
-        return target, (target_fps or info["fps"])
+        return reference, (reference_fps or info["fps"])
     cmd = (
         ["ffmpeg", "-v", "error", "-y"]
         + prev_item
@@ -328,12 +328,12 @@ def project_video(
     )
     if vfilter:
         cmd += ["-vf", ",".join(vfilter)]
-    if target_fps and prev_item and not ivtc:
-        cmd += ["-r", _fps_text(target_fps), "-fps_mode", "passthrough"]
-    elif target_fps and ivtc:
-        cmd += ["-r", _fps_text(target_fps)]
-    ffmpeg_with_progress(cmd + enc + [str(target)], _t("re-encoding the {0} ({1})").format(label, mode), dur)
-    return target, (target_fps or info["fps"])
+    if reference_fps and prev_item and not ivtc:
+        cmd += ["-r", _fps_text(reference_fps), "-fps_mode", "passthrough"]
+    elif reference_fps and ivtc:
+        cmd += ["-r", _fps_text(reference_fps)]
+    ffmpeg_with_progress(cmd + enc + [str(reference)], _t("re-encoding the {0} ({1})").format(label, mode), dur)
+    return reference, (reference_fps or info["fps"])
 
 
 VIDEO_MODES = ["copy", "prores", "dnxhr", "h264", "gpu-h264", "gpu-hevc"]
@@ -428,10 +428,10 @@ def gpu_encoder(codec: str, args: argparse.Namespace):
 
 
 def match_source_layout_filters(args: argparse.Namespace) -> list:
-    """Filters that convert the target audio to the SAME channels and the same ACTUAL layout as the source audio:
-    - mono source audio (1 channel, or 2 identical channels, or a 5.1 with only the centre): the target audio is downmixed to mono and placed in those same channels (in both if it is mono in 2 channels);
-    - stereo source audio (even inside a container with more channels): the target audio as stereo, in its channels;
-    - multichannel source audio: the target audio downmixed to that same channel layout.
+    """Filters that convert the reference audio to the SAME channels and the same ACTUAL layout as the source audio:
+    - mono source audio (1 channel, or 2 identical channels, or a 5.1 with only the centre): the reference audio is downmixed to mono and placed in those same channels (in both if it is mono in 2 channels);
+    - stereo source audio (even inside a container with more channels): the reference audio as stereo, in its channels;
+    - multichannel source audio: the reference audio downmixed to that same channel layout.
     It is the same as what is done when covering the unmatched ranges in the built audio."""
     _, channels, layout = audio_info(args.source, args.source_track)
     mix = analyse_mix(args.source, args.source_track)
@@ -461,16 +461,16 @@ def project_audio(
     if fmt in ("wav", "aiff") and bits == 16:
         filters.append(DITHER_16)
     if fmt == "wav":
-        target = Path(f"{out_base}.wav")
+        reference = Path(f"{out_base}.wav")
         enc = ["-c:a", {16: "pcm_s16le", 24: "pcm_s24le", 32: "pcm_f32le"}[bits], "-rf64", "auto"]
     elif fmt == "aiff":
-        target = Path(f"{out_base}.aif")
+        reference = Path(f"{out_base}.aif")
         enc = ["-c:a", {16: "pcm_s16be", 24: "pcm_s24be", 32: "pcm_f32be"}[bits], "-f", "aiff"]
     else:
-        target = Path(f"{out_base}.m4a")
+        reference = Path(f"{out_base}.m4a")
         enc = ["-c:a", "aac", "-b:a", args.project_bitrate]
     if args.project_no_media:
-        return target
+        return reference
     cmd = (
         [
             "ffmpeg",
@@ -486,10 +486,10 @@ def project_audio(
             ",".join(filters),
         ]
         + enc
-        + [str(target)]
+        + [str(reference)]
     )
     ffmpeg_with_progress(cmd, label, duration(source) * speed)
-    return target
+    return reference
 
 
 # Project formats: (default folder name, file extension, description)
@@ -517,15 +517,15 @@ def _project_job(
     fps: float = None,
 ):
     """A project media file: (parameters that define it, function, args, kwargs, label)."""
-    target = media_base(base, path, args.project_format)
-    if key == "target_video":
-        mode, container = args.project_target_video, args.project_target_container
+    reference = media_base(base, path, args.project_format)
+    if key == "reference_video":
+        mode, container = args.project_reference_video, args.project_reference_container
         return (
             (str(path), ivtc, mode, container, args.project_gpu, args.project_gpu_quality),
             project_video,
-            (path, target, args),
-            dict(ivtc=ivtc, target_fps=None, label=_t("target video"), mode=mode, container_name=container),
-            _t("target video"),
+            (path, reference, args),
+            dict(ivtc=ivtc, reference_fps=None, label=_t("reference video"), mode=mode, container_name=container),
+            _t("reference video"),
         )
     if key == "source_video":
         mode, container = args.project_source_video, args.project_source_container
@@ -541,10 +541,10 @@ def _project_job(
                 args.project_gpu_quality,
             ),
             project_video,
-            (path, target, args),
+            (path, reference, args),
             dict(
                 scale=speed_factor,
-                target_fps=(fps / speed_factor) if abs(speed_factor - 1) > 1e-9 else None,
+                reference_fps=(fps / speed_factor) if abs(speed_factor - 1) > 1e-9 else None,
                 ivtc=ivtc,
                 label=_t("source video"),
                 mode=mode,
@@ -564,7 +564,7 @@ def _project_job(
                 path,
                 args.source_track,
                 speed_factor,
-                target,
+                reference,
                 args,
                 _t("source audio (speed and pitch corrected)")
                 if args.pitch != "keep"
@@ -573,16 +573,16 @@ def _project_job(
             dict(adapt=["volume=-1"]) if sign < 0 else {},  # (its phase inverted: audio/polarity)
             "source_audio",
         )
-    if key == "target_audio":
-        # the target audio, with the same channels and the same layout as the source audio (otherwise they
+    if key == "reference_audio":
+        # the reference audio, with the same channels and the same layout as the source audio (otherwise they
         # cannot be mixed)
         adapt = match_source_layout_filters(args)
         return (
-            (str(path), args.target_track, tuple(adapt)),
+            (str(path), args.reference_track, tuple(adapt)),
             project_audio,
-            (path, args.target_track, 1.0, target, args, _t("target audio")),
+            (path, args.reference_track, 1.0, reference, args, _t("reference audio")),
             dict(adapt=adapt),
-            _t("target audio"),
+            _t("reference audio"),
         )
     raise ValueError(key)
 
@@ -596,29 +596,29 @@ def _project_media(key: str, base: Path, args: argparse.Namespace, **kw):
 def prepare_project_media(
     base: Path,
     source: Video,
-    target: Video,
+    reference: Video,
     args: argparse.Namespace,
     audio_speed: float,
     speed_factor: float,
 ):
     """Many video editing applications do not open MKV. Next to the project, these are prepared:
-    - the target and source video, copied without re-encoding (or re-encoded, if requested); the source already at the target speed if it was sped up (without re-encoding);
-    - the source audio with speed and pitch corrected, and the target audio, in the chosen format."""
+    - the reference and source video, copied without re-encoding (or re-encoded, if requested); the source already at the reference speed if it was sped up (without re-encoding);
+    - the source audio with speed and pitch corrected, and the reference audio, in the chosen format."""
     log.info(
-        _t("  source video: {0} ({1}); target video: {2} ({3}); audio: {4}").format(
+        _t("  source video: {0} ({1}); reference video: {2} ({3}); audio: {4}").format(
             args.project_source_video,
             args.project_source_container,
-            args.project_target_video,
-            args.project_target_container,
+            args.project_reference_video,
+            args.project_reference_container,
             args.project_audio_format,
         )
         + (f" {args.project_bits} bits" if args.project_audio_format != "aac" else f" {args.project_bitrate}")
         + f", {args.project_hz} Hz"
     )
-    target_video_media, target_fps = _project_media(
-        "target_video", base, args, path=target.path, ivtc=getattr(target, "ivtc", False)
+    reference_video_media, reference_fps = _project_media(
+        "reference_video", base, args, path=reference.path, ivtc=getattr(reference, "ivtc", False)
     )
-    target_audio_media = _project_media("target_audio", base, args, path=target.path)
+    reference_audio_media = _project_media("reference_audio", base, args, path=reference.path)
     source_video_media, source_fps = _project_media(
         "source_video",
         base,
@@ -632,11 +632,11 @@ def prepare_project_media(
         "source_audio", base, args, path=source.path, speed_factor=audio_speed
     )
     return dict(
-        target_video=target_video_media,
+        reference_video=reference_video_media,
         source_video=source_video_media,
         source_fps=source_fps,
         source_audio=source_audio_media,
-        target_audio=target_audio_media,
+        reference_audio=reference_audio_media,
     )
 
 

@@ -64,7 +64,7 @@ class WindowOptions:
             for k in o.follow_source_audio():
                 self.render(k)
             self._project_path()
-        if d in ("source_track", "target_track"):  # (each pair of audio tracks has its own analysis)
+        if d in ("source_track", "reference_track"):  # (each pair of audio tracks has its own analysis)
             self.check_analysis()
         if render:
             self.render(d)
@@ -81,11 +81,11 @@ class WindowOptions:
 
     def finished(self, d: str) -> None:
         """A text field left (change): the row drawn again; a new video is read."""
-        if d in ("source", "target"):
+        if d in ("source", "reference"):
             self.render(d)
             self.probe(d)
             self.video_changed(d)
-            if d == "target":
+            if d == "reference":
                 self._project_path()
             return
         if d in ("mkv", "audio", "subs_output", "project"):  # (left empty: the automatic one again)
@@ -174,7 +174,7 @@ class WindowOptions:
             if info and not n:
                 return T("no embedded subtitles that can be synced")
             return T("{0} embedded · chosen in each output", n) if n else T("embedded ones · chosen in each output")
-        return T("already synced with the target")
+        return T("already synced with the reference")
 
     def _project_path(self) -> None:
         """The files and folders of the outputs still automatic: shown with the current ones."""
@@ -272,7 +272,7 @@ class WindowOptions:
         for k in self.opts.video_changed(side):
             self.render(k)
             self.toast(T("{0}: back to the default value", T(LABELS.get(k, k))))
-        if side == "target":  # (the outputs go next to the new film, not where the previous one's went)
+        if side == "reference":  # (the outputs go next to the new film, not where the previous one's went)
             for k in self.opts.forget_output_names():
                 self.render(k)
             self._project_path()
@@ -286,9 +286,9 @@ class WindowOptions:
         if d == "audio":
             kind = "save:" + AUDIO_EXT.get(V.get("codec"), ".wav")
         cur = V[d] if isinstance(V[d], str) else (V[d].get("val") if isinstance(V[d], dict) else "") or ""
-        initial = cur or V.get("target") or V.get("source") or ""
-        if kind.startswith("save") and not cur and V.get("target"):
-            t = V["target"]
+        initial = cur or V.get("reference") or V.get("source") or ""
+        if kind.startswith("save") and not cur and V.get("reference"):
+            t = V["reference"]
             initial = t[: t.rfind(".")] if "." in file_name(t) else t
             initial += ".synced" + kind.split(":")[1]
         from ..data import SUBTITLE_PATTERNS, VIDEO_PATTERNS
@@ -314,10 +314,10 @@ class WindowOptions:
         else:
             o.set_value(d, path)
         self.render(d)
-        if d in ("source", "target"):
+        if d in ("source", "reference"):
             self.probe(d)
             self.video_changed(d)
-        if d == "target":
+        if d == "reference":
             self._project_path()
         if d == "analysis":
             V["analysis"]["on"] = True

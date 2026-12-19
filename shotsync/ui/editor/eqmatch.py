@@ -1,5 +1,5 @@
-"""The EQ Match window of the editor (as iZotope RX's EQ Match): the equalization of the target audio ranges
-selected on the timeline. Its reference is the automatic one (the source audio around each range, audio/eq) or
+"""The EQ Match window of the editor (as iZotope RX's EQ Match): the equalization of the reference audio ranges
+selected on the timeline. Its profile is the automatic one (the source audio around each range, audio/eq) or
 one learnt from a selection (Learn); with an amount and a smoothing. It is heard while it is changed (the editor
 plays it, and the box compares with and without it) and kept only with Apply."""
 
@@ -37,7 +37,7 @@ def _level(x):
 
 
 class Spectrum(QWidget):
-    """The reference (amber) and the selected ranges (blue), and the curve of the EQ (white, ±12 dB)."""
+    """The profile (amber) and the selected ranges (blue), and the curve of the EQ (white, ±12 dB)."""
 
     def __init__(self):
         super().__init__()
@@ -102,8 +102,8 @@ class EQMatchDialog(QDialog):
         self.setModal(False)
         self.resize(780, 470)
         self.mode = "auto" if editor.analysis.get("eq") else "learn"
-        self.spectra = {}  # (a, b) of a target range -> its spectrum (None while it is measured)
-        self.clips = []  # the target audio clips it works on (selected when it was opened)
+        self.spectra = {}  # (a, b) of a reference range -> its spectrum (None while it is measured)
+        self.clips = []  # the reference audio clips it works on (selected when it was opened)
         self.prev_tool = None  # the tool there was when it was opened
         self.learnt_what = ""
         self._measured.connect(self.refresh, Qt.QueuedConnection)
@@ -119,19 +119,19 @@ class EQMatchDialog(QDialog):
         self.spectrum = Spectrum()
         lay.addWidget(self.spectrum, 1)
         leg = QHBoxLayout()
-        for col, txt in ((REF, T("Reference")), (TGT, T("Selected ranges")), (CURVE, T("EQ curve"))):
+        for col, txt in ((REF, T("Profile")), (TGT, T("Selected ranges")), (CURVE, T("EQ curve"))):
             d = QLabel(f"<span style='color:{col}'>●</span> {txt}")
             d.setStyleSheet("font-size:12px; color:#c9ced6;")
             leg.addWidget(d)
         leg.addStretch(1)
         lay.addLayout(leg)
         r1 = QHBoxLayout()
-        r1.addWidget(QLabel(T("Reference:")))
+        r1.addWidget(QLabel(T("Profile:")))
         self.modes = Segmented([("auto", T("Automatic (the source audio around)")), ("learn", T("Learnt"))], self.mode)
         self.modes.chosen.connect(self._mode)
         r1.addWidget(self.modes)
         self.learn_btn = QPushButton(T("Learn from the selection"))
-        self.learn_btn.setToolTip(T("The spectrum of the selected source clip or target audio range becomes the reference"))
+        self.learn_btn.setToolTip(T("The spectrum of the selected source clip or reference audio range becomes the profile"))
         self.learn_btn.clicked.connect(self.learn)
         r1.addWidget(self.learn_btn)
         self.learnt = QLabel()
@@ -184,12 +184,12 @@ class EQMatchDialog(QDialog):
 
     @staticmethod
     def selected_clips(m) -> list:
-        """The target audio clips selected on the timeline."""
+        """The reference audio clips selected on the timeline."""
         items = m.sel_list() if len(m.sel_list()) > 1 else ([m.sel] if m.sel else [])
         return [q for q in items if q.kind == "gap" and q.track == "audio" and not q.blank and m.valid(q)]
 
     def start(self) -> None:
-        """Opened: it keeps the target audio clips selected now (to change them: close it, select others, open it
+        """Opened: it keeps the reference audio clips selected now (to change them: close it, select others, open it
         again) and the Range tool is chosen, to mark the fragment to learn from; the tool there was comes back
         when it is closed."""
         tl = self.ed.timeline
@@ -199,7 +199,7 @@ class EQMatchDialog(QDialog):
         tl.set_tool("range")
 
     def ranges(self) -> list:
-        """The target audio clips the window works on (the ones selected when it was opened that still exist)."""
+        """The reference audio clips the window works on (the ones selected when it was opened that still exist)."""
         m = self.ed.model
         return [q for q in self.clips if m.valid(q)]
 
@@ -210,12 +210,12 @@ class EQMatchDialog(QDialog):
             return
         for k in todo:
             self.spectra[k] = None
-        track = int(self.ed.analysis.get("options", {}).get("target_track") or 0)
+        track = int(self.ed.analysis.get("options", {}).get("reference_track") or 0)
 
         def run():
             for a, b in todo:
                 try:
-                    self.spectra[(a, b)] = eq.measure_range(self.ed.target, track, a, b - a)
+                    self.spectra[(a, b)] = eq.measure_range(self.ed.reference, track, a, b - a)
                 except Exception:  # noqa: BLE001 (shown as not measured)
                     self.spectra[(a, b)] = None
                 self._measured.emit()
@@ -230,14 +230,14 @@ class EQMatchDialog(QDialog):
         return float(a.get("audio_speed") or a.get("speed") or 1.0)
 
     def _profiles(self):
-        """The spectra of the two whole tracks kept by the analysis (in the target's work folder), or None."""
+        """The spectra of the two whole tracks kept by the analysis (in the reference's work folder), or None."""
         opts = self.ed.analysis.get("options", {})
-        ps = eq.load_profile(self.ed.source, int(opts.get("source_track") or 0), self._speed(), self.ed.target)
-        pt = eq.load_profile(self.ed.target, int(opts.get("target_track") or 0), 1.0, self.ed.target)
+        ps = eq.load_profile(self.ed.source, int(opts.get("source_track") or 0), self._speed(), self.ed.reference)
+        pt = eq.load_profile(self.ed.reference, int(opts.get("reference_track") or 0), 1.0, self.ed.reference)
         return (ps, pt) if ps is not None and pt is not None else None
 
     def _sides(self, g):
-        r = next((x for x in self.ed.model.target_ranges() if abs(x[0] - g.a) < 1e-6 and abs(x[1] - g.b) < 1e-6), None)
+        r = next((x for x in self.ed.model.reference_ranges() if abs(x[0] - g.a) < 1e-6 and abs(x[1] - g.b) < 1e-6), None)
         left, right, edge = (r[2], r[3], r[5]) if r else (None, None, False)
         return (left[:3] if left else None), (right[:3] if right else None), edge
 
@@ -305,9 +305,9 @@ class EQMatchDialog(QDialog):
         ranges = self.ranges()
         self._measure(ranges)
         n = len(ranges)
-        self.what.setText(T("Select on the timeline one or more ranges with the target audio.") if not n else
-                          T("1 range with the target audio selected") if n == 1 else
-                          T("{0} ranges with the target audio selected", n))  # fmt: skip
+        self.what.setText(T("Select on the timeline one or more ranges with the reference audio.") if not n else
+                          T("1 range with the reference audio selected") if n == 1 else
+                          T("{0} ranges with the reference audio selected", n))  # fmt: skip
         self.amount_lab.setText(f"{self.amount.value()} %")
         self.smooth_lab.setText(T(eq.SMOOTHINGS[self.smooth.value()][1]))
         self.smooth.setEnabled(self.mode == "learn")
@@ -345,7 +345,7 @@ class EQMatchDialog(QDialog):
         self.apply_btn.setEnabled(bool(ranges) and entries is not None)
         src = self._learn_source()
         self.learn_btn.setToolTip(T("Learn from: {0}", src[0]) if src else
-                                  T("Select a fragment with the Range tool (R), a source clip or a range with the target audio"))  # fmt: skip
+                                  T("Select a fragment with the Range tool (R), a source clip or a range with the reference audio"))  # fmt: skip
         self._preview(ranges, entries)
 
     def _preview(self, ranges, entries) -> None:
@@ -370,14 +370,14 @@ class EQMatchDialog(QDialog):
 
     def _learn_source(self):
         """What Learn learns from: the fragment of the Range tool or, if there is none, the selected source clip or
-        target audio range. (text, [(kind, start, end, A)]) or None; kind "source" (plays at offset A) or
-        "target"."""
+        reference audio range. (text, [(kind, start, end, A)]) or None; kind "source" (plays at offset A) or
+        "reference"."""
         m, tl = self.ed.model, self.ed.timeline
         fps = m.fps
         if tl.range_sel:
             row, a, b = tl.range_sel
-            if row == "target":
-                return f"{T('Range')} A2 · {tc(a, fps)} – {tc(b, fps)}", [("target", a, b, 0.0)]
+            if row == "reference":
+                return f"{T('Range')} A2 · {tc(a, fps)} – {tc(b, fps)}", [("reference", a, b, 0.0)]
             parts = []
             for c0, c1, _mm, A in m.d["audio"]:
                 lo, hi = max(a, c0), min(b, c1)
@@ -386,7 +386,7 @@ class EQMatchDialog(QDialog):
             for p0, p1, blank in m.d["a1gaps"]:
                 lo, hi = max(a, p0), min(b, p1)
                 if not blank and hi - lo > 0.05:
-                    parts.append(("target", lo, hi, 0.0))
+                    parts.append(("reference", lo, hi, 0.0))
             return (f"{T('Range')} A1 · {tc(a, fps)} – {tc(b, fps)}", parts) if parts else None
         s = m.sel
         if s and s.kind == "clip":
@@ -394,16 +394,16 @@ class EQMatchDialog(QDialog):
             a, b, A = G["frags"][0]["start"], G["frags"][-1]["end"], G["frags"][0]["A"]
             return f"{T('Clip')} {m.group_index(s.obj) + 1} · {tc(a, fps)} – {tc(b, fps)}", [("source", a, b, A)]
         if s and s.kind == "gap" and s.track == "audio" and not s.blank:
-            return f"{T('Target audio')} · {tc(s.a, fps)} – {tc(s.b, fps)}", [("target", s.a, s.b, 0.0)]
+            return f"{T('Reference audio')} · {tc(s.a, fps)} – {tc(s.b, fps)}", [("reference", s.a, s.b, 0.0)]
         return None
 
     def learn(self) -> None:
         """Learn: the spectrum of the fragment of the Range tool (A1 as it sounds, with the pitch correction
-        chosen, or A2), or of the selected source clip or target audio range, becomes the reference."""
+        chosen, or A2), or of the selected source clip or reference audio range, becomes the profile."""
         ed = self.ed
         src = self._learn_source()
         if src is None:
-            ed._message(T("Select a fragment with the Range tool (R), a source clip or a range with the target audio."))
+            ed._message(T("Select a fragment with the Range tool (R), a source clip or a range with the reference audio."))
             return
         what, parts = src
         opts = ed.analysis.get("options", {})
@@ -416,7 +416,7 @@ class EQMatchDialog(QDialog):
                     x = eq.measure_range(ed.source, int(opts.get("source_track") or 0), (a - A) / speed, b - a, speed,
                                          ed.keep_pitch)  # fmt: skip
                 else:
-                    x = eq.measure_range(ed.target, int(opts.get("target_track") or 0), a, b - a)
+                    x = eq.measure_range(ed.reference, int(opts.get("reference_track") or 0), a, b - a)
                 if x is not None:
                     spectra.append(10 ** (np.asarray(x) / 10) * (b - a))
                     weights.append(b - a)

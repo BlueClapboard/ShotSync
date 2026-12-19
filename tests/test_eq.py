@@ -1,4 +1,4 @@
-"""The equalization of the target audio (audio/eq): the curve, the pitch, the editor and the same filter in the
+"""The equalization of the reference audio (audio/eq): the curve, the pitch, the editor and the same filter in the
 export and the preview."""
 
 import shutil
@@ -21,7 +21,7 @@ def pink(tilt_db_per_octave=0.0, level=-20.0):
 
 
 def test_curve_matches_a_tilt_and_keeps_the_loudness():
-    ref, dst = pink(0), pink(-2)  # the target 2 dB per octave duller
+    ref, dst = pink(0), pink(-2)  # the reference 2 dB per octave duller
     c = eq.curve(ref, dst)
     mid = (eq.BANDS > 200) & (eq.BANDS < 8000)
     slope = np.polyfit(np.log2(eq.BANDS[mid]), c[mid], 1)[0]
@@ -55,7 +55,7 @@ def test_the_pitch_correction_moves_the_source_spectrum():
 
 
 def test_range_curve_manual_off_and_auto():
-    ref = {"source": pink(0).tolist(), "target": pink(-2).tolist()}
+    ref = {"source": pink(0).tolist(), "reference": pink(-2).tolist()}
     auto = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False)
     assert auto is not None and auto[-20] > auto[20]
     assert eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False, auto=False) is None
@@ -66,15 +66,15 @@ def test_range_curve_manual_off_and_auto():
 
 
 def test_local_correction_listens_to_the_source_around():
-    ref = {"source": pink(0).tolist(), "target": pink(0).tolist()}  # overall: nothing to correct
+    ref = {"source": pink(0).tolist(), "reference": pink(0).tolist()}  # overall: nothing to correct
     frames = 60
     sf = np.tile(pink(0), (frames, 1)).astype(np.float32)
     df = np.tile(pink(0), (frames, 1)).astype(np.float32)
-    df[20:40] = pink(-2)  # around the range the target audio is duller than the source
+    df[20:40] = pink(-2)  # around the range the reference audio is duller than the source
     c = eq.range_curve(30, 32, (20, 30, 0.0), (32, 40, 0.0), False, ref, (sf, df), 1.0, False)
     assert c[-20] > c[20] and np.ptp(c) <= 2 * eq.LOCAL_MAX + 0.1  # (at most ±4 dB per band over the overall one)
     edge = eq.range_curve(30, 32, (20, 30, 0.0), (32, 40, 0.0), True, ref, (sf, df), 1.0, False)
-    assert np.allclose(edge, 0, atol=0.01)  # at the start or the end of the film: only the overall reference
+    assert np.allclose(edge, 0, atol=0.01)  # at the start or the end of the film: only the overall baseline
 
 
 def test_apply_by_pieces_is_the_whole_range():
@@ -121,7 +121,7 @@ def test_the_preview_filter_is_the_export_filter(tmp_path):
 
 
 def test_spectrum_of_a_filtered_noise():
-    """The measured spectra and the curve find a filter put on the target audio."""
+    """The measured spectra and the curve find a filter put on the reference audio."""
     from scipy.signal import butter, sosfilt
 
     rng = np.random.default_rng(5)
@@ -134,7 +134,7 @@ def test_spectrum_of_a_filtered_noise():
 
 
 def test_one_reading_also_gives_the_spectrum_audio(tmp_path):
-    from shotsync.audio import target_level as TL
+    from shotsync.audio import reference_level as TL
     from shotsync.audio.extraction import extract_audio, extract_measure_and_loudness
 
     if not shutil.which("ffmpeg"):
@@ -171,7 +171,7 @@ def test_editor_sets_and_keeps_the_equalization():
 def test_saved_equalization(tmp_path):
     from shotsync.ui.editing import apply_edits
 
-    d = {"source": {"path": "", "fps": FPS, "frames": 100}, "target": {"fps": FPS, "frames": 100}, "segments": [],
+    d = {"source": {"path": "", "fps": FPS, "frames": 100}, "reference": {"fps": FPS, "frames": 100}, "segments": [],
          "audio": [], "ratio": 1.0}
     try:
         out = apply_edits(d, [], [], gap_eq=[{"t": 5.0, "a": 4, "b": 6, "curve": [0.123] * N, "amount": 0.5},
@@ -185,7 +185,7 @@ def test_saved_equalization(tmp_path):
 def test_eq_match_amount_and_smoothing():
     """EQ Match: the automatic curve by an amount (even with the automatic one off), and the smoothing (1/3 octave
     is the usual one)."""
-    ref = {"source": pink(0).tolist(), "target": pink(-1).tolist()}
+    ref = {"source": pink(0).tolist(), "reference": pink(-1).tolist()}
     full = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False)
     half = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False, {"amount": 0.5})
     assert np.allclose(half, np.round(full * 0.5, 2))
@@ -197,18 +197,18 @@ def test_eq_match_amount_and_smoothing():
     assert np.ptp(eq.curve(bumpy, pink(0), smoothing=1)) > np.ptp(eq.curve(bumpy, pink(0), smoothing=13))
     from shotsync.ui.editing import apply_edits
 
-    d = {"source": {"path": "", "fps": FPS, "frames": 100}, "target": {"fps": FPS, "frames": 100}, "segments": [],
+    d = {"source": {"path": "", "fps": FPS, "frames": 100}, "reference": {"fps": FPS, "frames": 100}, "segments": [],
          "audio": [], "ratio": 1.0}  # fmt: skip
     out = apply_edits(d, [], [], gap_eq=[{"t": 3.0, "amount": 0.4}])
     assert out["gap_eq"] == [{"t": 3.0, "amount": 0.4}]
 
 
 def test_the_profiles_are_found_outside_the_analysis(tmp_path):
-    """The editor and the preview (no analysis running) find the spectra kept in the target's work folder."""
+    """The editor and the preview (no analysis running) find the spectra kept in the reference's work folder."""
     from shotsync import state
     from shotsync.video.reader import cache_write, track_suffix
 
-    src, tgt = tmp_path / "source.mkv", tmp_path / "target.mkv"
+    src, tgt = tmp_path / "source.mkv", tmp_path / "reference.mkv"
     src.write_bytes(b"x")
     tgt.write_bytes(b"x")
     import os
@@ -218,10 +218,10 @@ def test_the_profiles_are_found_outside_the_analysis(tmp_path):
     s = np.zeros((5, N), np.float16)
     np.savez(cache_write(src, track_suffix(".spectrum.npz", 0), tgt), s=s, track=0, speed=1.04, sr=eq.SR,
              version=eq.PROFILE_VERSION)  # fmt: skip
-    before = state.run.target
-    state.run.target = None
+    before = state.run.reference
+    state.run.reference = None
     try:
         assert eq.load_profile(src, 0, 1.04) is None  # (as before: not found)
         assert eq.load_profile(src, 0, 1.04, tgt).shape == (5, N)
     finally:
-        state.run.target = before
+        state.run.reference = before

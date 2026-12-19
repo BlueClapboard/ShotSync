@@ -1,4 +1,4 @@
-"""Final MKV with mkvmerge: the target plus the synced audio and subtitles."""
+"""Final MKV with mkvmerge: the reference plus the synced audio and subtitles."""
 
 from __future__ import annotations
 
@@ -31,12 +31,12 @@ def find_mkvmerge():
     return None
 
 
-TARGET_KINDS = {"video": "v", "audio": "a", "subtitles": "s"}  # mkvmerge type -> letter of the track id
+REFERENCE_KINDS = {"video": "v", "audio": "a", "subtitles": "s"}  # mkvmerge type -> letter of the track id
 
 
 def parse_tracks(text) -> list:
     """--mkv-tracks: the tracks of the MKV in order, [{id, on, name, lang, default, forced}] (only id is
-    required). ids: tv<n>, ta<n>, ts<n> = video/audio/subtitle track n of the target (counted by kind); sync =
+    required). ids: tv<n>, ta<n>, ts<n> = video/audio/subtitle track n of the reference (counted by kind); sync =
     the synced audio; s<n>, f<n>, t<n> = the synced subtitles (as --mkv-subs)."""
     if not text:
         return []
@@ -68,31 +68,31 @@ def _flags(spec: dict, n: int, name=None, language=None, default=None, forced=No
     return out
 
 
-def mkv_command(mkvmerge, out: Path, target_path, target_tracks: list, audio, pa: dict, subs, layout: list) -> list:
-    """The mkvmerge command. By default: target video, synced audio, synced subtitles, target audio, target
-    subtitles, the rest of the target (its chapters, fonts and tags always stay). The layout (--mkv-tracks)
+def mkv_command(mkvmerge, out: Path, reference_path, reference_tracks: list, audio, pa: dict, subs, layout: list) -> list:
+    """The mkvmerge command. By default: reference video, synced audio, synced subtitles, reference audio, reference
+    subtitles, the rest of the reference (its chapters, fonts and tags always stay). The layout (--mkv-tracks)
     changes the order, leaves tracks out and sets their name, language and flags; a track it does not name
     keeps its default place and values."""
     spec = {x["id"]: x for x in layout}
-    count, tid = {}, {}  # target tracks: their id in the layout -> mkvmerge track id
-    for t in target_tracks:
-        k = TARGET_KINDS.get(t.get("type"))
+    count, tid = {}, {}  # reference tracks: their id in the layout -> mkvmerge track id
+    for t in reference_tracks:
+        k = REFERENCE_KINDS.get(t.get("type"))
         if k:
             tid[t["id"]] = f"t{k}{count.get(k, 0)}"
             count[k] = count.get(k, 0) + 1
-    kept = {t["id"] for t in target_tracks if spec.get(tid.get(t["id"]), {}).get("on", True)}
+    kept = {t["id"] for t in reference_tracks if spec.get(tid.get(t["id"]), {}).get("on", True)}
 
     cmd = [mkvmerge, "-o", str(out)]
-    # 1) The target: the tracks left out, and the flags of the ones kept (its audio stops being default).
+    # 1) The reference: the tracks left out, and the flags of the ones kept (its audio stops being default).
     for kind, option in (("video", "--video-tracks"), ("audio", "--audio-tracks"), ("subtitles", "--subtitle-tracks")):
-        ids = [t["id"] for t in target_tracks if t.get("type") == kind]
+        ids = [t["id"] for t in reference_tracks if t.get("type") == kind]
         if ids and any(i not in kept for i in ids):
             keep = [str(i) for i in ids if i in kept]
             cmd += [option, ",".join(keep)] if keep else ["--no-" + ("subtitles" if kind == "subtitles" else kind)]
-    for t in target_tracks:
+    for t in reference_tracks:
         if t["id"] in kept and t["id"] in tid:
             cmd += _flags(spec.get(tid[t["id"]], {}), t["id"], default=False if t.get("type") == "audio" else None)
-    cmd.append(str(target_path))
+    cmd.append(str(reference_path))
     # 2) The synchronised audio (default track unless the layout says otherwise).
     cmd += _flags(spec.get("sync", {}), 0, pa["title"] or "Synced source", pa["language"], True)
     cmd.append(str(audio))
@@ -103,8 +103,8 @@ def mkv_command(mkvmerge, out: Path, target_path, target_tracks: list, audio, pa
             cmd += ["--sub-charset", "0:UTF-8"]
         cmd += _flags(spec.get(p.get("id"), {}), 0, p["title"] or None, p["language"], p["default"], p["forced"])
         cmd.append(str(f))
-    # 4) Track order. File 0 = target, 1 = audio, 2.. = subtitles.
-    place = {tid[t["id"]]: f"0:{t['id']}" for t in target_tracks if t["id"] in kept and t["id"] in tid}
+    # 4) Track order. File 0 = reference, 1 = audio, 2.. = subtitles.
+    place = {tid[t["id"]]: f"0:{t['id']}" for t in reference_tracks if t["id"] in kept and t["id"] in tid}
     place["sync"] = "1:0"
     for k, (_f, p) in enumerate(subs):
         place[p.get("id") or f"sub{k}"] = f"{k + 2}:0"
@@ -112,12 +112,12 @@ def mkv_command(mkvmerge, out: Path, target_path, target_tracks: list, audio, pa
     default += [i for i in place if i.startswith("ta")] + [i for i in place if i.startswith("ts")]
     chosen = [x["id"] for x in layout if x["id"] in place]
     order = [place[i] for i in chosen] + [place[i] for i in default if i not in chosen]
-    order += [f"0:{t['id']}" for t in target_tracks if t["id"] not in tid]  # (other kinds: always at the end)
+    order += [f"0:{t['id']}" for t in reference_tracks if t["id"] not in tid]  # (other kinds: always at the end)
     return cmd + ["--track-order", ",".join(order)]
 
 
-def create_mkv(out: Path, target: Video, audio: Path, args: argparse.Namespace, subs) -> None:
-    """Final MKV with mkvmerge: everything from the target (video, audio, subtitles, chapters, fonts, tags)
+def create_mkv(out: Path, reference: Video, audio: Path, args: argparse.Namespace, subs) -> None:
+    """Final MKV with mkvmerge: everything from the reference (video, audio, subtitles, chapters, fonts, tags)
     + the synchronised audio + the synchronised subtitles, with language, title and forced flag copied
     from the source."""
     mkvmerge = find_mkvmerge()
@@ -128,14 +128,14 @@ def create_mkv(out: Path, target: Video, audio: Path, args: argparse.Namespace, 
             )
         )
     info = json.loads(
-        subprocess.run([mkvmerge, "-J", str(target.path)], capture_output=True, text=True, check=True).stdout
+        subprocess.run([mkvmerge, "-J", str(reference.path)], capture_output=True, text=True, check=True).stdout
     )
     pa = dict(list_tracks(args.source, "a")[args.source_track])
     if args.audio_language:
         pa["language"] = args.audio_language
 
     layout = parse_tracks(getattr(args, "mkv_tracks", None))
-    cmd = mkv_command(mkvmerge, out, target.path, info.get("tracks", []), audio, pa, subs, layout)
+    cmd = mkv_command(mkvmerge, out, reference.path, info.get("tracks", []), audio, pa, subs, layout)
     log.info("  " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
     # --gui-mode: mkvmerge reports progress with lines like "#GUI#progress 45%"
     import time

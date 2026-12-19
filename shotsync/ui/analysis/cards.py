@@ -41,7 +41,7 @@ class VideoCard(QFrame):
         body = QVBoxLayout()
         body.setSpacing(6)
         lay.addLayout(body, 1)
-        tag = QLabel(T("SOURCE" if side == "source" else "TARGET"))
+        tag = QLabel(T("SOURCE" if side == "source" else "REFERENCE"))
         tag.setObjectName("tag")
         tag.setProperty("side", side)
         body.addWidget(tag)
@@ -52,7 +52,7 @@ class VideoCard(QFrame):
         self.info.setWordWrap(False)
         self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         body.addWidget(self.info)
-        for label, d in (("Audio", side + "_track"), ("Subtitles", "sub" if side == "source" else "target_sub")):
+        for label, d in (("Audio", side + "_track"), ("Subtitles", "sub" if side == "source" else "reference_sub")):
             line = QHBoxLayout()
             line.setSpacing(8)
             name = QLabel(T(label))

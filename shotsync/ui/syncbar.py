@@ -26,9 +26,9 @@ from .i18n import T
 from .syncmodel import SyncModel
 from .widgets import Overlay, Segmented
 
-COLORS = {"ok": theme.OK, "image": theme.IMAGE, "unverified": theme.UNVERIFIED, "targetaudio": theme.TARGET_AUDIO,
+COLORS = {"ok": theme.OK, "image": theme.IMAGE, "unverified": theme.UNVERIFIED, "referenceaudio": theme.REFERENCE_AUDIO,
           "srcaudio": theme.SOURCE_AUDIO, "diff": theme.DIFF, "seg-a": "#5d6fa8", "seg-b": "#4a5a8c"}  # fmt: skip
-ON_TOP = ("diff", "targetaudio")  # (drawn over the others)
+ON_TOP = ("diff", "referenceaudio")  # (drawn over the others)
 CHIP = {"diff": "#d9bf5f", "unverified": "#e58b8b", "image": "#8fbfa3", "audible": "#f0a35a", "ok": "#7fc79c", "found": "#7fc79c"}  # (found: the green of the synced audio)
 LANE_H, LANE_GAP, LABEL_W = 28, 6, 74  # (the label column: 64 px + 10 px of gap)
 TOP, AXIS_H = 19, 16
@@ -381,7 +381,7 @@ class SyncPanel(QFrame):
             it = self.legend.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        sync = [("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("targetaudio", "Target audio"),
+        sync = [("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("referenceaudio", "Reference audio"),
                 ("unverified", "Unconfirmed source audio"), ("diff", "Edit difference")]  # fmt: skip
         items = {"sync": sync, "overlay": sync + [("box", "Segment")], "segments": [("seg", "Segment (number)"), ("gap", "No segment")]}
         for sw, text in items[key]:
@@ -539,12 +539,12 @@ class FrameBox(QLabel):
 
 
 class FramesDialog(Overlay):
-    """"See" (.frames-window): the target frame and the source frame the analysis pairs with it, in two boxes
+    """"See" (.frames-window): the reference frame and the source frame the analysis pairs with it, in two boxes
     of the same size side by side, source on the left, and a line for the note."""
 
     _ready = Signal(object)
 
-    def __init__(self, parent, t: float, source: str, target: str, analysis: str, model: SyncModel):
+    def __init__(self, parent, t: float, source: str, reference: str, analysis: str, model: SyncModel):
         super().__init__(parent, T("Frames at {0}", model.tc(t)), 1360)
         self.m = model
         body = QVBoxLayout()
@@ -552,7 +552,7 @@ class FramesDialog(Overlay):
         row = QHBoxLayout()
         row.setSpacing(14)
         self.boxes = {}
-        for side, label in (("source", T("SOURCE")), ("target", T("TARGET"))):
+        for side, label in (("source", T("SOURCE")), ("reference", T("REFERENCE"))):
             col = QVBoxLayout()
             col.setSpacing(6)
             pic = FrameBox(T("Loading…"))
@@ -577,7 +577,7 @@ class FramesDialog(Overlay):
             from .data import compare_frames
 
             try:
-                r = compare_frames(source, target, t, analysis)
+                r = compare_frames(source, reference, t, analysis)
             except Exception as e:  # noqa: BLE001 (shown in the window)
                 r = {"error": str(e)}
             self._ready.emit(r)
@@ -609,6 +609,6 @@ class FramesDialog(Overlay):
             cap.setText(f"<b style='color:{theme.TEXT}'>{label}</b>" + (f" · {when}" if when else ""))
 
         put("source", j.get("source"), tc(j["source_t"], self.m.source_fps) if j.get("source") else "", T("no source frame"))
-        put("target", j.get("target"), self.m.tc(j["t"]), T("the target frame could not be read"))
+        put("reference", j.get("reference"), self.m.tc(j["t"]), T("the reference frame could not be read"))
         if j.get("source") and not j.get("inside"):
-            self.note.setText(T("This part of the target is not synced with the source. The source picture is only a guide."))
+            self.note.setText(T("This part of the reference is not synced with the source. The source picture is only a guide."))

@@ -17,18 +17,18 @@ SRC_INFO = {"sub_tracks": [{"n": 2, "language": "spa", "title": "Forzados", "for
                            {"n": 4, "language": "eng", "title": "", "forced": False, "codec": "ass", "text": True}]}  # fmt: skip
 CASES = [
     {},
-    {"V": {"source": r"D:\v\a b.mkv", "target": r"D:\v\b.mkv"}},
-    {"V": {"source": r"D:\v\a.mkv", "target": r"D:\v\b.mkv", "mkv": {"on": True, "val": ""}, "audio": {"on": True, "val": r"D:\o\x.wav"},
+    {"V": {"source": r"D:\v\a b.mkv", "reference": r"D:\v\b.mkv"}},
+    {"V": {"source": r"D:\v\a.mkv", "reference": r"D:\v\b.mkv", "mkv": {"on": True, "val": ""}, "audio": {"on": True, "val": r"D:\o\x.wav"},
            "codec": "flac", "bits": "24", "speed": "1.04", "waveform_sync": False}, "has_analysis": True},
-    {"V": {"source": "/a.mkv", "target": "/b.mkv", "project": {"on": True, "val": "/b/FCP7XML/"}, "project_format": "fcpxml",
+    {"V": {"source": "/a.mkv", "reference": "/b.mkv", "project": {"on": True, "val": "/b/FCP7XML/"}, "project_format": "fcpxml",
            "project_source_video": "gpu-h264", "project_audio_format": "aac", "csv": {"on": True, "val": ""}}},
-    {"V": {"source": "/a.mkv", "target": "/b.mkv", "subs_output": {"on": True, "val": ""}, "mkv": {"on": True, "val": "/o.mkv"},
-           "sub": ["/s/one.srt:spa", "/s/two.srt:eng:forced"], "target_sub": ["/t/x.srt"],
+    {"V": {"source": "/a.mkv", "reference": "/b.mkv", "subs_output": {"on": True, "val": ""}, "mkv": {"on": True, "val": "/o.mkv"},
+           "sub": ["/s/one.srt:spa", "/s/two.srt:eng:forced"], "reference_sub": ["/t/x.srt"],
            "subs_off": {"mkv": ["s:2", "f:/s/two.srt"], "srt": []}, "codec_mkv": "ac3", "bitrate_mkv": {"on": True, "val": "640k"}},
-     "info": {"source": SRC_INFO, "target": None}},
-    {"V": {"source": "/a.mkv", "target": "", "speed": "", "csv": {"on": True, "val": " "}, "snapshots": {"on": True, "val": ""}, "analysis": {"on": True, "val": "/x.json"}},
+     "info": {"source": SRC_INFO, "reference": None}},
+    {"V": {"source": "/a.mkv", "reference": "", "speed": "", "csv": {"on": True, "val": " "}, "snapshots": {"on": True, "val": ""}, "analysis": {"on": True, "val": "/x.json"}},
      "has_analysis": True},
-    {"V": {"source": "C:\\\\x\\\\", "target": "C:\\\\y z\\\\", "priority": "low", "hw_decode": "off", "silent_gaps": True,
+    {"V": {"source": "C:\\\\x\\\\", "reference": "C:\\\\y z\\\\", "priority": "low", "hw_decode": "off", "silent_gaps": True,
            "audio": {"on": True, "val": ""}, "codec": "opus"}},
 ]  # fmt: skip
 
@@ -41,7 +41,7 @@ def options():
 def run_py(options, case):
     o = Options(options)
     o.V.update(json.loads(json.dumps(case.get("V", {}))))
-    o.info = case.get("info") or {"source": None, "target": None}
+    o.info = case.get("info") or {"source": None, "reference": None}
     o.has_analysis = bool(case.get("has_analysis"))
     a, e = o.build("analyse"), o.build("export")
     return {"analyse": {"args": a[0], "errors": a[1]}, "export": {"args": e[0], "errors": e[1]},
@@ -60,9 +60,9 @@ def test_same_as_the_page():
             assert py[k] == js[i][k], f"case {i}, {k}"
 
 
-def test_project_folder_follows_the_target(options):
+def test_project_folder_follows_the_reference(options):
     o = Options(options)
-    o.V["target"] = r"D:\films\b.mkv"
+    o.V["reference"] = r"D:\films\b.mkv"
     o.V["project_format"] = "otio"
     assert o.update_project_path() and o.V["project"]["val"] == "D:\\films\\OTIO\\"
     o.V["project_format"] = "aaf"
@@ -73,7 +73,7 @@ def test_project_folder_follows_the_target(options):
 
 def test_output_names_follow_the_videos():
     o = Options(program_options())
-    o.V["target"] = "D:\\films\\Film.mkv"
+    o.V["reference"] = "D:\\films\\Film.mkv"
     o.update_auto_names()
     assert o.V["mkv"]["val"] == "D:\\films\\Film.synced.mkv"
     assert o.V["audio"]["val"] == "D:\\films\\Film.synced.audio.und.wav"
@@ -85,7 +85,7 @@ def test_output_names_follow_the_videos():
     o.V["codec"] = "ac3"
     o.update_auto_names()
     assert o.V["mkv"]["val"] == "E:\\mine.mkv" and o.V["audio"]["val"].endswith(".spa.ac3")
-    o.V["target"] = "D:\\other\\Two.mkv"  # (a new target: all back to the automatic ones)
+    o.V["reference"] = "D:\\other\\Two.mkv"  # (a new reference: all back to the automatic ones)
     o.forget_output_names()
     o.update_auto_names()
     assert o.V["mkv"]["val"] == "D:\\other\\Two.synced.mkv" and o.V["subs_output"]["val"] == "D:\\other\\"

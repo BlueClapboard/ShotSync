@@ -47,13 +47,13 @@ def _corr(a: np.ndarray, b: np.ndarray) -> float | None:
 
 
 
-def _confirmed(source: Video, target: Video, n: int, W: int, d0: int, d: int, chance: float) -> bool:
+def _confirmed(source: Video, reference: Video, n: int, W: int, d0: int, d: int, chance: float) -> bool:
     """The small frames of the analysis say that window n matches at offset d and not at d0: the same is checked
     with the frames read at higher resolution (the small ones can miss or invent a small movement). Only if it
     holds there too does the window change."""
     from .alignment import _small_frames
 
-    tn = _small_frames(target, range(n - 1, n + W))
+    tn = _small_frames(reference, range(n - 1, n + W))
     if any(tn.get(f) is None for f in range(n - 1, n + W)):
         return False
     mt = np.array([np.abs(tn[f] - tn[f - 1]).mean() for f in range(n, n + W)], np.float32)
@@ -68,7 +68,7 @@ def _confirmed(source: Video, target: Video, n: int, W: int, d0: int, d: int, ch
 
 def _chance_for(mt: np.ndarray, ms: np.ndarray, b0: int, b1: int, d0: int) -> float:
     """Chance level for a stretch of this length: a short stretch can match a wrong place more easily than a
-    whole window. The motion of target frames b0..b1 compared with wrong places of the source (99th percentile,
+    whole window. The motion of reference frames b0..b1 compared with wrong places of the source (99th percentile,
     as the other chance levels)."""
     L = b1 - b0 + 1
     a = mt[b0 : b1 + 1]
@@ -83,13 +83,13 @@ def _chance_for(mt: np.ndarray, ms: np.ndarray, b0: int, b1: int, d0: int) -> fl
     return float(np.quantile(vals, 0.99)) if len(vals) >= 100 else 1.0
 
 
-def _better(source: Video, target: Video, b0: int, b1: int, d0: int, d: int, chance: float) -> bool:
-    """On target frames b0..b1, read at higher resolution: does the motion match better at offset d than at d0,
+def _better(source: Video, reference: Video, b0: int, b1: int, d0: int, d: int, chance: float) -> bool:
+    """On reference frames b0..b1, read at higher resolution: does the motion match better at offset d than at d0,
     and above the chance level of a stretch this long?"""
     from .alignment import _small_frames
 
     frames = range(b0 - 1, b1 + 1)
-    tn = _small_frames(target, frames)
+    tn = _small_frames(reference, frames)
     if len(frames) < 4 or any(tn.get(f) is None for f in frames):
         return False
     mt = np.array([np.abs(tn[f] - tn[f - 1]).mean() for f in range(b0, b1 + 1)], np.float32)
@@ -125,16 +125,16 @@ def _frame_evidence(v: Video, m: np.ndarray, f: int) -> bool:
     return False
 
 
-def refine_by_motion(segments: list, source: Video, target: Video, ratio: float) -> list:
+def refine_by_motion(segments: list, source: Video, reference: Video, ratio: float) -> list:
     """See the module description. Returns the segments, split where a stretch is a frame or two off."""
     if abs(ratio - 1) > 1e-6 or not segments:
         return segments
-    mt, ms = _motion(target), _motion(source)
+    mt, ms = _motion(reference), _motion(source)
     # each version on its own scale (a brighter or more contrasted copy changes more from frame to frame)
     mt_n = mt / max(float(np.median(mt[mt > 0])) if (mt > 0).any() else 1.0, 1e-6)
     ms_n = ms / max(float(np.median(ms[ms > 0])) if (ms > 0).any() else 1.0, 1e-6)
     N, NA = len(mt), len(ms)
-    W = max(24, int(round(WINDOW_SECONDS * target.fps)))
+    W = max(24, int(round(WINDOW_SECONDS * reference.fps)))
     step = W // 2
     segs = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
 
@@ -143,7 +143,7 @@ def refine_by_motion(segments: list, source: Video, target: Video, ratio: float)
             return None
         return _corr(mt[n : n + W], ms[n - d : n - d + W])
 
-    # chance level: the motion of the target compared with wrong places of the source
+    # chance level: the motion of the reference compared with wrong places of the source
     rng = np.random.default_rng(0)
     wrong = []
     for t in segs:
@@ -161,10 +161,10 @@ def refine_by_motion(segments: list, source: Video, target: Video, ratio: float)
     out, fixed, unproven = [], 0, 0
 
     def proven(b: int, dl: int, dr: int) -> bool:
-        """A change of offset (dl -> dr) at target frame b: one of the two versions must show where it
+        """A change of offset (dl -> dr) at reference frame b: one of the two versions must show where it
         happens (see _frame_evidence)."""
         return (
-            _frame_evidence(target, mt, b)
+            _frame_evidence(reference, mt, b)
             or _frame_evidence(source, ms, b - dl)
             or _frame_evidence(source, ms, b - dr)
         )
@@ -185,7 +185,7 @@ def refine_by_motion(segments: list, source: Video, target: Video, ratio: float)
                     c = window(n, d) if d != d0 else None
                     if c is not None and c > chance and (best is None or c > best[0]):
                         best = (c, d)
-            if best is not None and not _confirmed(source, target, n, W, d0, best[1], chance):
+            if best is not None and not _confirmed(source, reference, n, W, d0, best[1], chance):
                 best = None
             marks.append((n + W // 4, d0 if best is None else best[1]))
         if all(d == d0 for _, d in marks):
@@ -220,7 +220,7 @@ def refine_by_motion(segments: list, source: Video, target: Video, ratio: float)
             b0, b1 = bounds[k], bounds[k + 1] - 1
             if b1 < b0:
                 continue
-            if d != d0 and not _better(source, target, b0, b1, d0, d, max(chance, _chance_for(mt, ms, b0, b1, d0))):
+            if d != d0 and not _better(source, reference, b0, b1, d0, d, max(chance, _chance_for(mt, ms, b0, b1, d0))):
                 d = d0
             # inside the segment, each edge of the stretch must be visible in one of the versions (a cut, a
             # repeated or a skipped frame): otherwise the motion matched by chance (e.g. only film grain moves)

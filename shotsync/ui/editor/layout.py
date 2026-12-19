@@ -37,7 +37,7 @@ class EditorLayout:
         back.clicked.connect(self.go_back)
         bar.addWidget(back)
         title = QLabel(f"<b style='font-size:15px'>{T('Editor')}</b>&nbsp;&nbsp;<span style='color:{theme.MUTED}; font-size:13px'>"
-                       f"{self.target.replace(chr(92), '/').split('/')[-1]}</span>")  # fmt: skip
+                       f"{self.reference.replace(chr(92), '/').split('/')[-1]}</span>")  # fmt: skip
         title.setTextFormat(Qt.RichText)
         bar.addWidget(title)
         self.dirty_label = QLabel(T("• Unsaved changes"))
@@ -70,8 +70,8 @@ class EditorLayout:
         bar = QHBoxLayout()
         bar.setSpacing(16)
         self.modes = Segmented([(k, T(label)) for k, label in MODES], self.mode)
-        for k, tip in (("pip", "The target picture with the source in a corner: drag it to move it, drag its top left corner to resize it"),
-                       ("wipe", "Source on the left, target on the right: drag the line"),
+        for k, tip in (("pip", "The reference picture with the source in a corner: drag it to move it, drag its top left corner to resize it"),
+                       ("wipe", "Source on the left, reference on the right: drag the line"),
                        ("diff", "What changes between the two pictures is light; what matches is black")):  # fmt: skip
             self.modes.buttons[k].setToolTip(T(tip))
         self.modes.chosen.connect(self._set_mode)
@@ -211,7 +211,7 @@ class EditorLayout:
         legend = QHBoxLayout()
         legend.setContentsMargins(204 - 10, 8, 0, 6)
         legend.setSpacing(14)
-        for key, text in (("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("targetaudio", "Target audio"),
+        for key, text in (("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("referenceaudio", "Reference audio"),
                           ("unverified", "Unconfirmed source audio"), ("diff", "Edit difference"), ("edited", "Edited")):  # fmt: skip
             legend.addWidget(swatch(key, T(text)))
         legend.addStretch(1)

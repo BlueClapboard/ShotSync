@@ -26,7 +26,7 @@ if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
-FT, FS, SECONDS = 24000 / 1001, 24.0, 12  # target and source frame rates, length
+FT, FS, SECONDS = 24000 / 1001, 24.0, 12  # reference and source frame rates, length
 
 
 def make_video(path: Path, fps: float, size: str, hue: int, freq: int) -> None:
@@ -36,25 +36,25 @@ def make_video(path: Path, fps: float, size: str, hue: int, freq: int) -> None:
                     "-ac", "2", "-y", str(path)], check=True)  # fmt: skip
 
 
-def analysis_json(source: Path, target: Path) -> dict:
+def analysis_json(source: Path, reference: Path) -> dict:
     """An analysis of the pair as the program saves it: two picture segments, two audio clips."""
     nt, ns = round(SECONDS * FT), round(SECONDS * FS)
     segs = []
     for a0, a1, off in ((0, 119, 0.0), (130, ns - 10, 3.0)):
         segs.append({"a0": a0, "a1": a1, "offset_frames": off, "shots": 2, "confidence": 0.9,
-                     "source_start": a0 / FS, "source_end": (a1 + 1) / FS, "target_start": (a0 + off) / FT,
-                     "target_end": (a1 + 1 + off) / FT, "frames": a1 - a0 + 1, "offset_seconds": off / FT,
+                     "source_start": a0 / FS, "source_end": (a1 + 1) / FS, "reference_start": (a0 + off) / FT,
+                     "reference_end": (a1 + 1 + off) / FT, "frames": a1 - a0 + 1, "offset_seconds": off / FT,
                      "non_matching_shots": [], "different_length_shots": []})  # fmt: skip
     audio = [{"start": 0.0, "end": 5.0, "A": 0.0, "measured": "waveform", "confidence": 9.0, "visual": True,
               "source_start": 0.0, "source_end": 5.0},
              {"start": 5.6, "end": 11.0, "A": 0.125, "measured": "picture", "confidence": 0.0, "visual": True,
               "source_start": 5.475, "source_end": 10.875}]  # fmt: skip
     video = lambda p, fps, n: {"path": str(p), "name": p.name, "size": p.stat().st_size, "fps": fps, "frames": n, "ivtc": False}  # noqa: E731
-    return {"format": "shotsync.analysis", "version": 2, "source": video(source, FS, ns), "target": video(target, FT, nt),
-            "options": {"source_track": 0, "target_track": 0, "framing": "auto", "speed": "auto", "ivtc": "auto",
+    return {"format": "shotsync.analysis", "version": 2, "source": video(source, FS, ns), "reference": video(reference, FT, nt),
+            "options": {"source_track": 0, "reference_track": 0, "framing": "auto", "speed": "auto", "ivtc": "auto",
                         "analog": False, "no_audio": False, "splice_max": 0.5, "splice_search": 0.5,
                         "no_unverified": False, "correct_drift": True},
-            "speed": 1.0, "audio_speed": 1.0, "ratio": 1.0, "target_gain": 1.0, "audio_analysed": True,
+            "speed": 1.0, "audio_speed": 1.0, "ratio": 1.0, "reference_gain": 1.0, "audio_analysed": True,
             "segments": segs, "audio": audio,
             "differences": [{"kind": "missing_from_source", "a0": 120, "a1": 119, "n0": 120, "n1": 132,
                              "frames_src": 0, "frames_dst": 13}],
@@ -64,15 +64,15 @@ def analysis_json(source: Path, target: Path) -> dict:
 @pytest.fixture(scope="module")
 def pair(tmp_path_factory):
     folder = tmp_path_factory.mktemp("ui")
-    source, target = folder / "source.mkv", folder / "target.mkv"
+    source, reference = folder / "source.mkv", folder / "reference.mkv"
     make_video(source, FS, "256x144", 90, 440)
-    make_video(target, FT, "320x180", 0, 660)
+    make_video(reference, FT, "320x180", 0, 660)
     from shotsync.analysis_store import analysis_path
 
-    path = analysis_path(argparse.Namespace(source=source, target=target))
+    path = analysis_path(argparse.Namespace(source=source, reference=reference))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(analysis_json(source, target), indent=1), encoding="utf-8")
-    return {"source": source, "target": target, "analysis": path, "folder": folder}
+    path.write_text(json.dumps(analysis_json(source, reference), indent=1), encoding="utf-8")
+    return {"source": source, "reference": reference, "analysis": path, "folder": folder}
 
 
 @pytest.fixture(scope="module")
@@ -105,7 +105,7 @@ def window(app, pair):
     w = AnalysisView(read_options("es"), str(PACKAGE_DIR), console_python())
     w.resize(1400, 900)
     w.show()
-    for side in ("source", "target"):
+    for side in ("source", "reference"):
         w.changed(side, str(pair[side]), True)
         w.finished(side)
     wait_for(lambda: len(w.probed) == 2, what="both videos read")
@@ -125,7 +125,7 @@ def window(app, pair):
 def test_window_reads_the_videos_and_finds_the_analysis(window):
     assert window.opts.has_analysis
     assert window.model.duration == pytest.approx(round(SECONDS * FT) / FT, abs=0.01)
-    assert "24 fps" in window.cards["source"].info.text() and "0:00:12" in window.cards["target"].info.text()
+    assert "24 fps" in window.cards["source"].info.text() and "0:00:12" in window.cards["reference"].info.text()
 
 
 def test_language_changes_in_place_and_keeps_everything(window):
@@ -165,7 +165,7 @@ def editor(window):
     window.open_editor()
     e = window.editor
     assert e is not None and window.stack.currentWidget() is e
-    wait_for(lambda: e.player is not None and e.player.picture.target is not None, what="the first target frame")
+    wait_for(lambda: e.player is not None and e.player.picture.reference is not None, what="the first reference frame")
     return e
 
 
@@ -173,7 +173,7 @@ def test_editor_shows_both_videos(editor):
     pic = editor.player.picture
     assert editor.mode == "pip" and pic.mode == "pip"  # (the view of the pictures the first time)
     wait_for(lambda: pic.source is not None, what="the source frame")
-    assert pic.target.width() == 1280 and not pic.target.isNull()
+    assert pic.reference.width() == 1280 and not pic.reference.isNull()
 
 
 def test_dragging_the_playhead_moves_the_pictures(editor):
@@ -187,12 +187,12 @@ def test_dragging_the_playhead_moves_the_pictures(editor):
     for x in range(x0, x1, max(1, (x1 - x0) // 10)):
         QTest.mouseMove(tl, QPoint(x, y))
         QTest.qWait(60)
-        if first is None and pic.target is not None:
-            first = pic.target.cacheKey()
+        if first is None and pic.reference is not None:
+            first = pic.reference.cacheKey()
     QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x1, y))
     assert x0 > LABEL
     assert editor.model.pos == pytest.approx(8.0, abs=0.2)
-    wait_for(lambda: pic.target.cacheKey() != first, what="a new frame after dragging")
+    wait_for(lambda: pic.reference.cacheKey() != first, what="a new frame after dragging")
 
 
 def test_dragging_past_the_edge_moves_the_view(editor):
@@ -262,7 +262,7 @@ def test_edits_keep_the_same_player_and_picture(editor):
     editor._op("gain", -1)
     editor._edited()
     wait_for(lambda: not editor.rebuild.isActive(), what="the player to take the edit")
-    assert editor.player is p and p.picture.target is not None
+    assert editor.player is p and p.picture.reference is not None
 
 
 def test_playing_shows_frames_in_step(editor):
@@ -316,7 +316,7 @@ def test_pitch_is_one_choice_for_the_editor_and_the_window(editor, window):
 
 
 def test_eq_match_learns_previews_and_applies(editor):
-    """EQ Match: opened from the Effects panel, it learns from a source clip, lets the selected target range be
+    """EQ Match: opened from the Effects panel, it learns from a source clip, lets the selected reference range be
     heard with the EQ (and without it, to compare) and keeps it only with Apply (one step to undo)."""
     from shotsync.ui.editmodel import Item
 
@@ -325,7 +325,7 @@ def test_eq_match_learns_previews_and_applies(editor):
     gap = Item("gap", track="audio", a=a, b=b)
     m.sel, m.msel = None, []
     editor._info()
-    assert not editor.effects.eq_btn.isEnabled()  # (only with target audio clips selected)
+    assert not editor.effects.eq_btn.isEnabled()  # (only with reference audio clips selected)
     m.sel = gap
     editor._info()
     assert editor.effects.eq_btn.isEnabled()
@@ -453,7 +453,7 @@ def test_the_effects_panel_drops_a_fade_type(editor):
     md = QMimeData()
     md.setData(MIME, b"log")
     tl.dragMoveEvent(QDragMoveEvent(pos.toPoint(), Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier))
-    assert tl.drop_hint and tl.drop_hint["target"] == ("fade", 0, "in")
+    assert tl.drop_hint and tl.drop_hint["reference"] == ("fade", 0, "in")
     tl.dropEvent(QDropEvent(pos, Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier))
     assert tl.drop_hint is None and m.sel.kind == "fade" and m.fade_of(m.sel)["curve"] == "log"
     editor._shape_to_selection("gain")
@@ -476,14 +476,14 @@ def test_the_range_tool_selects_a_fragment_to_learn_from(editor):
     editor.effects.eq_btn.click()
     dlg = editor.eq_dialog
     assert tl.tool == "range"
-    r = tl.rows()["target"]
+    r = tl.rows()["reference"]
     y = r["y"] + r["h"] / 2
     x0, x1 = round(tl.x(2.0)), round(tl.x(6.0))
     QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x0, int(y)))
     for x in range(x0, x1, max(1, (x1 - x0) // 8)):
         QTest.mouseMove(tl, QPoint(x, int(y)))
     QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x1, int(y)))
-    assert tl.range_sel and tl.range_sel[0] == "target" and tl.range_sel[2] - tl.range_sel[1] > 3
+    assert tl.range_sel and tl.range_sel[0] == "reference" and tl.range_sel[2] - tl.range_sel[1] > 3
     dlg.learn()
     assert editor.eq_learnt is not None and dlg.learnt_what.startswith("Rango A2")
     QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x0, int(y)))
@@ -527,11 +527,11 @@ def test_track_heights_and_the_timeline_height(editor):
                          Qt.NoScrollPhase, False)  # fmt: skip
         tl.wheelEvent(ev)
 
-    wheel("target", Qt.AltModifier)
-    assert tl.track_h["target"] == default_heights()["target"] + STEP
+    wheel("reference", Qt.AltModifier)
+    assert tl.track_h["reference"] == default_heights()["reference"] + STEP
     assert tl.track_h["source"] == default_heights()["source"]
-    wheel("target", Qt.AltModifier | Qt.ControlModifier, -1)
-    assert tl.track_h["target"] == default_heights()["target"] + STEP - FINE
+    wheel("reference", Qt.AltModifier | Qt.ControlModifier, -1)
+    assert tl.track_h["reference"] == default_heights()["reference"] + STEP - FINE
     wheel("source", Qt.ShiftModifier)
     assert tl.track_h["picture"] == default_heights()["picture"] + STEP
     tl.reset_heights()
@@ -546,11 +546,11 @@ def test_track_heights_and_the_timeline_height(editor):
 
     dclick("source")
     assert tl.track_h["source"] == expanded_heights()["source"]
-    assert tl.track_h["target"] == default_heights()["target"]
+    assert tl.track_h["reference"] == default_heights()["reference"]
     dclick("source")
     assert tl.track_h["source"] == default_heights()["source"]
-    dclick("target", Qt.ShiftModifier)
-    assert tl.track_h["source"] == expanded_heights()["source"] and tl.track_h["target"] == expanded_heights()["target"]
+    dclick("reference", Qt.ShiftModifier)
+    assert tl.track_h["source"] == expanded_heights()["source"] and tl.track_h["reference"] == expanded_heights()["reference"]
     assert tl.track_h["picture"] == default_heights()["picture"]
     QTest.keyClick(tl, Qt.Key_Underscore, Qt.ShiftModifier)
     assert all(tl.track_h[k] == MIN_H[k] for k in MIN_H)
@@ -592,7 +592,7 @@ def test_the_clips_of_v1_and_a2_are_selected_for_markers(editor):
     tl, m = editor.timeline, editor.model
     said = []
     tl.message.connect(said.append)
-    for row in ("frames", "target"):
+    for row in ("frames", "reference"):
         QTest.qWait(600)  # (not a double click)
         r = tl.rows()[row]
         x, y = int(tl.x((tl.a + tl.b) / 2)), int(r["y"] + r["h"] / 2)
@@ -617,7 +617,7 @@ def test_the_clips_of_v1_and_a2_are_selected_for_markers(editor):
 
 def test_trimming_at_a_crossfade_and_at_a_silence(editor):
     """Inside a wide crossfade, right at its cut the clips are trimmed (the crossfade keeps its length); the edge
-    between the target audio and a silence is dragged both ways."""
+    between the reference audio and a silence is dragged both ways."""
     m, tl = editor.model, editor.timeline
     r = tl.rows()["source"]
     y = int(r["y"] + r["h"] - 8)  # (the lower part, where the crossfade box is)

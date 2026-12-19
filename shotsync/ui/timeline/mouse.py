@@ -128,7 +128,7 @@ class TimelineMouse:
             if e:
                 return {**common, "kind": "edge", "i": e["i"], "side": e["side"], "t0": e["t"], "ripple": self.tool == "ripple"}
             be = self.blank_edge_at(x, y) if row == "source" else None
-            if be:  # (between the target audio and a silence: the target audio grows into it, or the silence)
+            if be:  # (between the reference audio and a silence: the reference audio grows into it, or the silence)
                 return {**common, "kind": "bedge", **be}
         it = self.item_at(x, y)
         if it and it.kind == "xfade" and self.tool == "select":
@@ -213,7 +213,7 @@ class TimelineMouse:
             f = 1 / m.fps
             t = max(d["lo"] + f, min(d["hi"] - f, m.snap_time(self.t(x), None, self.snap, self.px_per_s())))
             m.blank_edge_to(d["t0"], d["right"], t)
-            d["label"] = T("Target audio") + " " + self._delta_text("source", (t - d["t0"]) * (1 if d["right"] else -1))
+            d["label"] = T("Reference audio") + " " + self._delta_text("source", (t - d["t0"]) * (1 if d["right"] else -1))
 
         m.drag(d["base"], {"move": move, "edge": edge, "slip": slip, "fade": fade, "xfade": xfade, "bedge": bedge}[d["kind"]])
         self.update()
@@ -230,7 +230,7 @@ class TimelineMouse:
         return e
 
     def blank_edge_at(self, x: float, y: float):
-        """Where a range with the target audio meets a silence in A1, under the mouse: {t0, right (the silence
+        """Where a range with the reference audio meets a silence in A1, under the mouse: {t0, right (the silence
         after it), lo, hi (the two ranges)} or None."""
         if self.row_at(y) != "source" or x < LABEL:
             return None
@@ -403,7 +403,7 @@ class TimelineMouse:
         if d and d.get("ref"):
             if abs(x - d["x"]) > 3 and not d["moved"]:
                 d["moved"] = True
-                self.message.emit(T("This track is only a reference: its clip cannot be changed."))
+                self.message.emit(T("This track belongs to the reference: it cannot be changed."))
             return
         if d:
             if abs(x - d["x"]) > 3:
@@ -464,7 +464,7 @@ class TimelineMouse:
 
     @staticmethod
     def _selectable(it) -> bool:
-        """What goes into a selection of several: segments, clips and the ranges with the target audio."""
+        """What goes into a selection of several: segments, clips and the ranges with the reference audio."""
         return it.kind in ("segment", "clip") or (it.kind == "gap" and it.track == "audio" and not it.blank)
 
     def mouseReleaseEvent(self, e) -> None:
@@ -638,7 +638,7 @@ class TimelineMouse:
         st = self.trk[k]
         if what == "lock":
             if HEAD[k].get("fixed"):
-                self.message.emit(T("The target cannot be changed: its track is always locked."))
+                self.message.emit(T("The reference cannot be changed: its track is always locked."))
                 return
             st["lock"] = not st["lock"]
             if st["lock"] and self.sel_row() == k:

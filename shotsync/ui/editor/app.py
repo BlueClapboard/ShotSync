@@ -1,4 +1,4 @@
-"""The editor on its own, in a window (for testing): python -m shotsync.ui.editor --target <video> [--source <video>] [--analysis <file>] [--lang es]"""
+"""The editor on its own, in a window (for testing): python -m shotsync.ui.editor --reference <video> [--source <video>] [--analysis <file>] [--lang es]"""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ class EditorWindow(QMainWindow):
         self.screen_ = EditorScreen(data, keep_pitch, silent_gaps)
         self.saved = self.screen_.saved
         self.setCentralWidget(self.screen_)
-        self.setWindowTitle(f"{T('Editor')} · {self.screen_.target.replace(chr(92), '/').split('/')[-1]}")
+        self.setWindowTitle(f"{T('Editor')} · {self.screen_.reference.replace(chr(92), '/').split('/')[-1]}")
         self.left = False
         self.screen_.back.connect(lambda: (setattr(self, "left", True), self.close()))
         area = self.screen().availableGeometry()  # inside the free part of the screen (a taskbar on top too)
@@ -40,7 +40,7 @@ class EditorWindow(QMainWindow):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m shotsync.ui.editor")
-    ap.add_argument("--target", required=True)
+    ap.add_argument("--reference", required=True)
     ap.add_argument("--source", default="")
     ap.add_argument("--analysis", default="")
     ap.add_argument("--lang", default="es")
@@ -51,7 +51,7 @@ def main(argv=None) -> int:
     i18n.set_language(a.lang)
     from ..data import analysis_model
 
-    data = analysis_model(a.analysis, a.target, a.source)
+    data = analysis_model(a.analysis, a.reference, a.source)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     theme.apply(app)
     from ..analysis import pyav_ready

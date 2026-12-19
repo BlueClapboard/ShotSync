@@ -17,9 +17,9 @@ FPS = 24000 / 1001
 def analysis(ratio=1.0):
     """A small made-up analysis: three picture segments with gaps and a different offset each, source audio
     in pieces (two checked by the waveform, one by the picture only, one cut), a gain, fades, a changed
-    crossfade, a range left silent, a level of the target audio and markers."""
+    crossfade, a range left silent, a level of the reference audio and markers."""
     return {
-        "ratio": ratio, "source_frames": 2400, "target_frames": 2600,
+        "ratio": ratio, "source_frames": 2400, "reference_frames": 2600,
         "segments": [
             {"a0": 0, "a1": 599, "offset_frames": 12, "shots": 5, "confidence": 0.9},
             {"a0": 640, "a1": 1399, "offset_frames": 30, "shots": 8, "confidence": 0.8,
@@ -44,11 +44,11 @@ def analysis(ratio=1.0):
 DURATION = 2600 / FPS
 
 SCENARIOS = {
-    "delete a clip, then the silence back to the target audio": [
-        {"sel": ["clip", 1]}, {"op": "remove"}, {"sel": ["gap", "audio", 15.0]}, {"op": "target"}],
-    "target audio left silent, then source audio put there": [
+    "delete a clip, then the silence back to the reference audio": [
+        {"sel": ["clip", 1]}, {"op": "remove"}, {"sel": ["gap", "audio", 15.0]}, {"op": "reference"}],
+    "reference audio left silent, then source audio put there": [
         {"sel": ["gap", "audio", 42.0]}, {"op": "remove"}, {"sel": ["gap", "audio", 42.0]}, {"op": "fill"}],
-    "use the target audio instead of a clip": [{"sel": ["clip", 3]}, {"op": "cliptarget"}],
+    "use the reference audio instead of a clip": [{"sel": ["clip", 3]}, {"op": "clipreference"}],
     "delete a segment": [{"sel": ["segment", 1]}, {"op": "remove"}],
     "split a segment and a clip at the playhead": [
         {"pos": 40.0, "sel": ["segment", 1]}, {"op": "split"}, {"pos": 20.0, "sel": ["clip", 1]}, {"op": "split"}],
@@ -108,8 +108,8 @@ def pick(m: EditModel, s):
 
 
 class AsTheWebEditor(EditModel):
-    drag_leaves_silence = False  # (as the web editor did: the gap left was the target audio)
-    levels_follow_ranges = False  # (and the level of a target range stayed at its time)
+    drag_leaves_silence = False  # (as the web editor did: the gap left was the reference audio)
+    levels_follow_ranges = False  # (and the level of a reference range stayed at its time)
 
 
 def run_py(raw, steps):
@@ -205,7 +205,7 @@ def test_derived_plan():
 
 
 def test_a_drag_leaves_silence():
-    """Moving a clip or an edge: what it leaves without source audio is silence, not the target audio; covered
+    """Moving a clip or an edge: what it leaves without source audio is silence, not the reference audio; covered
     again, the silence goes."""
     m = EditModel(analysis(), FPS, DURATION)
     base = m.snapshot()
@@ -213,15 +213,15 @@ def test_a_drag_leaves_silence():
     m.end_drag(base)
     g = next(x for x in m.d["a1gaps"] if x[0] <= 10.0 < x[1])
     assert g[2] and g[0] < 8.1 and g[1] == 14.0  # (silent)
-    assert next(x for x in m.d["a1gaps"] if x[0] <= 42.0 < x[1])[2] is False  # (the analysis' gap: target audio)
+    assert next(x for x in m.d["a1gaps"] if x[0] <= 42.0 < x[1])[2] is False  # (the analysis' gap: reference audio)
     base = m.snapshot()
     m.drag(base, m.edge_to, "source", 0, "end", m.snap_time(14.0), False, False)
     m.end_drag(base)
     assert not any(x[0] <= 10.0 < x[1] for x in m.d["a1gaps"])  # (covered again)
 
 
-def test_a_selection_with_clips_and_target_audio():
-    """Source clips and ranges with the target audio selected together: Delete leaves the ranges silent, the gain
+def test_a_selection_with_clips_and_reference_audio():
+    """Source clips and ranges with the reference audio selected together: Delete leaves the ranges silent, the gain
     reaches both (the ranges by their level set here), and moving them moves only the clips."""
     from shotsync.ui.editmodel import Item
 
@@ -239,8 +239,8 @@ def test_a_selection_with_clips_and_target_audio():
     assert any(k and a <= gap.a + 1e-6 and b >= gap.b - 1e-6 for a, b, k in m.d["a1gaps"])  # (silent now)
 
 
-def test_the_level_of_a_target_range_follows_it():
-    """The level set for a range with the target audio stays with it when its edges move (even when its old
+def test_the_level_of_a_reference_range_follows_it():
+    """The level set for a range with the reference audio stays with it when its edges move (even when its old
     middle falls outside it)."""
     from shotsync.ui.editmodel import Item
 
@@ -312,49 +312,49 @@ def test_moving_a_crossfade_keeps_its_length():
 
 
 def test_the_clips_of_v1_and_a2_take_markers_only():
-    """V1 and A2 (the target): their one clip is selected for its markers (M), which move and are deleted as the
+    """V1 and A2 (the reference): their one clip is selected for its markers (M), which move and are deleted as the
     others, and are kept; the clip itself cannot change."""
     from shotsync.ui.editmodel import Item
 
     m = EditModel(analysis(), FPS, DURATION)
     m.derive()
-    m.sel = Item("ref", m.model["refs"]["target"], track="target")
-    assert m.op("remove") == "This track is only a reference: its clip cannot be changed."
+    m.sel = Item("ref", m.model["refs"]["reference"], track="reference")
+    assert m.op("remove") == "This track belongs to the reference: it cannot be changed."
     m.pos = 3.0
     mk = m.mark(3.0)
-    assert mk.kind == "marker" and mk.clip[0] == "target" and m.marker_t(mk) == 3.0
-    assert any(c[2] == "target" for c in m.clip_marks())
-    m.move_clip_marker("target", mk.clip[1], mk.obj, 5.0)
+    assert mk.kind == "marker" and mk.clip[0] == "reference" and m.marker_t(mk) == 3.0
+    assert any(c[2] == "reference" for c in m.clip_marks())
+    m.move_clip_marker("reference", mk.clip[1], mk.obj, 5.0)
     assert m.marker_t(mk) == 5.0
-    m.move_clip_marker("target", mk.clip[1], mk.obj, DURATION + 9)
+    m.move_clip_marker("reference", mk.clip[1], mk.obj, DURATION + 9)
     assert m.marker_t(mk) < DURATION
-    m.move_clip_marker("target", mk.clip[1], mk.obj, 5.0)
+    m.move_clip_marker("reference", mk.clip[1], mk.obj, 5.0)
     saved = m.save_payload()["ref_markers"]
-    assert saved == [{"row": "target", "t": 5.0, "text": "", "color": m.MARKER_COLOR}]
+    assert saved == [{"row": "reference", "t": 5.0, "text": "", "color": m.MARKER_COLOR}]
     again = EditModel({**analysis(), "ref_markers": saved}, FPS, DURATION)
     again.derive()
-    assert again.model["refs"]["target"]["markers"][0]["t"] == 5.0 and not again.model["refs"]["frames"]["markers"]
+    assert again.model["refs"]["reference"]["markers"][0]["t"] == 5.0 and not again.model["refs"]["frames"]["markers"]
     m.sel = mk
     m.op("remove")
-    assert not m.model["refs"]["target"]["markers"]
+    assert not m.model["refs"]["reference"]["markers"]
     m.undo()  # (back after an undo; M on the clip found again by its track)
-    assert m.model["refs"]["target"]["markers"]
+    assert m.model["refs"]["reference"]["markers"]
     m.sel = Item("ref", None, track="frames")
     assert m.mark(1.0).clip[0] == "frames" and m.model["refs"]["frames"]["markers"]
 
 
-def test_the_target_audio_grows_into_a_silence():
-    """The edge between a range with the target audio and a silence moves both ways."""
+def test_the_reference_audio_grows_into_a_silence():
+    """The edge between a range with the reference audio and a silence moves both ways."""
     m = EditModel(analysis(), FPS, DURATION)
     m.derive()
     a, b, _k = next(g for g in m.d["a1gaps"] if not g[2] and g[1] - g[0] > 1)
     mid = (a + b) / 2
     m.blank_add(mid, b)  # (silence after the middle)
     m.derive()
-    m.blank_edge_to(mid, True, mid + 0.2)  # (the target audio into the silence)
+    m.blank_edge_to(mid, True, mid + 0.2)  # (the reference audio into the silence)
     assert [a, mid + 0.2, False] in [[round(x, 9) for x in g[:2]] + [g[2]] for g in m.d["a1gaps"]] or \
         any(abs(g[1] - (mid + 0.2)) < 1e-9 and not g[2] for g in m.d["a1gaps"])  # fmt: skip
-    m.blank_edge_to(mid + 0.2, True, mid - 0.3)  # (the silence into the target audio)
+    m.blank_edge_to(mid + 0.2, True, mid - 0.3)  # (the silence into the reference audio)
     assert any(abs(g[0] - (mid - 0.3)) < 1e-9 and g[2] for g in m.d["a1gaps"])
     m.blank_remove(0, DURATION)
     m.blank_add(a, mid)  # (silence before)

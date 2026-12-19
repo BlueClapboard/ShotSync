@@ -34,7 +34,7 @@ def emit(kind: str, **data) -> None:
 
 
 def progress(label: str, fraction: float, at: float | None = None) -> None:
-    """Progress of the current step (0-1), written at most once per whole percent; at: the target time (s)
+    """Progress of the current step (0-1), written at most once per whole percent; at: the reference time (s)
     the step has reached, when the step walks along the film."""
     if not _ENABLED:
         return
@@ -50,7 +50,7 @@ def progress(label: str, fraction: float, at: float | None = None) -> None:
 
 
 def segments_payload(segments: list, ratio: float, fps: float) -> list:
-    """Video segments as target times: [start, end, offset in seconds]."""
+    """Video segments as reference times: [start, end, offset in seconds]."""
     return [
         [
             round(t.n(t.a0, ratio) / fps, 3),
@@ -62,7 +62,7 @@ def segments_payload(segments: list, ratio: float, fps: float) -> list:
 
 
 def differences_payload(diffs: list, fps: float) -> list:
-    """Differences as target times: [start, end, kind]."""
+    """Differences as reference times: [start, end, kind]."""
     return [
         [round(d["n0"] / fps, 3), round((d["n0"] + max(d["frames_dst"], 0)) / fps, 3), d["kind"]]
         for d in diffs

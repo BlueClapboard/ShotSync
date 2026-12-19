@@ -1,4 +1,4 @@
-"""Video engine: shot matching in target order, segment extension, merging and differences."""
+"""Video engine: shot matching in reference order, segment extension, merging and differences."""
 
 from __future__ import annotations
 
@@ -35,46 +35,46 @@ def _shot_signature(v: Video, p) -> np.ndarray:
     return f / max(np.linalg.norm(f), 1e-6)
 
 
-def _candidate_offset(source: Video, target: Video, pn, pa, ratio: float, cuts_src: _Cuts, extra: int):
-    """Offset at which target shot pn would land on source shot pa: the source frame (inside pa) most
-    similar to the centre of pn. If the target shot starts at a cut, its start goes on the source cut closest
+def _candidate_offset(source: Video, reference: Video, pn, pa, ratio: float, cuts_src: _Cuts, extra: int):
+    """Offset at which reference shot pn would land on source shot pa: the source frame (inside pa) most
+    similar to the centre of pn. If the reference shot starts at a cut, its start goes on the source cut closest
     to where that offset puts it (complete shots are compared: both start at a cut; whether the rest of the
     shot matches with that offset is decided by verify_shot)."""
     medium = (pn.start + pn.end) // 2
-    if not target.valid[medium]:
+    if not reference.valid[medium]:
         return None
-    s = source.signatures[pa.start : pa.end + 1] @ target.signatures[medium]
+    s = source.signatures[pa.start : pa.end + 1] @ reference.signatures[medium]
     a = pa.start + int(np.argmax(s))
     d = medium - ratio * a
     if pn.transition_in == "cut":
-        target_value = (pn.start - d) / ratio
-        k = np.searchsorted(cuts_src.c, target_value)
+        goal_value = (pn.start - d) / ratio
+        k = np.searchsorted(cuts_src.c, goal_value)
         near = list(cuts_src.c[max(0, k - 1) : k + 1])
         if near:
-            d = pn.start - ratio * min(near, key=lambda c: abs(c - target_value))
+            d = pn.start - ratio * min(near, key=lambda c: abs(c - goal_value))
     return float(round(d) if abs(ratio - 1) < 1e-6 else d)
 
 
-def video_engine(source: Video, target: Video, ratio: float, args: argparse.Namespace):
-    """Visual sync segments, in target order."""
-    extra = (2 if args.analog else 0) + (1 if (source.ivtc or target.ivtc) else 0)
+def video_engine(source: Video, reference: Video, ratio: float, args: argparse.Namespace):
+    """Visual sync segments, in reference order."""
+    extra = (2 if args.analog else 0) + (1 if (source.ivtc or reference.ivtc) else 0)
     shots_src, _ = detect_shots(source)
-    shots_dst, _ = detect_shots(target)
-    target.shots = shots_dst  # the audio analysis uses them to place the edges precisely
+    shots_dst, _ = detect_shots(reference)
+    reference.shots = shots_dst  # the audio analysis uses them to place the edges precisely
     log.info(_t("  source: {0}").format(shot_summary(shots_src)))
-    log.info(_t("  target: {0}").format(shot_summary(shots_dst)))
+    log.info(_t("  reference: {0}").format(shot_summary(shots_dst)))
     if not shots_src or not shots_dst:
         return []
     cuts_src = _Cuts(source)
     Fa = np.stack([_shot_signature(source, p) for p in shots_src])
 
     def trim_by_transition(pn, d, side):
-        """If the end of the shot is a fade or dissolve in the target and a hard cut in the source, the
+        """If the end of the shot is a fade or dissolve in the reference and a hard cut in the source, the
         segment starts (or ends) where that cut is in the source: before (or after) it the source shows
         another shot."""
         if (pn.transition_in if side == "in" else pn.transition_out) == "cut":
             return None
-        c = [x for x in source_cut_near(source, target, pn, d, ratio, side) if pn.start < x <= pn.end]
+        c = [x for x in source_cut_near(source, reference, pn, d, ratio, side) if pn.start < x <= pn.end]
         if not c:
             return None
         return max(c) if side == "in" else min(c) - 1
@@ -89,26 +89,26 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
         return _close_segment(current, shots_dst, ratio, matched)
 
     def verify(i, d, container=False, side=None):
-        return verify_shot(source, target, shots_dst[i], d, ratio, cuts_src, extra, container, side)
+        return verify_shot(source, reference, shots_dst[i], d, ratio, cuts_src, extra, container, side)
 
     def consecutive(i, d, maximum=3):
-        """How many following target shots match with the same offset."""
+        """How many following reference shots match with the same offset."""
         k = 0
         while k < maximum and i + k + 1 < len(shots_dst) and verify(i + k + 1, d, True) is not None:
             k += 1
         return k
 
     segments, current = [], None  # current: dict(d, pairs=[(i, sim)])
-    matched = set()  # target shots already in a segment
+    matched = set()  # reference shots already in a segment
     shot_starts = {p.start for p in shots_dst} | {p.end + 1 for p in shots_dst}
     real_cuts_src = set(int(c) for c in source.cuts)
 
     def in_fade(f, d, step):
-        """Target fade to black (or from black, walked backwards): target frame f is already too dark to
+        """Reference fade to black (or from black, walked backwards): reference frame f is already too dark to
         compare, but it keeps darkening in the walking direction and the source stays in the same shot
-        (it does not cross one of its cuts). The picture continues: the target only darkens earlier or
+        (it does not cross one of its cuts). The picture continues: the reference only darkens earlier or
         faster than the source."""
-        if not (0 <= f < len(target)) or target.valid[f]:
+        if not (0 <= f < len(reference)) or reference.valid[f]:
             return False
         a = int(round((f - d) / ratio))
         a_prev = int(round((f - step - d) / ratio))
@@ -116,30 +116,30 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
             return False
         if (a if step > 0 else a_prev) in real_cuts_src:
             return False  # the source changes shot
-        if not (0 <= f - step < len(target)):
+        if not (0 <= f - step < len(reference)):
             return False
-        return float(target.frames[f].mean()) <= float(target.frames[f - step].mean()) + 1.0
+        return float(reference.frames[f].mean()) <= float(reference.frames[f - step].mean()) + 1.0
 
     covered_list = [0]
     frame_threshold = state.run.match_threshold - 0.10
 
     def similarity_at(f, d):
         a = int(round((f - d) / ratio))
-        return source.sim(a, target, f) if 0 <= a < len(source) and 0 <= f < len(target) else -1.0
+        return source.sim(a, reference, f) if 0 <= a < len(source) and 0 <= f < len(reference) else -1.0
 
     def similar(i, d):
-        """Mean similarity of target shot i with the source, at offset d (picture only, cuts are not
+        """Mean similarity of reference shot i with the source, at offset d (picture only, cuts are not
         checked)."""
-        m = [f for f in _dense_samples(shots_dst[i]) if target.valid[f]]
+        m = [f for f in _dense_samples(shots_dst[i]) if reference.valid[f]]
         return float(np.mean([similarity_at(f, d) for f in m])) if m else None
 
     def matches(f, d):
-        """Is target frame f, at offset d, the source frame? Only used to extend an existing segment (with
-        its offset already fixed): there a target black against a source black does match (Video.sim
+        """Is reference frame f, at offset d, the source frame? Only used to extend an existing segment (with
+        its offset already fixed): there a reference black against a source black does match (Video.sim
         treats them as equal), so the segment continues through a fade to black even if it has a
         different length in each version. When searching for new segments and checking shots, blacks
         still do not count."""
-        if not (0 <= f < len(target)):
+        if not (0 <= f < len(reference)):
             return False
         if similarity_at(f, d) >= frame_threshold:
             return True
@@ -147,22 +147,22 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
         enc = framing_at(f, d)
         return (
             enc is not None
-            and _framing_similarity(source, int(round((f - d) / ratio)), target, f, enc) >= frame_threshold
+            and _framing_similarity(source, int(round((f - d) / ratio)), reference, f, enc) >= frame_threshold
         )
 
     starts_dst = np.array([p.start for p in shots_dst], int)
 
     def framing_at(f, d):
-        """Corrected framing of the target shot that contains frame f, at offset d."""
+        """Corrected framing of the reference shot that contains frame f, at offset d."""
         if getattr(source, "trim", None) is None or not len(starts_dst):
             return None
         pn = shots_dst[max(0, int(np.searchsorted(starts_dst, f, side="right")) - 1)]
-        samples_ = [i for i in _dense_samples(pn) if target.valid[i]]
+        samples_ = [i for i in _dense_samples(pn) if reference.valid[i]]
         if not samples_:
             return None
-        return _shot_framing(source, target, pn, d, lambda i: (i - d) / ratio, samples_)
+        return _shot_framing(source, reference, pn, d, lambda i: (i - d) / ratio, samples_)
 
-    cuts_dst = set(int(c) for c in target.cuts)
+    cuts_dst = set(int(c) for c in reference.cuts)
     # safe shot boundaries: hard cuts and fades (a detected dissolve may be false)
     real_limits = (
         set(cuts_dst)
@@ -173,7 +173,7 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
     cuts_src_set = np.array(sorted(int(c) for c in source.cuts), int)
 
     def source_cut_inside(pn, d):
-        """Target frames where the source has a cut inside shot pn (not counting its edges), at offset d:
+        """Reference frames where the source has a cut inside shot pn (not counting its edges), at offset d:
         that is where the shot ends (or starts) in the source."""
         a_start, a_end = (pn.start - d) / ratio, (pn.end + 1 - d) / ratio
         c = cuts_src_set[(cuts_src_set > a_start + tol_c) & (cuts_src_set < a_end - tol_c)]
@@ -183,7 +183,7 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
 
     def crosses(b, d):
         """Can frame-by-frame extension go past boundary b (frame b starts a shot)? If there is a cut in the
-        target, only if the source also has a cut there at that offset: otherwise the offset is different
+        reference, only if the source also has a cut there at that offset: otherwise the offset is different
         on the other side of the cut."""
         return b not in cuts_dst or cuts_src.near((b - d) / ratio, tol_c)
 
@@ -229,7 +229,7 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
                     sn = np.array([similarity_at(x, d) for x in range(new_from, prev_until)])
                     totals = [sp[: k - new_from].sum() + sn[k - new_from :].sum() for k in candidates_]
                     cut = candidates_[int(np.argmax(totals))]
-                    # if there is a target shot change in the region and splitting there is almost as similar,
+                    # if there is a reference shot change in the region and splitting there is almost as similar,
                     # the change goes to the cut: this way a shot is not split in half
                     tolerated = max(totals) - 0.01 * max(1, len(candidates_))
                     at_cut = [k for k in candidates_ if k in cuts_dst and totals[k - new_from] >= tolerated]
@@ -249,7 +249,7 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
                         # camera move).
                         k_c = int(np.searchsorted(limits_sorted, cut, side="right"))
                         start_p = int(limits_sorted[k_c - 1]) if k_c > 0 else 0
-                        end_p1 = int(limits_sorted[k_c]) if k_c < len(limits_sorted) else len(target)
+                        end_p1 = int(limits_sorted[k_c]) if k_c < len(limits_sorted) else len(reference)
                         shot_options = []
                         # the whole shot with the previous segment (if the new segment is left without frames,
                         # it is not kept)
@@ -279,13 +279,13 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
 
     for i, pn in enumerate(shots_dst):
         if i % 50 == 0:
-            progress_bar(_t("matching shots (target in order)"), i, len(shots_dst), begin_t)
+            progress_bar(_t("matching shots (reference in order)"), i, len(shots_dst), begin_t)
             opened = (
-                shots_dst[current["pairs"][0][0]].start / target.fps if current and current["pairs"] else None
+                shots_dst[current["pairs"][0][0]].start / reference.fps if current and current["pairs"] else None
             )
             events.emit(
                 "video_position",
-                at=round(pn.start / target.fps, 3),
+                at=round(pn.start / reference.fps, 3),
                 open=None if opened is None else round(opened, 3),
             )
         if current is not None:
@@ -326,7 +326,7 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
             t_c = close(current)
             if t_c is not None:
                 segments.append(t_c)
-                events.emit("video_segment", segment=events.segments_payload([t_c], ratio, target.fps)[0])
+                events.emit("video_segment", segment=events.segments_payload([t_c], ratio, reference.fps)[0])
             last_offset = current["d"]
             current = None
             if alternative is not None:
@@ -339,16 +339,16 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
         # shots.
         options, tested = [], set()
         frame_offsets = [] if last_offset is None else [last_offset]
-        signature = _shot_signature(target, pn)
+        signature = _shot_signature(reference, pn)
         if np.any(signature):
             shot_similarity = Fa @ signature
             for j in np.argsort(shot_similarity)[::-1][:SHOT_CANDIDATES]:
                 if shot_similarity[j] < state.run.match_threshold - 0.1:
                     break
-                d = _candidate_offset(source, target, pn, shots_src[j], ratio, cuts_src, extra)
+                d = _candidate_offset(source, reference, pn, shots_src[j], ratio, cuts_src, extra)
                 if d is not None:
                     frame_offsets.append(d)
-                # and those that make a cut of the target shot match the same cut of the source shot (in slow
+                # and those that make a cut of the reference shot match the same cut of the source shot (in slow
                 # scenes the most similar frame may be far away)
                 pa_j = shots_src[j]
                 for edge_dst, edge_src, ok in (
@@ -374,7 +374,7 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
             reverse=True,
         )
         k, s, d = options[0]
-        dur = (pn.end - pn.start + 1) / target.fps
+        dur = (pn.end - pn.start + 1) / reference.fps
         others = [o for o in options[1:] if o[0] == k and o[1] > s - 0.03 and abs(o[2] - d) > 2]
         if k == 0 and (others or dur < MIN_SHOT_START or s < state.run.match_threshold + 0.1):
             continue  # a single shot, inconclusive or with another equally good candidate
@@ -404,7 +404,7 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
         cover_gap(current)
     if current is not None and close(current) is not None:
         segments.append(close(current))
-        events.emit("video_segment", segment=events.segments_payload([segments[-1]], ratio, target.fps)[0])
+        events.emit("video_segment", segment=events.segments_payload([segments[-1]], ratio, reference.fps)[0])
     # Both ends of the film: the first segment backwards to the start and the last one forwards to the end,
     # frame by frame, while the picture matches at its offset.
     if segments:
@@ -422,7 +422,7 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
         t = segments[-1]
         f = t.n(t.a1, ratio) + 1
         while (
-            f < len(target)
+            f < len(reference)
             and crosses(f, t.offset_frames)
             and (matches(f, t.offset_frames) or in_fade(f, t.offset_frames, +1))
         ):
@@ -430,7 +430,7 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
         if f - 1 > t.n(t.a1, ratio):
             covered_list[0] += f - 1 - t.n(t.a1, ratio)
             t.a1 = min(len(source) - 1, int(round((f - 1 - t.offset_frames) / ratio)))
-    progress_bar(_t("matching shots (target in order)"), 1, 1)
+    progress_bar(_t("matching shots (reference in order)"), 1, 1)
     log.info("")
     if covered_list[0]:
         log.info(
@@ -444,20 +444,20 @@ def video_engine(source: Video, target: Video, ratio: float, args: argparse.Name
 
 
 def _close_segment(current, shots_dst: list, ratio: float, matched=None) -> Segment:
-    """Segment with the matched target shots, expressed in source frames."""
+    """Segment with the matched reference shots, expressed in source frames."""
     pairs, d = current["pairs"], current["d"]
     if matched is not None:
         matched.update(p[0] for p in pairs)
     a0 = int(round((current.get("n0", shots_dst[pairs[0][0]].start) - d) / ratio))
     a1 = int(round((current.get("n1", shots_dst[pairs[-1][0]].end) - d) / ratio))
     t = Segment(a0, a1, d, shots=len(pairs), confidence=float(np.mean([p[1] for p in pairs])))
-    # shots that did not match, included because the next one does: (start, end frame) in the target
+    # shots that did not match, included because the next one does: (start, end frame) in the reference
     t.interleaved = [(shots_dst[k].start, shots_dst[k].end) for k in current.get("interleaved", [])]
     t.matched_shots = {(shots_dst[k].start, shots_dst[k].end) for k, _ in pairs}  # whole shots matched
     return t
 
 
-def merge_segments(segments: list, ratio: float, source: Video = None, target: Video = None):
+def merge_segments(segments: list, ratio: float, source: Video = None, reference: Video = None):
     """Merges consecutive segments with the same offset: what lies between them is a low-match range, not an
     edit change. This is what the report and the project show (one source clip per segment); the audio
     has already been decided earlier, with the unmerged segments, and the ranges are flagged as
@@ -481,7 +481,7 @@ def merge_segments(segments: list, ratio: float, source: Video = None, target: V
             u is not None
             and abs(u.offset_frames - t.offset_frames) < tol
             and t.a0 > u.a1
-            and not _kept_apart(u, t, ratio, source, target)
+            and not _kept_apart(u, t, ratio, source, reference)
         ):
             longs = getattr(u, "_parts", [(u.a1 - u.a0 + 1, u.offset_frames)]) + [
                 (t.a1 - t.a0 + 1, t.offset_frames)
@@ -499,23 +499,23 @@ def merge_segments(segments: list, ratio: float, source: Video = None, target: V
     return res
 
 
-def _kept_apart(u, t, ratio: float, source: Video, target: Video) -> bool:
+def _kept_apart(u, t, ratio: float, source: Video, reference: Video) -> bool:
     """_gap_differs, leaving the range in state.run.edit_gaps (the audio does not treat it as an unverified
     range: see main)."""
-    if _gap_differs(u, t, ratio, source, target):
+    if _gap_differs(u, t, ratio, source, reference):
         state.run.edit_gaps.append((u.n(u.a1, ratio) + 1, t.n(t.a0, ratio) - 1))
         return True
     return False
 
 
-def _gap_differs(u, t, ratio: float, source: Video, target: Video) -> bool:
-    """Between segments u and t (same offset): are the target frames between them, at that offset, clearly
+def _gap_differs(u, t, ratio: float, source: Video, reference: Video) -> bool:
+    """Between segments u and t (same offset): are the reference frames between them, at that offset, clearly
     different from the source ones? Only frames with plenty of picture in both versions count (at least 3
     times the minimum for a valid frame): on a blank wall, a white page, a blur or a fade the comparison
     says nothing (another framing or the grain alone lower it). The range must touch a shot change of one of
     the versions, and at least 3 out of 4 of those frames must be clearly different: hardly alike
     (below 0.35, whatever the match threshold of the film) and well below the edges of u and t, which match."""
-    if source is None or target is None:
+    if source is None or reference is None:
         return False
     n0, n1 = u.n(u.a1, ratio) + 1, t.n(t.a0, ratio) - 1
     if n1 < n0:
@@ -523,17 +523,17 @@ def _gap_differs(u, t, ratio: float, source: Video, target: Video) -> bool:
     d = t.offset_frames
     # an edit change starts or ends at a shot change: the range must touch a cut of one of the versions (inside
     # a shot without cuts, a pan or a blur looks different with another framing, but it is the same picture)
-    cut_t = target.cuts is not None and np.any((target.cuts >= n0) & (target.cuts <= n1 + 1))
+    cut_t = reference.cuts is not None and np.any((reference.cuts >= n0) & (reference.cuts <= n1 + 1))
     cut_s = source.cuts is not None and np.any((source.cuts >= u.a1 + 1) & (source.cuts <= t.a0))
     if not (cut_t or cut_s):
         return False
-    edge = min(source.sim(u.a1, target, u.n(u.a1, ratio)), source.sim(t.a0, target, t.n(t.a0, ratio)))
+    edge = min(source.sim(u.a1, reference, u.n(u.a1, ratio)), source.sim(t.a0, reference, t.n(t.a0, ratio)))
     rich = lambda v, i: (v.detail[i] >= 3.0) if v.detail is not None else bool(v.valid[i])  # noqa: E731
     vals = []
     for f in range(n0, min(n1, n0 + 200) + 1):  # long ranges: the first 200 frames are enough
         a = int(round((f - d) / ratio))
-        if 0 <= a < len(source) and 0 <= f < len(target) and rich(source, a) and rich(target, f):
-            vals.append(source.sim(a, target, f))
+        if 0 <= a < len(source) and 0 <= f < len(reference) and rich(source, a) and rich(reference, f):
+            vals.append(source.sim(a, reference, f))
     if not vals:
         return False  # nothing to compare: a low-match range, as before
     vals = np.array(vals)
@@ -543,7 +543,7 @@ def _gap_differs(u, t, ratio: float, source: Video, target: Video) -> bool:
 
 
 def sort_segments(segments: list, ratio: float):
-    """Target order and no overlaps in the target (a target shot can only be in one segment; walking in
+    """Reference order and no overlaps in the reference (a reference shot can only be in one segment; walking in
     order already guarantees it, this only trims the frame of a soft edge)."""
     segments = sorted(segments, key=lambda t: t.n(t.a0, ratio))
     for left, right in zip(segments, segments[1:]):
@@ -552,11 +552,11 @@ def sort_segments(segments: list, ratio: float):
     return [t for t in segments if t.a1 >= t.a0]
 
 
-def source_used_once(segments: list, source: Video, target: Video, ratio: float) -> list:
+def source_used_once(segments: list, source: Video, reference: Video, ratio: float) -> list:
     """A source frame can only be used once in the whole film. If two segments use the same source frames
-    (e.g. a logo that is at the start and at the end of both versions: the target start matched with the
+    (e.g. a logo that is at the start and at the end of both versions: the reference start matched with the
     source end, because the picture is the same), the one that is out of the order of the film loses them: the
-    one whose source position does not fit between the segments next to it in the target. On a tie, the
+    one whose source position does not fit between the segments next to it in the reference. On a tie, the
     shorter one. The loser is taken out; its frames are a gap that the segments next to it take later, frame
     by frame from their side, wherever the picture keeps matching at their offset (see
     video.rescale.extend_segments and continue_offsets)."""
@@ -601,7 +601,7 @@ def source_used_once(segments: list, source: Video, target: Video, ratio: float)
     return sort_segments(segs, ratio)
 
 
-def differences(segments: list, source: Video, target: Video, ratio: float):
+def differences(segments: list, source: Video, reference: Video, ratio: float):
     """Classifies what lies between consecutive common segments."""
     diffs = []
     edges = [None] + segments + [None]
@@ -610,7 +610,7 @@ def differences(segments: list, source: Video, target: Video, ratio: float):
         a_start = left.a1 + 1 if left else 0
         a_end = right.a0 - 1 if right else len(source) - 1
         n_start = left.n(left.a1, ratio) + 1 if left else 0
-        n_end = right.n(right.a0, ratio) - 1 if right else len(target) - 1
+        n_end = right.n(right.a0, ratio) - 1 if right else len(reference) - 1
         fa, fn = a_end - a_start + 1, n_end - n_start + 1
         if fa <= 0 and fn == 0:
             continue
@@ -620,7 +620,7 @@ def differences(segments: list, source: Video, target: Video, ratio: float):
             and len(v.valid) > x1
             and float(np.mean(~v.valid[x0 : x1 + 1])) >= 0.8
         )
-        if fa > 0 and fn > 0 and black(source, a_start, a_end) and black(target, n_start, n_end):
+        if fa > 0 and fn > 0 and black(source, a_start, a_end) and black(reference, n_start, n_end):
             # black (or a fade to black) in both versions, with different lengths: it is not replaced
             # material, it is the same transition, longer or shorter
             diffs.append(
