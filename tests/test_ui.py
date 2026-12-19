@@ -613,3 +613,49 @@ def test_the_clips_of_v1_and_a2_are_selected_for_markers(editor):
         QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(mx + 30, my))
         assert m.marker_t(m.sel) > t0
     assert len(m.save_payload()["ref_markers"]) == 2
+
+
+def test_trimming_at_a_crossfade_and_at_a_silence(editor):
+    """Inside a wide crossfade, right at its cut the clips are trimmed (the crossfade keeps its length); the edge
+    between the target audio and a silence is dragged both ways."""
+    m, tl = editor.model, editor.timeline
+    r = tl.rows()["source"]
+    y = int(r["y"] + r["h"] - 8)  # (the lower part, where the crossfade box is)
+    xf = next((x for x in m.d["xfades"] if x["kind"] == "x" and x["ms"] >= 20), None)
+    if xf is not None:
+        span = (xf["t1"] - xf["t0"]) * 8
+        tl.a, tl.b = xf["cut"] - span / 2, xf["cut"] + span / 2
+        tl.update()
+        cut, ms = xf["cut"], xf["ms"]
+        x = int(round(tl.x(cut)))
+        tl._hover((x, y))
+        assert tl.edge is not None and tl.cursor().shape() == Qt.SizeHorCursor
+        QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        QTest.mouseMove(tl, QPoint(x - 30, y))
+        QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x - 30, y))
+        b = next(q for q in m.d["xfades"] if q["kind"] == "x" and abs(q["cut"] - cut) < (xf["t1"] - xf["t0"]) * 4)
+        assert b["cut"] != cut and abs(b["ms"] - ms) < 1.5
+        m.undo()
+        xm = int(tl.x((xf["t0"] + xf["t0"] + xf["t1"]) / 3 + (xf["t1"] - xf["t0"]) / 12))  # (inside, off the cut)
+        if abs(xm - x) > 6 and xm - tl.x(xf["t0"]) > 4:
+            tl._hover((xm, y))
+            assert tl.edge is None and tl.cursor().shape() == Qt.SizeAllCursor
+    a, b2, _k = next(g for g in m.d["a1gaps"] if not g[2] and g[1] - g[0] > 1)
+    mid = m.d and round((a + b2) / 2 * m.fps) / m.fps
+    m.blank_add(mid, b2)
+    m.derive()
+    tl.a, tl.b = mid - 2, mid + 2
+    tl.update()
+    x = int(round(tl.x(mid)))
+    yy = int(r["y"] + r["h"] / 2)
+    tl._hover((x, yy))
+    assert tl.bedge is not None and tl.cursor().shape() == Qt.SizeHorCursor
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, yy))
+    QTest.mouseMove(tl, QPoint(x + 60, yy))
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x + 60, yy))
+    edge = next(g[1] for g in m.d["a1gaps"] if not g[2] and g[0] <= a + 1e-6 < g[1])
+    assert edge > mid + 0.5
+    m.undo()
+    assert any(abs(g[1] - mid) < 1e-6 and not g[2] for g in m.d["a1gaps"])
+    m.blank_remove(0, m.duration)
+    m.derive()

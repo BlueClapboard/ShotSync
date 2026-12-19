@@ -341,3 +341,23 @@ def test_the_clips_of_v1_and_a2_take_markers_only():
     assert m.model["refs"]["target"]["markers"]
     m.sel = Item("ref", None, track="frames")
     assert m.mark(1.0).clip[0] == "frames" and m.model["refs"]["frames"]["markers"]
+
+
+def test_the_target_audio_grows_into_a_silence():
+    """The edge between a range with the target audio and a silence moves both ways."""
+    m = EditModel(analysis(), FPS, DURATION)
+    m.derive()
+    a, b, _k = next(g for g in m.d["a1gaps"] if not g[2] and g[1] - g[0] > 1)
+    mid = (a + b) / 2
+    m.blank_add(mid, b)  # (silence after the middle)
+    m.derive()
+    m.blank_edge_to(mid, True, mid + 0.2)  # (the target audio into the silence)
+    assert [a, mid + 0.2, False] in [[round(x, 9) for x in g[:2]] + [g[2]] for g in m.d["a1gaps"]] or \
+        any(abs(g[1] - (mid + 0.2)) < 1e-9 and not g[2] for g in m.d["a1gaps"])  # fmt: skip
+    m.blank_edge_to(mid + 0.2, True, mid - 0.3)  # (the silence into the target audio)
+    assert any(abs(g[0] - (mid - 0.3)) < 1e-9 and g[2] for g in m.d["a1gaps"])
+    m.blank_remove(0, DURATION)
+    m.blank_add(a, mid)  # (silence before)
+    m.derive()
+    m.blank_edge_to(mid, False, mid - 0.25)
+    assert any(abs(g[0] - (mid - 0.25)) < 1e-9 and not g[2] for g in m.d["a1gaps"])

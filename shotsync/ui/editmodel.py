@@ -443,6 +443,15 @@ class EditModel:
                 out.append([b, e])
         self.model["blanks"] = out
 
+    def blank_edge_to(self, t0: float, right: bool, t: float) -> None:
+        """The edge between a range with the target audio and a silence (right: the silence after it), from t0 to
+        t: the target audio grows into the silence, or the silence into it."""
+        if right:
+            self.blank_add(t, t0) if t < t0 else self.blank_remove(t0, t)
+        else:
+            self.blank_add(t0, t) if t > t0 else self.blank_remove(t, t0)
+        self.derive()
+
     # --- splitting ---------------------------------------------------------------------------------------
 
     def _split_marks(self, left: dict, right: dict, row: str) -> None:

@@ -54,6 +54,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
         self.drag = None
         self.mouse = None
         self.edge = self.cut_at = self.track_sel = self.xf_hover = None
+        self.bedge = None  # (the edge between the target audio and a silence under the mouse)
         self.hover_clip = -1
         self.in_p = self.out_p = None  # the in and out points (I / O)
         self.range_sel = None  # a fragment of audio selected with the Range tool: (row "source"/"target", t0, t1)

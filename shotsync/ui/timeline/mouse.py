@@ -50,12 +50,12 @@ class TimelineMouse:
         row = self.row_at(y)
         tracks = x >= LABEL and row is not None
         fh = self.fade_handle_at(x, y) if tracks and self.tool == "select" and row == "source" and not self.locked("source") else None
-        wide = self._wide_xfade(x, y) if tracks and self.tool == "select" and not fh else None
-        if tracks and self.tool in ("select", "ripple") and not fh and not wide:
-            e = self.edge_at(x, y)
+        self.bedge = None
+        if tracks and self.tool in ("select", "ripple") and not fh:
+            e = self._trim_edge(x, y)
             self.edge = e if e and not self.locked(e["row"]) else None
-        elif wide:
-            self.edge = None
+            if not self.edge and row == "source" and not self.locked("source"):
+                self.bedge = self.blank_edge_at(x, y)
         if tracks and self.tool == "track" and not self.locked(row):
             self.track_sel = (row, self.m.items_from(row, self.t(x)))
         if tracks and self.tool == "cut":
@@ -78,7 +78,7 @@ class TimelineMouse:
             cur = Qt.PointingHandCursor
         elif self.xf_hover and self._xfade_part(self.xf_hover, x) == "move":
             cur = Qt.SizeAllCursor  # (inside a crossfade: it moves)
-        elif fh or self.edge or self.xf_hover:
+        elif fh or self.edge or self.bedge or self.xf_hover:
             cur = Qt.SizeHorCursor
         elif self.tool == "hand":
             cur = Qt.OpenHandCursor
@@ -125,10 +125,13 @@ class TimelineMouse:
             fh = self.fade_handle_at(x, y)
             if fh:
                 return {**common, "kind": "fade", "i": fh[0], "side": fh[1]}
-        if self.tool in ("select", "ripple") and not (self.tool == "select" and self._wide_xfade(x, y)):
-            e = self.edge_at(x, y)
+        if self.tool in ("select", "ripple"):
+            e = self._trim_edge(x, y)
             if e:
                 return {**common, "kind": "edge", "i": e["i"], "side": e["side"], "t0": e["t"], "ripple": self.tool == "ripple"}
+            be = self.blank_edge_at(x, y) if row == "source" else None
+            if be:  # (between the target audio and a silence: the target audio grows into it, or the silence)
+                return {**common, "kind": "bedge", **be}
         it = self.item_at(x, y)
         if it and it.kind == "xfade" and self.tool == "select":
             b = self.m.xfade_of(it)
@@ -208,8 +211,36 @@ class TimelineMouse:
                 where = T("centred") if not shift else T("{0} ms after the cut", f"{shift:+d}")
                 d["label"] = f"{T('Crossfade')} {ms} ms · {where}"
 
-        m.drag(d["base"], {"move": move, "edge": edge, "slip": slip, "fade": fade, "xfade": xfade}[d["kind"]])
+        def bedge():
+            f = 1 / m.fps
+            t = max(d["lo"] + f, min(d["hi"] - f, m.snap_time(self.t(x), None, self.snap, self.px_per_s())))
+            m.blank_edge_to(d["t0"], d["right"], t)
+            d["label"] = T("Target audio") + " " + self._delta_text("source", (t - d["t0"]) * (1 if d["right"] else -1))
+
+        m.drag(d["base"], {"move": move, "edge": edge, "slip": slip, "fade": fade, "xfade": xfade, "bedge": bedge}[d["kind"]])
         self.update()
+
+    def _trim_edge(self, x: float, y: float):
+        """The edge of the clips to trim under the mouse, or None: inside a crossfade wide enough to be moved, only
+        right at its cut (as in Premiere; the crossfade goes with the cut, keeping its length)."""
+        e = self.edge_at(x, y)
+        if not e:
+            return None
+        wide = self._wide_xfade(x, y) if self.tool == "select" else None
+        if wide and not (self._xfade_part(wide, x) == "move" and abs(self.x(e["t"]) - x) <= 4):
+            return None
+        return e
+
+    def blank_edge_at(self, x: float, y: float):
+        """Where a range with the target audio meets a silence in A1, under the mouse: {t0, right (the silence
+        after it), lo, hi (the two ranges)} or None."""
+        if self.row_at(y) != "source" or x < LABEL:
+            return None
+        g = self.m.d["a1gaps"]
+        for p, q in zip(g, g[1:]):
+            if abs(p[1] - q[0]) < 1e-6 and p[2] != q[2] and abs(self.x(p[1]) - x) <= 5:
+                return {"t0": p[1], "right": q[2], "lo": p[0], "hi": q[1]}
+        return None
 
     def _wide_xfade(self, x: float, y: float):
         """A crossfade under the mouse wide enough on screen to be moved or resized (it goes before the edge of
