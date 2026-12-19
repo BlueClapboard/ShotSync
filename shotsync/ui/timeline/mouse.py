@@ -319,7 +319,7 @@ class TimelineMouse:
             return
         if y < self.rows()["picture"]["y"]:  # the ruler and the Sync bar: the playhead follows the mouse
             self._scrub = True
-            self._seek_to(x)
+            self._seek_to(x, snap=bool(e.modifiers() & Qt.ShiftModifier))
             return
         mods = e.modifiers()
         self.drag = None
@@ -410,8 +410,8 @@ class TimelineMouse:
     def _follow_mouse(self, x: float, y: float, mods) -> None:
         """What the mouse at (x, y) does: the playhead or what is dragged follows it, or the hover (the view may
         have moved under the mouse: _edge_step calls it again with the same place)."""
-        if self._scrub:  # (the playhead stays on the visible tracks: the view moves at the edges)
-            self._seek_to(min(max(x, LABEL), LABEL + self.track_width()), throttle=True)
+        if self._scrub:  # (the playhead stays on the visible tracks: the view moves at the edges; Shift: it snaps)
+            self._seek_to(min(max(x, LABEL), LABEL + self.track_width()), throttle=True, snap=bool(mods & Qt.ShiftModifier))
             return
         d = self.drag
         if d and d.get("theight"):  # (the height of a track follows the mouse)
@@ -616,9 +616,24 @@ class TimelineMouse:
         self._hover(None)
         self.update()
 
-    def _seek_to(self, x: float, throttle: bool = False) -> None:
+    def playhead_snap(self, t: float, near_px: float = 10.0) -> float:
+        """Where the playhead dragged with Shift lands (as in Premiere): on the nearest cut of V2 or A1 (also the
+        reference audio clips and the ranges left silent), marker, in or out point, or the start or end of the film,
+        if one is within near_px of the mouse; otherwise where the mouse is."""
+        m = self.m
+        cands = [0.0, m.duration] + [p for p in (self.in_p, self.out_p) if p is not None]
+        cands += [a for a, b, *_r in m.d["segments"]] + [b for a, b, *_r in m.d["segments"]]
+        cands += [a for a, b, *_r in m.d["audio"]] + [b for a, b, *_r in m.d["audio"]]
+        cands += [a for a, b, *_r in m.d["a1gaps"]] + [b for a, b, *_r in m.d["a1gaps"]]
+        cands += [mt for mt, *_r in m.clip_marks()] + [mk["t"] for mk in m.model["markers"]]
+        px = self.px_per_s()
+        best = min(cands, key=lambda c: abs(c - t), default=None)
+        return best if best is not None and abs(best - t) * px <= near_px else t
+
+    def _seek_to(self, x: float, throttle: bool = False, snap: bool = False) -> None:
         now = time.monotonic()
-        self.m.pos = self.frame(self.t(x))
+        t = self.t(x)
+        self.m.pos = self.frame(self.playhead_snap(t) if snap else t)
         self.move_playhead()
         if not throttle:
             self.seek.emit(self.m.pos)

@@ -19,6 +19,7 @@ SHORTCUTS = [  # (group, [(what, keys)]): the window of the editor's Keyboard sh
         ('Start / end of the film', 'Home / End'),
         ('Next / previous item', 'Tab / Shift+Tab'),
         ('Go to the in / out point', 'Shift+I / Shift+O'),
+        ('Playhead snapped to the cuts and markers', 'Shift + drag on the ruler'),
     ]),
     ('Tools', [
         ('Selection', 'V'),
@@ -74,7 +75,7 @@ SHORTCUTS = [  # (group, [(what, keys)]): the window of the editor's Keyboard sh
 MOUSE_SHORTCUTS = {  # (done with the mouse: shown as text, not as keys)
     'Drag the lower edge of its header', 'Alt + wheel on the headers', 'Shift + wheel on the headers',
     'Add Ctrl to Alt + wheel or Shift + wheel', 'Double click on a header', 'Shift + double click on a header',
-    'Drag the bar above it',
+    'Drag the bar above it', 'Shift + drag on the ruler',
 }
 TOOLS = [  # (tool, tooltip, svg): the tool column of the editor
     ('select', 'Selection tool (V): click to select; drag a clip to move it; drag an edge to trim it (Ctrl: rolling edit)',  # noqa: E501

@@ -649,5 +649,7 @@
  "Add Ctrl to Alt + wheel or Shift + wheel": "Añadir Ctrl a Alt + rueda o Mayús + rueda",
  "Offset of the selection, 1 ms": "Mover lo que suena en la selección, 1 ms",
  "Alt+Shift+← / Alt+Shift+→": "Alt+Mayús+← / Alt+Mayús+→",
- "clips (peak {0} dBFS): lowered {1} dB": "satura (pico {0} dBFS): bajado {1} dB"
+ "clips (peak {0} dBFS): lowered {1} dB": "satura (pico {0} dBFS): bajado {1} dB",
+ "Playhead snapped to the cuts and markers": "Cabezal pegado a los cortes y marcadores",
+ "Shift + drag on the ruler": "Mayús + arrastrar en la regla"
 }

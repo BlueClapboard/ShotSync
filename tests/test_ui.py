@@ -807,3 +807,28 @@ def test_select_all_takes_the_reference_audio_clips_too(editor):
     QTest.keyClick(tl, Qt.Key_A, Qt.ControlModifier | Qt.ShiftModifier)
     assert not m.sel_list()
     editor._after()
+
+
+def test_shift_snaps_the_dragged_playhead_to_the_cuts(editor):
+    """Dragging the playhead on the ruler with Shift (as in Premiere): near a cut it lands on it; without Shift, where
+    the mouse is."""
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    m, tl = editor.model, editor.timeline
+    a = m.d["segments"][1][0]
+    tl.a, tl.b = a - 1.0, a + 1.0  # (a frame is wider than the 10 px it snaps from)
+    tl.update()
+    y = int(tl.rows()["picture"]["y"] - 4)  # (the ruler)
+    x = int(tl.x(a) - 8)  # (8 px before the cut: the frame before it)
+
+    def move(mods):
+        tl.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPointF(x, y), QPointF(x, y), Qt.NoButton, Qt.LeftButton, mods))
+
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x - 40, y))
+    move(Qt.NoModifier)
+    assert abs(m.pos - tl.frame(tl.t(x))) < 1e-9 and m.pos < a - 1e-6
+    move(Qt.ShiftModifier)
+    assert abs(m.pos - tl.frame(a)) < 1e-9
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(x, y))
+    editor._after()
