@@ -95,6 +95,12 @@ class TimelineMouse:
         self.setCursor(cur)
 
     def wheelEvent(self, e) -> None:
+        if e.position().x() < LABEL:  # (on the headers: the heights with Alt / Shift; else up and down the tracks)
+            if self.wheel_heights(e):
+                e.accept()
+            else:
+                e.ignore()
+            return
         d = e.angleDelta()
         if e.modifiers() & Qt.ShiftModifier or abs(d.x()) > abs(d.y()):
             self.pan(-(d.x() or d.y()) / self.track_width() * (self.b - self.a))
@@ -537,6 +543,11 @@ class TimelineMouse:
 
     def mouseDoubleClickEvent(self, e) -> None:
         x = e.position().x()
+        if x < LABEL - 4 and self.header_at(x, e.position().y()) is None:  # (the empty part of a header)
+            k = self.resizable_at(e.position().y())
+            if k:
+                self.toggle_height(k, bool(e.modifiers() & Qt.ShiftModifier))
+            return
         mk = self.marker_at(x, e.position().y())
         if mk is not None:
             self.m.sel = Item("marker", mk)

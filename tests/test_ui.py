@@ -493,12 +493,19 @@ def test_the_range_tool_selects_a_fragment_to_learn_from(editor):
 
 
 def test_track_heights_and_the_timeline_height(editor):
-    """The lower edge of a header changes the height of its track; the handle above the timeline makes all of
-    them taller or shorter together (the pictures get the rest); both are kept; double click: the usual ones."""
+    """As in Premiere: the lower edge of a header changes its track (1:1); a double click on the empty part of a
+    header, normal / expanded (Shift: all of its kind); Alt + wheel on the headers, one track, Shift + wheel all
+    (Ctrl finer); Shift+= / Shift+-; the handle above only gives the panel room (the tracks do not change), double
+    click: as high as its tracks."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QWheelEvent
+
     from shotsync.ui.editor.widgets import SplitHandle
-    from shotsync.ui.timeline.heights import MIN_H, default_heights
+    from shotsync.ui.timeline.common import LABEL
+    from shotsync.ui.timeline.heights import FINE, MIN_H, STEP, default_heights, expanded_heights
 
     tl = editor.timeline
+    tl.reset_heights()
     r = tl.rows()["source"]
     h0, total0 = r["h"], tl.height()
     y = int(r["y"] + r["h"] + 1)
@@ -511,16 +518,62 @@ def test_track_heights_and_the_timeline_height(editor):
     assert tl.track_h["source"] == h0 + 60
     tl.set_heights({"picture": 1})
     assert tl.track_h["picture"] == MIN_H["picture"]
+    tl.reset_heights()
+
+    def wheel(row, mods, notches=1):
+        rr = tl.rows()[row]
+        pos = QPointF(30, rr["y"] + rr["h"] / 2)
+        ev = QWheelEvent(pos, tl.mapToGlobal(pos), QPoint(), QPoint(0, 120 * notches), Qt.NoButton, mods,
+                         Qt.NoScrollPhase, False)  # fmt: skip
+        tl.wheelEvent(ev)
+
+    wheel("target", Qt.AltModifier)
+    assert tl.track_h["target"] == default_heights()["target"] + STEP
+    assert tl.track_h["source"] == default_heights()["source"]
+    wheel("target", Qt.AltModifier | Qt.ControlModifier, -1)
+    assert tl.track_h["target"] == default_heights()["target"] + STEP - FINE
+    wheel("source", Qt.ShiftModifier)
+    assert tl.track_h["picture"] == default_heights()["picture"] + STEP
+    tl.reset_heights()
+    a = tl.a
+    wheel("source", Qt.NoModifier)  # (no zoom on the headers)
+    assert tl.a == a and tl.track_h == {**tl.track_h, **default_heights()}
+
+    def dclick(row, mods=Qt.NoModifier):
+        rr = tl.rows()[row]
+        xs = [x for x in range(4, LABEL - 5) if tl.header_at(x, rr["y"] + rr["h"] - 4) is None]
+        QTest.mouseDClick(tl, Qt.LeftButton, mods, QPoint(xs[-1], int(rr["y"] + rr["h"] - 4)))
+
+    dclick("source")
+    assert tl.track_h["source"] == expanded_heights()["source"]
+    assert tl.track_h["target"] == default_heights()["target"]
+    dclick("source")
+    assert tl.track_h["source"] == default_heights()["source"]
+    dclick("target", Qt.ShiftModifier)
+    assert tl.track_h["source"] == expanded_heights()["source"] and tl.track_h["target"] == expanded_heights()["target"]
+    assert tl.track_h["picture"] == default_heights()["picture"]
+    QTest.keyClick(tl, Qt.Key_Underscore, Qt.ShiftModifier)
+    assert all(tl.track_h[k] == MIN_H[k] for k in MIN_H)
+    QTest.keyClick(tl, Qt.Key_Asterisk, Qt.ShiftModifier)
+    assert all(tl.track_h[k] == expanded_heights()[k] for k in MIN_H)
+    tl.reset_heights()
+
     handle = editor.findChild(SplitHandle)
-    before = tl.tracks_total()
-    pic = editor.stage.height()
+    area = editor.timeline_area
+    before, pic, h = dict(tl.track_h), editor.stage.height(), area.height()
     QTest.mousePress(handle, Qt.LeftButton, Qt.NoModifier, QPoint(5, 4))
-    QTest.mouseMove(handle, QPoint(5, -40))
-    QTest.mouseRelease(handle, Qt.LeftButton, Qt.NoModifier, QPoint(5, -40))
-    wait_for(lambda: editor.stage.height() < pic, what="the pictures to give room")
-    assert tl.tracks_total() > before
+    QTest.mouseMove(handle, QPoint(5, -36))
+    QTest.mouseRelease(handle, Qt.LeftButton, Qt.NoModifier, QPoint(5, -36))
+    wait_for(lambda: area.height() > h, what="the panel to follow the mouse")
+    assert editor.stage.height() < pic and tl.track_h == before
+    QTest.mousePress(handle, Qt.LeftButton, Qt.NoModifier, QPoint(5, 4))
+    QTest.mouseMove(handle, QPoint(5, 104))
+    QTest.mouseRelease(handle, Qt.LeftButton, Qt.NoModifier, QPoint(5, 104))
+    wait_for(lambda: area.height() == h - 60, what="the panel to get smaller")
+    assert area.verticalScrollBar().maximum() > 0 and tl.track_h == before  # (the tracks scroll)
     QTest.mouseDClick(handle, Qt.LeftButton, Qt.NoModifier, QPoint(5, 4))
-    assert all(tl.track_h[k] == default_heights()[k] for k in ("picture", "frames", "source", "target"))
+    wait_for(lambda: area.height() == tl.rows()["height"], what="the panel as high as its tracks")
+    assert area.want is None
 
 
 def test_the_razor_tool_shows_a_razor(editor):

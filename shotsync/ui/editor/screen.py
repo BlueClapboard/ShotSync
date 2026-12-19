@@ -121,8 +121,9 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
 
         bottom = QVBoxLayout()  # (the handle in the gap above the timeline, not one more gap)
         bottom.setSpacing(0)
-        bottom.addWidget(SplitHandle(self.timeline, self.stage))  # (the height of the timeline against the pictures)
-        bottom.addWidget(self._timeline_panel())
+        panel = self._timeline_panel()
+        bottom.addWidget(SplitHandle(self.timeline_area, self.stage))  # (the room of the timeline against the pictures)
+        bottom.addWidget(panel)
         lay.addLayout(bottom)
         self.toast = Toast(self)
         self.timeline.seek.connect(self._seek)

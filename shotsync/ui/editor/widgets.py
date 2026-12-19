@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
+    QScrollArea,
     QSizePolicy,
     QWidget,
 )
@@ -88,9 +90,14 @@ class Meters(QWidget):
         self.setToolTip(T("Level of each channel of the audio being played (click: clear the clip lights)"))
         self._resize()
 
+    twin = None  # (a spacer below, as wide as the meters and the gap before them)
+
     def _resize(self) -> None:
         n = len(self.names)
-        self.setFixedSize(n * (self.W + self.GAP) + self.SCALE if n else 0, self.tl.rows()["height"])
+        w = n * (self.W + self.GAP) + self.SCALE if n else 0
+        self.setFixedSize(w, self.tl.rows()["height"])
+        if self.twin is not None:
+            self.twin.setFixedWidth(w + 6 if w else 0)
 
     def update_levels(self, levels, names) -> None:
         now = time.monotonic()
@@ -175,19 +182,66 @@ class Viewer(QWidget):
             self.player.setGeometry(self.rect())
 
 
+class TimelineArea(QScrollArea):
+    """The tracks of the timeline (and the level meters beside them) in a panel of their own height, as in Premiere:
+    the handle above gives it more or less room without changing the tracks; when they do not fit, a scroll bar
+    (the wheel on the headers goes up and down them). Until the handle is dragged it is as high as the tracks."""
+
+    KEY = "editor/timeline_h"
+    MIN = 60
+
+    def __init__(self, content: QWidget, timeline):
+        super().__init__()
+        self.tl = timeline
+        self.setWidget(content)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background:transparent; }")
+        self.want = None  # px chosen with the handle (None: as high as the tracks)
+        try:
+            from ..prefs import settings
+
+            self.want = int(settings().value(self.KEY, 0) or 0) or None
+        except (ValueError, TypeError):
+            pass
+        timeline.on_heights = self.updateGeometry
+
+    def natural(self) -> int:
+        return self.tl.rows()["height"]
+
+    def sizeHint(self) -> QSize:
+        return QSize(super().sizeHint().width(), max(self.MIN, self.want or self.natural()))
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(super().minimumSizeHint().width(), self.MIN)
+
+    def set_want(self, h, save: bool = False) -> None:
+        self.want = None if h is None else max(self.MIN, int(h))
+        self.updateGeometry()
+        if save:
+            try:
+                from ..prefs import settings
+
+                settings().setValue(self.KEY, self.want or 0)
+            except (ValueError, TypeError):
+                pass
+
+
 class SplitHandle(QWidget):
-    """Between the pictures and the timeline (as in Premiere): dragged up, the timeline gets taller (all its tracks
-    together, keeping their proportions) and the pictures smaller; dragged down, the other way. Double click: the
-    usual heights. Nothing is drawn on it but a lighter band while the mouse is over it."""
+    """Between the pictures and the timeline (as in Premiere): it follows the mouse, giving the timeline panel more
+    room and the pictures less, or the other way; the tracks keep their heights. Double click: the panel as high as
+    its tracks. Nothing is drawn on it but a lighter band while the mouse is over it."""
 
     MIN_PICTURES = 160  # px the pictures keep at least
 
-    def __init__(self, timeline, stage, parent=None):
+    def __init__(self, area: TimelineArea, stage, parent=None):
         super().__init__(parent)
-        self.tl, self.stage, self.start, self.hover = timeline, stage, None, False
+        self.area, self.stage, self.start, self.hover = area, stage, None, False
         self.setFixedHeight(8)
         self.setCursor(Qt.SizeVerCursor)
-        self.setToolTip(T("Drag to give the timeline more or less height; double click: the usual heights"))
+        self.setToolTip(T("Drag to give the timeline more or less room; double click: as high as its tracks"))
 
     def enterEvent(self, _e) -> None:
         self.hover = True
@@ -205,27 +259,21 @@ class SplitHandle(QWidget):
 
     def mousePressEvent(self, e) -> None:
         if e.button() == Qt.LeftButton:
-            from ..timeline.heights import RESIZABLE
-
-            self.start = (e.globalPosition().y(), {k: self.tl.track_h[k] for k in RESIZABLE}, self.stage.height())
+            self.start = (e.globalPosition().y(), self.area.height(), self.stage.height())
 
     def mouseMoveEvent(self, e) -> None:
         if self.start is None:
             return
-        from ..timeline.heights import MIN_H
-
-        y0, base, pictures = self.start
-        total0 = sum(base.values())
-        total = total0 - (e.globalPosition().y() - y0)
-        total = max(sum(MIN_H.values()), min(total, total0 + max(0, pictures - self.MIN_PICTURES)))
-        self.tl.scale_tracks(total, base)
+        y0, h0, pictures = self.start
+        h = h0 - (e.globalPosition().y() - y0)  # (1:1 with the mouse)
+        self.area.set_want(min(h, h0 + max(0, pictures - self.MIN_PICTURES)))
 
     def mouseReleaseEvent(self, _e) -> None:
         if self.start is not None:
             self.start = None
-            self.tl.save_heights()
+            self.area.set_want(self.area.want, save=True)
             self.update()
 
     def mouseDoubleClickEvent(self, _e) -> None:
         self.start = None
-        self.tl.reset_heights()
+        self.area.set_want(None, save=True)

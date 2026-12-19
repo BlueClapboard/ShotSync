@@ -106,6 +106,10 @@ class TimelineKeys:
             self.go_marker(-1)
         elif not ctrl and e.text() == ".":
             self.go_marker(1)
+        elif shift and not ctrl and not alt and k in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Asterisk):
+            self.all_heights("expanded")  # (as in Premiere; on a Spanish keyboard Shift++ is *)
+        elif shift and not ctrl and not alt and k in (Qt.Key_Minus, Qt.Key_Underscore):
+            self.all_heights("min")
         elif (ctrl and e.text() in ("+", "=") or (ctrl and k in (Qt.Key_Plus, Qt.Key_Equal))) and self.locked("source"):
             self.message.emit(T("The track is locked."))
         elif ctrl and e.text() in ("+", "=") or (ctrl and k in (Qt.Key_Plus, Qt.Key_Equal)):
