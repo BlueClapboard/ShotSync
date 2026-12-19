@@ -661,3 +661,31 @@ def test_trimming_at_a_crossfade_and_at_a_silence(editor):
     m.blank_remove(0, m.duration)
     m.derive()
     tl.snap = snap
+
+
+def test_the_keyboard_shortcuts_button_and_the_sync_bar_height(editor):
+    """Keyboard shortcuts, left above the timeline: a menu by groups with each key (only to read); the Sync bar
+    changes its height as the other tracks."""
+    from PySide6.QtWidgets import QPushButton
+
+    from shotsync.ui.timeline.heights import MIN_H
+
+    b = next(x for x in editor.findChildren(QPushButton) if x.text() == "Atajos de teclado")
+    assert b.menu() is editor.shortcuts_menu
+    subs = [a.menu() for a in editor.shortcuts_menu.actions() if a.menu()]
+    assert [s.title() for s in subs] == ["Reproducción", "Navegación", "Herramientas", "Edición", "Marcadores", "Vista", "Pistas"]
+    texts = [a.text() for s in subs for a in s.actions()]
+    assert "Reproducir / pausa\tEspacio" in texts and all("\t" in t for t in texts)
+    tl = editor.timeline
+    r = tl.rows()["sync"]
+    h0 = r["h"]
+    y = int(r["y"] + r["h"] + 1)
+    assert tl.track_edge_at(20, y) == "sync"
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(20, y))
+    QTest.mouseMove(tl, QPoint(20, y + 20))
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(20, y + 20))
+    assert tl.rows()["sync"]["h"] == h0 + 20
+    tl.set_heights({"sync": 1})
+    assert tl.track_h["sync"] == MIN_H["sync"]
+    tl.grab()  # (drawn at its least)
+    tl.reset_heights()

@@ -352,14 +352,15 @@ class TimelineDrawing:
 
     def draw_sync(self, g, r: dict) -> None:
         d, M = self.m.d, self.m.model
-        lane1, lane2 = (r["y"] + 3, 8), (r["y"] + 13, 8)
+        lh = max(4.0, (r["h"] - 8) / 2)  # (the two lanes grow with the bar: picture above, sound below)
+        lane1, lane2 = (r["y"] + 3, lh), (r["y"] + 5 + lh, lh)
         C = theme.SYNC_COLORS
 
-        def fill(a, b, col, lane):
+        def fill(a, b, col, lane, least=1):
             if not self._on(a, b):
                 return
             x0 = round(self.x(a))
-            x1 = max(round(self.x(b)), x0 + 1)
+            x1 = max(round(self.x(b)), x0 + least)
             g.fillRect(QRectF(x0, lane[0], x1 - x0, lane[1]), QColor(col))
 
         for a, b, *_r in d["segments"]:
@@ -369,12 +370,12 @@ class TimelineDrawing:
         for g_ in M["audio"]:
             if g_.get("measured") == "unverified":
                 fill(g_["start"], g_["end"], C["unverified"], lane1)
-        for a, b, blank in d["a1gaps"]:
-            if not blank and b - a > 0.02:
-                fill(a, b, C["targetaudio"], lane2)
         for G in self.m.groups:
             for f in G["frags"]:
                 fill(f["start"], f["end"], C["srcaudio"] if f.get("measured") == "unverified" else C["ok"], lane2)
+        for a, b, blank in d["a1gaps"]:  # (over the clips and at least 2 px, as the differences: seen in the whole film)
+            if not blank and b - a > 0.02:
+                fill(a, b, theme.TARGET_AUDIO_BRIGHT, lane2, 2)
 
     def draw_clip(self, g, a: float, b: float, r: dict, colors, label: str = "") -> dict:
         """A clip as Premiere draws it: a box with a darker strip on top with its name; returns where its

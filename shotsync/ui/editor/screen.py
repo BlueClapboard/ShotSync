@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import icons, prefs, theme
+from .. import prefs, theme
 from ..editmodel import EditModel
 from ..i18n import T
 from ..timeline import Timeline
@@ -84,19 +84,13 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         pol = QSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         pol.setHeightForWidth(True)
         self.tools_box.setSizePolicy(pol)
+        bar.addWidget(self._shortcuts_button(), 0, Qt.AlignVCenter)
         bar.addWidget(self.tools_box, 1)
         self.match_label = QLabel()  # the waveform check of the selected clip
         self.match_label.setProperty("muted", True)
         self.match_label.hide()
         bar.addWidget(self.match_label, 0, Qt.AlignVCenter)
         bar.addWidget(self.pitch_box, 0, Qt.AlignVCenter)
-        helpq = QLabel("?")
-        helpq.setFixedSize(22, 22)
-        helpq.setAlignment(Qt.AlignCenter)
-        helpq.setStyleSheet(f"border:1px solid #363c47; border-radius:11px; color:{theme.MUTED}; font-size:12px;")
-        helpq.setToolTip(T(icons.HELP_TIP))
-        helpq.setCursor(Qt.WhatsThisCursor)
-        bar.addWidget(helpq, 0, Qt.AlignVCenter)
         self.play_btn = QPushButton("▶")
         self.play_btn.setProperty("primary", True)
         self.play_btn.setMinimumWidth(56)

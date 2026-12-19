@@ -5,7 +5,71 @@ LOG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="curre
 SETTINGS = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19 12a7 7 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h5l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6a7 7 0 0 0 .1-1z"></path></svg>'
 SNAP = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3v5a4.5 4.5 0 0 0 9 0V3h-3v5a1.5 1.5 0 0 1-3 0V3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M3.5 5.2h3M9.5 5.2h3" stroke="currentColor" stroke-width="1.4"/></svg>'
 SNAP_TIP = 'Snap to the cuts, the playhead and the markers (S)'
-HELP_TIP = 'Space: play / pause · ←/→: 1 frame · Shift+←/→: 1 s · ↑/↓: previous / next cut · Home/End · +/−: zoom · \\: show all · Ctrl+K: split at the playhead · V: selection · A: track select forward · B: ripple edit · C: razor · Y: slip · R: range · H: hand · Z: zoom · S: snap · Delete: delete · Alt+←/→: offset of the selection · M: marker · , / .: previous / next marker · 1–5: views · F: zoom to the selection · Tab: next item · J / K / L: back / stop / play (K+J, K+L: 1 frame) · I / O: in / out (Shift: go there; Ctrl+Shift+X: clear; Ctrl+Shift+Space: play them in a loop) · Q / W: ripple trim to the playhead · Shift+Delete: delete and close the gap · G: gain · Ctrl++ / Ctrl+−: gain ±1 dB · Shift or Ctrl + click: add to or take out of the selection · Ctrl+A: select all · Ctrl+Shift+A: select nothing · Alt + wheel on a header: its height (Shift: all; Ctrl: finer) · double click on a header: normal / expanded height · Shift+= / Shift+−: all the tracks expanded / at their least · right button: menu · Ctrl+Z / Ctrl+Y: undo / redo · Ctrl+S: save · Esc: back'
+SHORTCUTS = [  # (group, [(what, keys)]): the menu of the editor's Keyboard shortcuts button (only to read)
+    ('Playback', [
+        ('Play / pause', 'Space'),
+        ('Back / stop / play', 'J / K / L'),
+        ('1 frame back / forward, stopped', 'K+J / K+L'),
+        ('Play from in to out in a loop', 'Ctrl+Shift+Space'),
+    ]),
+    ('Navigation', [
+        ('1 frame back / forward', '← / →'),
+        ('1 second back / forward', 'Shift+← / →'),
+        ('Previous / next cut', '↑ / ↓'),
+        ('Start / end of the film', 'Home / End'),
+        ('Next / previous item', 'Tab / Shift+Tab'),
+        ('Go to the in / out point', 'Shift+I / Shift+O'),
+    ]),
+    ('Tools', [
+        ('Selection', 'V'),
+        ('Track select forward', 'A'),
+        ('Ripple edit', 'B'),
+        ('Razor', 'C'),
+        ('Slip', 'Y'),
+        ('Range', 'R'),
+        ('Hand', 'H'),
+        ('Zoom', 'Z'),
+        ('Snap on / off', 'S'),
+    ]),
+    ('Editing', [
+        ('Split at the playhead', 'Ctrl+K'),
+        ('Delete (silence)', 'Del'),
+        ('Delete and close the gap', 'Shift+Delete'),
+        ('Ripple trim the start / end to the playhead', 'Q / W'),
+        ('Offset of the selection, 1 frame', 'Alt+← / →'),
+        ('Audio gain…', 'G'),
+        ('Gain +1 / −1 dB', 'Ctrl++ / Ctrl+−'),
+        ('Select all', 'Ctrl+A'),
+        ('Select nothing', 'Ctrl+Shift+A'),
+        ('Add to or take out of the selection', 'Shift or Ctrl + click'),
+        ('Menu of the selection', 'Right button'),
+        ('Undo / redo', 'Ctrl+Z / Ctrl+Y'),
+        ('Save', 'Ctrl+S'),
+    ]),
+    ('Markers', [
+        ('Marker (of the selected clip, or of the film)', 'M'),
+        ('Previous / next marker', ', / .'),
+        ('In / out point', 'I / O'),
+        ('Clear the in and out points', 'Ctrl+Shift+X'),
+    ]),
+    ('View', [
+        ('Zoom in / out', '+ / −'),
+        ('Show the whole film', '\\'),
+        ('Zoom to the selection', 'F'),
+        ('Views of the pictures', '1–5'),
+        ('Back (leave the editor)', 'Esc'),
+    ]),
+    ('Tracks', [
+        ('Height of a track', 'Drag the lower edge of its header'),
+        ('Height of the track under the mouse', 'Alt + wheel on the headers'),
+        ('Height of all the tracks', 'Shift + wheel on the headers'),
+        ('Finer steps', 'Ctrl + Alt / Shift + wheel'),
+        ('Normal / expanded height', 'Double click on a header'),
+        ('All of the same kind', 'Shift + double click on a header'),
+        ('All the tracks expanded / at their least', 'Shift+= / Shift+−'),
+        ('Room of the timeline', 'Drag the bar above it'),
+    ]),
+]
 TOOLS = [  # (tool, tooltip, svg): the tool column of the editor
     ('select', 'Selection tool (V): click to select; drag a clip to move it; drag an edge to trim it (Ctrl: rolling edit)',  # noqa: E501
      '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2v11l2.8-2.7 1.9 4.2 1.7-.8-1.9-4.1h4z" fill="currentColor" stroke="currentColor" stroke-width=".8" stroke-linejoin="round"/></svg>'),

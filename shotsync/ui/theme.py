@@ -21,6 +21,7 @@ OK = "#3b7a57"
 IMAGE = "#8a5cc4"
 UNVERIFIED = "#ef5a52"
 TARGET_AUDIO = "#2c5d8f"
+TARGET_AUDIO_BRIGHT = "#5aa2ff"  # (the editor's Sync bar: seen over the green, also when it is very short)
 SOURCE_AUDIO = "#2a4a3a"
 DIFF = "#f0c93a"
 BAD = "#e46a6a"

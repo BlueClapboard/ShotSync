@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QSizePolicy,
     QSlider,
@@ -106,6 +107,19 @@ class EditorLayout:
         self.times.setStyleSheet(f"color:{theme.MUTED}; font-size:12.5px;")
         bar.addWidget(self.times)
         return bar
+
+    def _shortcuts_button(self) -> QPushButton:
+        """Keyboard shortcuts: a menu of what each key does, by groups, only to read (nothing happens on a click)."""
+        b = QPushButton(T("Keyboard shortcuts"))
+        b.setFocusPolicy(Qt.NoFocus)
+        menu = QMenu(b)
+        for group, items in icons.SHORTCUTS:
+            sub = menu.addMenu(T(group))
+            for what, keys in items:
+                sub.addAction(f"{T(what)}\t{T(keys)}")
+        b.setMenu(menu)
+        self.shortcuts_menu = menu
+        return b
 
     def _timeline_panel(self) -> QWidget:
         """the tool column, the timeline with its corner (the playhead time, snap), the zoom bar,
