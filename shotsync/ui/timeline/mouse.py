@@ -22,6 +22,9 @@ class TimelineMouse:
         self.hover_clip = -1
         if pos is None:
             self.setCursor(Qt.ArrowCursor)
+            if self.height_hover:
+                self.height_hover = None
+                self.update()
             return
         x, y = pos
         row = self.row_at(y)
@@ -44,8 +47,14 @@ class TimelineMouse:
             self.hover_clip = next((k for k, (a, b, *_r) in enumerate(self.m.d["audio"]) if a <= t < b), -1)
             if not self.edge and not fh:
                 self.xf_hover = self.xfade_at(x, y)
+        th = self.track_edge_at(x, y)
+        if th != self.height_hover:  # (the edge of a track under the mouse: drawn a little lighter)
+            self.height_hover = th
+            self.update()
         hd = self.header_at(x, y)
-        if hd:
+        if th:
+            cur = Qt.SizeVerCursor
+        elif hd:
             cur = Qt.PointingHandCursor
         elif self.xf_hover and self._xfade_part(self.xf_hover, x) == "move":
             cur = Qt.SizeAllCursor  # (inside a crossfade: it moves)
@@ -209,6 +218,10 @@ class TimelineMouse:
         x, y = e.position().x(), e.position().y()
         if e.button() != Qt.LeftButton:
             return
+        th = self.track_edge_at(x, y)
+        if th:  # (the lower edge of a header: the height of that track)
+            self.drag = {"x": x, "y": y, "a": self.a, "moved": False, "theight": th, "h0": self.track_h[th]}
+            return
         hd = self.header_at(x, y)
         if hd:
             self.header_click(*hd)
@@ -324,6 +337,10 @@ class TimelineMouse:
             self._seek_to(min(max(x, LABEL), LABEL + self.track_width()), throttle=True)
             return
         d = self.drag
+        if d and d.get("theight"):  # (the height of a track follows the mouse)
+            d["moved"] = True
+            self.set_heights({d["theight"]: d["h0"] + y - d["y"]})
+            return
         if d:
             if abs(x - d["x"]) > 3:
                 d["moved"] = True
@@ -397,6 +414,9 @@ class TimelineMouse:
             return
         d, self.drag = self.drag, None
         if not d:
+            return
+        if d.get("theight"):
+            self.save_heights()
             return
         self._hover((x, y))
         if d.get("cmark") is not None:

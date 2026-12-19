@@ -173,3 +173,59 @@ class Viewer(QWidget):
     def resizeEvent(self, _e) -> None:
         if self.player is not None:
             self.player.setGeometry(self.rect())
+
+
+class SplitHandle(QWidget):
+    """Between the pictures and the timeline (as in Premiere): dragged up, the timeline gets taller (all its tracks
+    together, keeping their proportions) and the pictures smaller; dragged down, the other way. Double click: the
+    usual heights. Nothing is drawn on it but a lighter band while the mouse is over it."""
+
+    MIN_PICTURES = 160  # px the pictures keep at least
+
+    def __init__(self, timeline, stage, parent=None):
+        super().__init__(parent)
+        self.tl, self.stage, self.start, self.hover = timeline, stage, None, False
+        self.setFixedHeight(8)
+        self.setCursor(Qt.SizeVerCursor)
+        self.setToolTip(T("Drag to give the timeline more or less height; double click: the usual heights"))
+
+    def enterEvent(self, _e) -> None:
+        self.hover = True
+        self.update()
+
+    def leaveEvent(self, _e) -> None:
+        self.hover = False
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        if self.hover or self.start is not None:
+            g = QPainter(self)
+            g.fillRect(self.rect().adjusted(0, 2, 0, -2), QColor("#2e3440"))
+            g.end()
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.LeftButton:
+            from ..timeline.heights import RESIZABLE
+
+            self.start = (e.globalPosition().y(), {k: self.tl.track_h[k] for k in RESIZABLE}, self.stage.height())
+
+    def mouseMoveEvent(self, e) -> None:
+        if self.start is None:
+            return
+        from ..timeline.heights import MIN_H
+
+        y0, base, pictures = self.start
+        total0 = sum(base.values())
+        total = total0 - (e.globalPosition().y() - y0)
+        total = max(sum(MIN_H.values()), min(total, total0 + max(0, pictures - self.MIN_PICTURES)))
+        self.tl.scale_tracks(total, base)
+
+    def mouseReleaseEvent(self, _e) -> None:
+        if self.start is not None:
+            self.start = None
+            self.tl.save_heights()
+            self.update()
+
+    def mouseDoubleClickEvent(self, _e) -> None:
+        self.start = None
+        self.tl.reset_heights()

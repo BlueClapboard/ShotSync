@@ -14,12 +14,13 @@ from ..i18n import T
 from .common import GAP, LABEL, RULER, SR, STRIP
 from .draw import TimelineDrawing
 from .drops import TimelineDrops, TimelineRange
+from .heights import TimelineHeights
 from .keys import TimelineKeys
 from .mouse import TimelineMouse
 from .wave import Wave
 
 
-class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, TimelineRange, QWidget):
+class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, TimelineRange, TimelineHeights, QWidget):
     """The tracks of the editor for an EditModel (shotsync.ui.editmodel)."""
 
     seek = Signal(float)  # the playhead moved by the user (s)
@@ -57,6 +58,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
         self.in_p = self.out_p = None  # the in and out points (I / O)
         self.range_sel = None  # a fragment of audio selected with the Range tool: (row "source"/"target", t0, t1)
         self.eq_auto_active = False  # the automatic equalization applies (the option on, an analysis that has it)
+        self.load_heights()  # (the height of each track, as it was left: heights)
         self.setMouseTracking(True)
         self.setAcceptDrops(True)  # (a fade type dragged from the Effects panel: drops)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -71,6 +73,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
     def rows(self) -> dict:
         y, rows = RULER + 2, {}
         for k, label, h in theme.TRACKS:
+            h = self.track_h.get(k, h) if hasattr(self, "track_h") else h
             rows[k] = {"y": y, "h": h, "label": label}
             y += h + GAP
         rows["height"] = y

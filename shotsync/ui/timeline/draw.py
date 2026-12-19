@@ -22,10 +22,13 @@ class TimelineDrawing:
         g.setRenderHint(QPainter.Antialiasing, True)
         W, rows = self.width(), self.rows()
         g.fillRect(0, 0, W, self.height(), QColor(theme.EDITOR["background"]))
-        for k, _label, h in theme.TRACKS:
+        for k, _label, _h in theme.TRACKS:
             r = rows[k]
             g.fillRect(QRectF(LABEL, r["y"], W - LABEL - 8, r["h"]), QColor(theme.EDITOR["track_sync" if k == "sync" else "track"]))
-            g.fillRect(QRectF(0, r["y"] + r["h"], W, GAP), QColor(theme.EDITOR["track_gap"]))
+            gap = QColor(theme.EDITOR["track_gap"])
+            if k == self.height_hover:  # (its lower edge under the mouse: it can be dragged)
+                gap = gap.lighter(220)
+            g.fillRect(QRectF(0, r["y"] + r["h"], W, GAP), gap)
             self.draw_header(g, k, r)
         self.draw_ruler(g, W)
         g.save()

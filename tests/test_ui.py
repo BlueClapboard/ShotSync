@@ -490,3 +490,34 @@ def test_the_range_tool_selects_a_fragment_to_learn_from(editor):
     assert tl.range_sel is None
     dlg.close()
     assert tl.tool == "select"
+
+
+def test_track_heights_and_the_timeline_height(editor):
+    """The lower edge of a header changes the height of its track; the handle above the timeline makes all of
+    them taller or shorter together (the pictures get the rest); both are kept; double click: the usual ones."""
+    from shotsync.ui.editor.widgets import SplitHandle
+    from shotsync.ui.timeline.heights import MIN_H, default_heights
+
+    tl = editor.timeline
+    r = tl.rows()["source"]
+    h0, total0 = r["h"], tl.height()
+    y = int(r["y"] + r["h"] + 1)
+    assert tl.track_edge_at(20, y) == "source"
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(20, y))
+    QTest.mouseMove(tl, QPoint(20, y + 60))
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(20, y + 60))
+    assert tl.rows()["source"]["h"] == h0 + 60 and tl.height() == total0 + 60
+    tl.load_heights()  # (kept in the settings)
+    assert tl.track_h["source"] == h0 + 60
+    tl.set_heights({"picture": 1})
+    assert tl.track_h["picture"] == MIN_H["picture"]
+    handle = editor.findChild(SplitHandle)
+    before = tl.tracks_total()
+    pic = editor.stage.height()
+    QTest.mousePress(handle, Qt.LeftButton, Qt.NoModifier, QPoint(5, 4))
+    QTest.mouseMove(handle, QPoint(5, -40))
+    QTest.mouseRelease(handle, Qt.LeftButton, Qt.NoModifier, QPoint(5, -40))
+    wait_for(lambda: editor.stage.height() < pic, what="the pictures to give room")
+    assert tl.tracks_total() > before
+    QTest.mouseDClick(handle, Qt.LeftButton, Qt.NoModifier, QPoint(5, 4))
+    assert all(tl.track_h[k] == default_heights()[k] for k in ("picture", "frames", "source", "target"))

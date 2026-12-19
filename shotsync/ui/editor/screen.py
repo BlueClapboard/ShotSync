@@ -70,6 +70,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         self.viewer = Viewer()
         sl.addWidget(self.viewer)
         lay.addWidget(stage, 1)
+        self.stage = stage
         self.note = QLabel()
         self.note.setStyleSheet("color:#e0b85a; font-size:12px;")
         self.note.setMinimumHeight(16)
@@ -116,7 +117,13 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
 
         self.timeline.waves["source"].set_sign(effective(self.polarity_option, self.analysis.get("source_polarity")))
         self.timeline.eq_auto_active = bool(self.eq_auto and self.analysis.get("eq"))
-        lay.addWidget(self._timeline_panel())
+        from .widgets import SplitHandle
+
+        bottom = QVBoxLayout()  # (the handle in the gap above the timeline, not one more gap)
+        bottom.setSpacing(0)
+        bottom.addWidget(SplitHandle(self.timeline, self.stage))  # (the height of the timeline against the pictures)
+        bottom.addWidget(self._timeline_panel())
+        lay.addLayout(bottom)
         self.toast = Toast(self)
         self.timeline.seek.connect(self._seek)
         self.timeline.scrub.connect(self._scrub)
