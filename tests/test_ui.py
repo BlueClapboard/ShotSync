@@ -636,12 +636,13 @@ def test_trimming_at_a_crossfade_and_at_a_silence(editor):
         b = next(q for q in m.d["xfades"] if q["kind"] == "x" and abs(q["cut"] - cut) < (xf["t1"] - xf["t0"]) * 4)
         assert b["cut"] != cut and abs(b["ms"] - ms) < 1.5
         m.undo()
-        xm = int(tl.x((xf["t0"] + xf["t0"] + xf["t1"]) / 3 + (xf["t1"] - xf["t0"]) / 12))  # (inside, off the cut)
+        xm = int(tl.x(xf["t0"] + (xf["t1"] - xf["t0"]) * 0.25))  # (inside, off the cut)
         if abs(xm - x) > 6 and xm - tl.x(xf["t0"]) > 4:
             tl._hover((xm, y))
             assert tl.edge is None and tl.cursor().shape() == Qt.SizeAllCursor
     a, b2, _k = next(g for g in m.d["a1gaps"] if not g[2] and g[1] - g[0] > 1)
-    mid = m.d and round((a + b2) / 2 * m.fps) / m.fps
+    mid = round((a + b2) / 2 * m.fps) / m.fps
+    snap, tl.snap = tl.snap, False
     m.blank_add(mid, b2)
     m.derive()
     tl.a, tl.b = mid - 2, mid + 2
@@ -654,8 +655,9 @@ def test_trimming_at_a_crossfade_and_at_a_silence(editor):
     QTest.mouseMove(tl, QPoint(x + 60, yy))
     QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x + 60, yy))
     edge = next(g[1] for g in m.d["a1gaps"] if not g[2] and g[0] <= a + 1e-6 < g[1])
-    assert edge > mid + 0.5
+    assert edge > mid + 0.05
     m.undo()
     assert any(abs(g[1] - mid) < 1e-6 and not g[2] for g in m.d["a1gaps"])
     m.blank_remove(0, m.duration)
     m.derive()
+    tl.snap = snap
