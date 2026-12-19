@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
 )
@@ -40,9 +41,37 @@ def pyav_ready() -> bool:
     return False
 
 
+def to_front(w) -> None:
+    """The window in front, once it is open (at start-up). Windows only lets a program come to the front right
+    after a click: started from the .bat, while it loads (Qt, PyAV...) that moment may have passed, and the window
+    would open behind the others (only flashing in the taskbar). There it joins for an instant the input of the
+    window that is in front, comes in front and lets go (it does not stay on top of the others)."""
+    w.raise_()
+    w.activateWindow()
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        u, k = ctypes.windll.user32, ctypes.windll.kernel32
+        hwnd = int(w.winId())
+        fg = u.GetForegroundWindow()
+        if not fg or fg == hwnd:
+            return
+        theirs, mine = u.GetWindowThreadProcessId(fg, None), k.GetCurrentThreadId()
+        joined = theirs != mine and u.AttachThreadInput(mine, theirs, True)
+        try:
+            u.BringWindowToTop(hwnd)
+            u.SetForegroundWindow(hwnd)
+        finally:
+            if joined:
+                u.AttachThreadInput(mine, theirs, False)
+    except (AttributeError, OSError):
+        pass
+
+
 def main(argv=None) -> int:
     """The ShotSync window (python -m shotsync.launcher, ShotSync.bat / .command / .sh). Returns the exit code."""
-    import os
     import shutil
 
     ap = argparse.ArgumentParser(prog="shotsync.launcher", description="ShotSync window")
@@ -86,6 +115,7 @@ def main(argv=None) -> int:
     w.resize(min(1500, screen.width() - 40), min(950, screen.height() - 40))
     w.move(screen.center() - w.rect().center())
     w.showMaximized()
+    QTimer.singleShot(0, lambda: to_front(w))  # (once it is shown)
     code = app.exec()
     if w.job is not None:  # (closing the window stops a running analysis or export: closeEvent)
         w.job.cancel()
