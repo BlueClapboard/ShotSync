@@ -556,9 +556,13 @@ def _project_job(
         from .. import state
         from ..audio.polarity import effective
 
+        from ..audio.extraction import trim_of
+
         sign = effective(getattr(args, "source_polarity", "auto"), state.run.source_polarity)
+        trim = trim_of(state.run.loudness)  # (it clips: lowered as a whole, as in the final audio)
+        adapt = (["volume=-1"] if sign < 0 else []) + ([f"volume={trim:.4f}dB"] if trim else [])
         return (
-            (str(path), args.source_track, round(speed_factor, 12)) + ((-1,) if sign < 0 else ()),
+            (str(path), args.source_track, round(speed_factor, 12)) + ((-1,) if sign < 0 else ()) + ((("trim", trim),) if trim else ()),
             project_audio,
             (
                 path,
@@ -570,7 +574,7 @@ def _project_job(
                 if args.pitch != "keep"
                 else _t("source audio (speed corrected, pitch kept)"),
             ),
-            dict(adapt=["volume=-1"]) if sign < 0 else {},  # (its phase inverted: audio/polarity)
+            dict(adapt=adapt) if adapt else {},  # (its phase inverted: audio/polarity; lowered if it clips)
             "source_audio",
         )
     if key == "reference_audio":

@@ -520,6 +520,9 @@ def run() -> None:
             except (subprocess.CalledProcessError, OSError, ValueError) as e:
                 log.info(_t("  the loudness of the audio could not be measured ({0})").format(e))
             if state.run.loudness:
+                if state.run.loudness.get("source_trim_db"):  # (it clips: lowered as a whole, extraction.source_trim)
+                    log.info(_t("  the source audio clips (peak {0:+.1f} dBFS): lowered {1:.1f} dB")
+                             .format(state.run.loudness["source_peak_db"], -state.run.loudness["source_trim_db"]))  # fmt: skip
                 log.info(_t("  reference audio level: {0:+.1f} dB so that its overall loudness matches the source audio")
                          .format(state.run.loudness["gain_db"]))  # fmt: skip
             state.run.eq = None

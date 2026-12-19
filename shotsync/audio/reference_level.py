@@ -2,6 +2,10 @@
 analysis (the overall baseline, measured once and saved), the export and the editor, so that what the editor
 shows and plays is what is exported.
 
+The source audio that clips (its loudest sample at 0 dBFS or over it, measured in the analysis in the same reading
+as its loudness) is lowered as a whole, just enough for that sample to be at -1 dBFS (extraction.source_trim), and
+everything is measured on it as it is then: the overall baseline, the ceiling, the local corrections.
+
 The level of each such range, in dB:
   overall baseline (the whole film: the reference audio as loud as the source audio, ITU-R BS.1770)
   + local correction (the source audio up to 10 s before and after the range, at most ±3 dB)
@@ -22,7 +26,7 @@ from .. import state
 from ..i18n import _t
 from ..log import log
 from ..utils import cache_errors, save_npz
-from .extraction import audio_info, extract_audio
+from .extraction import audio_info, extract_audio, read_peak, source_trim, trim_of  # noqa: F401 (trim_of: also from here)
 from .mixing import (
     CLIP_CEILING_DB,
     _integrated_difference,
@@ -39,16 +43,19 @@ MIN_CONTEXT = 1.0  # s: a side with less source audio than this does not count
 
 class Reader:
     """Pieces of the source audio (at a timeline offset, with the speed corrected) and of the reference audio,
-    at the measuring rate, with their own channels, as float in [-1, 1]. Nothing is kept on disk."""
+    at the measuring rate, with their own channels, as float in [-1, 1]. Nothing is kept on disk. source_gain_db:
+    the source audio lowered as a whole because it clips (trim_of)."""
 
-    def __init__(self, source, source_track, reference, reference_track, speed: float = 1.0, keep_pitch: bool = False):
+    def __init__(self, source, source_track, reference, reference_track, speed: float = 1.0, keep_pitch: bool = False,
+                 source_gain_db: float = 0.0):  # fmt: skip
         self.source, self.source_track = source, int(source_track or 0)
+        self.source_gain_db = float(source_gain_db or 0.0)
         self.reference, self.reference_track = reference, int(reference_track or 0)
         self.speed, self.keep_pitch = float(speed or 1.0), bool(keep_pitch)
         self.cs = audio_info(Path(source), self.source_track)[1]
         self.ct = audio_info(Path(reference), self.reference_track)[1]
 
-    def _read(self, path, track, channels, begin, length, speed, keep_pitch) -> np.ndarray:
+    def _read(self, path, track, channels, begin, length, speed, keep_pitch, gain_db=0.0) -> np.ndarray:
         n = int(round(length * SR))
         out = np.zeros((max(n, 0), channels), np.float32)
         if n <= 0:
@@ -60,7 +67,7 @@ class Reader:
                 return out
         try:
             raw = extract_audio(Path(path), track, SR, None, speed, "f32le", begin=begin,
-                                chunk_duration=length / speed, keep_pitch=keep_pitch)  # fmt: skip
+                                chunk_duration=length / speed, keep_pitch=keep_pitch, gain_db=gain_db)  # fmt: skip
         except subprocess.CalledProcessError:
             return out
         x = np.frombuffer(raw, np.float32)
@@ -70,14 +77,15 @@ class Reader:
 
     def source_audio(self, t0: float, t1: float, A: float) -> np.ndarray:
         """The source audio that plays at [t0, t1) of the timeline with offset A."""
-        return self._read(self.source, self.source_track, self.cs, (t0 - A) / self.speed, t1 - t0, self.speed, self.keep_pitch)
+        return self._read(self.source, self.source_track, self.cs, (t0 - A) / self.speed, t1 - t0, self.speed, self.keep_pitch,
+                          self.source_gain_db)  # fmt: skip
 
     def reference_audio(self, t0: float, t1: float) -> np.ndarray:
         return self._read(self.reference, self.reference_track, self.ct, t0, t1 - t0, 1.0, False)
 
 
 FRAME = 0.4  # s: the loudness frames (BS.1770 blocks)
-PROFILE_VERSION = 2
+PROFILE_VERSION = 3  # (3: with the loudest sample of the track)
 
 
 def _frames(raw: Path, channels: int, report=None) -> np.ndarray:
@@ -96,25 +104,27 @@ def _frames(raw: Path, channels: int, report=None) -> np.ndarray:
     return np.concatenate(parts) if parts else np.array([])
 
 
-def save_profile(path, track: int, speed: float, raw: Path, channels: int, report=None) -> np.ndarray:
+def save_profile(path, track: int, speed: float, raw: Path, channels: int, report=None, peak=None) -> np.ndarray:
     """Keeps the loudness of a whole track (see _profile) from its audio at SR Hz (s16, its channels), extracted
-    in the same reading as the audio the analysis measures (audio.sync._extracted_audio)."""
+    in the same reading as the audio the analysis measures (audio.sync._extracted_audio), with its loudest
+    sample (dBFS, extraction.read_peak; None: not measured)."""
     from ..video.reader import cache_write, track_suffix
 
     l = _frames(Path(raw), channels, report)
     try:
         save_npz(cache_write(Path(path), track_suffix(".loudness.npz", track)), l=l, track=int(track or 0), speed=float(speed), sr=SR,
-                 version=PROFILE_VERSION)  # fmt: skip
+                 version=PROFILE_VERSION, peak=np.nan if peak is None else float(peak))  # fmt: skip
     except OSError:
         pass
     return l
 
 
-def _profile(path, track: int, speed: float, label: str) -> np.ndarray:
+def _profile(path, track: int, speed: float, label: str, with_peak: bool = False):
     """The loudness of a whole audio track in 400 ms frames (LUFS, BS.1770, K-weighted, with its channels), on
     its timeline (the speed corrected). Normally measured in the same reading as the audio the analysis
     measures and kept in the reference's work folder; if it is not there (that audio came from an earlier
-    analysis), the track is read now, once (from the copy made while reading the video, if there is one)."""
+    analysis), the track is read now, once (from the copy made while reading the video, if there is one).
+    with_peak: (loudness, its loudest sample in dBFS or None)."""
     from ..video.reader import cache_file_track
 
     path, track = Path(path), int(track or 0)
@@ -123,16 +133,19 @@ def _profile(path, track: int, speed: float, label: str) -> np.ndarray:
         if cache.stat().st_mtime > path.stat().st_mtime:
             with np.load(cache) as d:
                 if (int(d["track"]) == track and float(d["speed"]) == float(speed) and int(d["sr"]) == SR
-                        and int(d["version"]) == PROFILE_VERSION):  # fmt: skip
-                    return d["l"]
+                        and int(d["version"]) in ((PROFILE_VERSION,) if with_peak else (2, PROFILE_VERSION))):  # fmt: skip
+                    pk = float(d["peak"]) if "peak" in d.files else np.nan  # (2: the same loudness, without it)
+                    return (d["l"], pk if np.isfinite(pk) else None) if with_peak else d["l"]
     except cache_errors():
         pass
-    return read_profiles(path, track, speed, label)[0]
+    r = read_profiles(path, track, speed, label)
+    return (r[0], r[2]) if with_peak else r[0]
 
 
 def read_profiles(path, track: int, speed: float, label: str) -> tuple:
     """Reads a whole audio track once (from the copy made while reading the video, if there is one) and keeps
-    its loudness profile and its spectrum (audio/eq) in the reference's work folder: (loudness, spectrum)."""
+    its loudness profile and its spectrum (audio/eq) in the reference's work folder: (loudness, spectrum, its loudest
+    sample in dBFS or None)."""
     from . import eq
     from .extraction import extract_measure_and_loudness
 
@@ -144,10 +157,11 @@ def read_profiles(path, track: int, speed: float, label: str) -> tuple:
 
         origin = _start_time(path)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=state.run.temp_dir) as tmp:  # (in the run's one)
-        raw, spec = Path(tmp) / "a.raw", Path(tmp) / "s.raw"
-        extract_measure_and_loudness(src, idx, 8000, speed, SR, raw, label, origin, spec_sr=eq.SR, spec_file=spec)
-        loud = save_profile(path, track, speed, raw, audio_info(src, idx)[1])
-        return loud, eq.save_profile(path, track, speed, spec)
+        raw, spec, pk = Path(tmp) / "a.raw", Path(tmp) / "s.raw", Path(tmp) / "peak.txt"
+        extract_measure_and_loudness(src, idx, 8000, speed, SR, raw, label, origin, spec_sr=eq.SR, spec_file=spec, peak_file=pk)
+        peak = read_peak(pk)
+        loud = save_profile(path, track, speed, raw, audio_info(src, idx)[1], peak=peak)
+        return loud, eq.save_profile(path, track, speed, spec), peak
 
 
 def spectrum_profile(path, track: int, speed: float, label: str):
@@ -168,17 +182,21 @@ def spectrum_profile(path, track: int, speed: float, label: str):
 def measure_baseline(segs: list, args, speed: float) -> dict | None:
     """The overall baseline, measured once in the analysis over all the material both audios share: the gain
     (dB) that makes the reference audio as loud as the source audio (integrated loudness, BS.1770) and the ceiling
-    (LUFS short-term: the loudest part of the source audio, 95th percentile). None if it cannot be measured.
-    The two videos are read one after the other (at the same time, from the same disk, it is slower)."""
+    (LUFS short-term: the loudest part of the source audio, 95th percentile), with the loudest sample of the source
+    audio (source_peak_db) and how much it is lowered as a whole because it clips (source_trim_db, see
+    extraction.source_trim): the gain and the ceiling are those of the source audio lowered. None if it cannot be
+    measured. The two videos are read one after the other (at the same time, from the same disk, it is slower)."""
     common = sorted((g.start, g.end, g.A) for g in segs if g.A is not None and g.end > g.start)
     if not common:
         return None
     try:
-        ls = _profile(args.source, args.source_track, speed, _t("measuring the loudness of the source audio"))
+        ls, peak = _profile(args.source, args.source_track, speed, _t("measuring the loudness of the source audio"), True)
         lt = _profile(args.reference, args.reference_track, 1.0, _t("measuring the loudness of the reference audio"))
     except (subprocess.CalledProcessError, OSError) as e:
         log.info(_t("  the loudness of the audio could not be measured ({0})").format(e))
         return None
+    trim = source_trim(peak)
+    ls = ls + trim  # (a gain moves the loudness by as much)
     l_src, l_ref, short = [], [], []
     for a, b, A in common:
         i = np.arange(int(np.ceil(a / FRAME)), int(b / FRAME))
@@ -196,7 +214,8 @@ def measure_baseline(segs: list, args, speed: float) -> dict | None:
     ceiling = float(np.percentile(st, 95)) if len(st) >= 10 else None
     if g is None:
         return None
-    return {"gain_db": round(float(np.clip(g, -30, 30)), 3), "ceiling": None if ceiling is None else round(ceiling, 3)}
+    return {"gain_db": round(float(np.clip(g, -30, 30)), 3), "ceiling": None if ceiling is None else round(ceiling, 3),
+            "source_peak_db": None if peak is None else round(float(peak), 3), "source_trim_db": trim}  # fmt: skip
 
 
 def range_level(reader: Reader, a: float, b: float, left, right, base: dict, user_db: float = 0.0,

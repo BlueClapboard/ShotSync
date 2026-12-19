@@ -211,6 +211,9 @@ def quick_global_gain(
     free_total = sum(g.end - g.start - long - 2 for g in usable)
     if not usable or free_total <= 0:
         return None
+    from .extraction import trim_of
+
+    trim = trim_of(state.run.loudness)  # (the source audio that clips, lowered as a whole)
     ca = audio_info(args.source, args.source_track)[1]
     cv = audio_info(args.reference, args.reference_track)[1]
     l_src_t, l_ref_t = [], []
@@ -233,6 +236,7 @@ def quick_global_gain(
                     "f32le",
                     begin=max(0.0, (t0 - g.A) / speed_factor),
                     chunk_duration=long / speed_factor,
+                    gain_db=trim,
                 ),
                 np.float32,
             )
@@ -316,19 +320,36 @@ def build_audio(
     log.info(_t("  source audio channel layout: {0}").format(mix.description))
     k = _k_weighting(sr)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=state.run.temp_dir) as tmp:  # (in the run's one)
-        f_src = Path(tmp) / "source.raw"
+        f_src, f_peak = Path(tmp) / "source.raw", Path(tmp) / "peak.txt"
+        # the source audio that clips, lowered as a whole (measured in the analysis: reference_level), and extracted in
+        # floating point, so that nothing is cut off at 0 dBFS; its loudest sample is checked again on the way (the
+        # speed and pitch correction at this rate can give a slightly different one)
+        from .extraction import read_peak, source_trim, trim_of
+
+        trim = trim_of(state.run.loudness)
         extract_audio(
             args.source,
             args.source_track,
             sr,
             channels,
             speed_factor,
-            "s32le",
+            "f32le",
             str(f_src),
             progress_label=_t("preparing the source audio at full quality"),
             keep_pitch=args.pitch == "keep",
+            gain_db=trim,
+            peak_file=f_peak,
         )
-        x = np.memmap(f_src, np.int32, "r").reshape(-1, channels)
+        x = np.memmap(f_src, np.float32, "r").reshape(-1, channels)
+        peak = read_peak(f_peak)
+        if trim:
+            log.info(_t("  the source audio clips (peak {0:+.1f} dBFS): lowered {1:.1f} dB").format(
+                float(state.run.loudness.get("source_peak_db") or 0.0), -trim))
+        more = source_trim(peak)
+        src_scale = 2**31 * 10 ** (more / 20)  # (in the scale of the 32-bit samples)
+        if more:
+            log.info((_t("  the source audio still clips here (peak {0:+.1f} dBFS): lowered {1:.1f} dB more") if trim else
+                      _t("  the source audio clips (peak {0:+.1f} dBFS): lowered {1:.1f} dB")).format(peak, -more))  # fmt: skip
         ref_audio = None
         if cover_gaps:
             n_ref = {"mono": 1, "stereo": 2}.get(mix.effective, channels)
@@ -358,6 +379,7 @@ def build_audio(
             a, b = max(start_from, 0), min(start_from + (end - start), len(x))
             if b > a:
                 out[a - start_from : b - start_from] = x[a:b]
+            out = np.rint(out * src_scale)  # (to 32-bit samples, rounded as ffmpeg does)
             return -out if sign < 0 else out
 
         def read_reference(start, end):
@@ -514,7 +536,7 @@ def build_audio(
             from .reference_level import Reader, range_level
 
             reader = Reader(args.source, args.source_track, args.reference, args.reference_track, speed_factor,
-                            args.pitch == "keep")  # fmt: skip
+                            args.pitch == "keep", trim)  # fmt: skip
         # the equalization of each range (audio/eq: the same as the editor's and the preview's)
         from . import eq
 

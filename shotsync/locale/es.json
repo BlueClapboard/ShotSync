@@ -414,5 +414,7 @@
  "equalization of the reference audio where it covers an unmatched range: auto (it sounds like the source audio around it, default) or off": "ecualización del audio de la referencia donde cubre un intervalo sin correspondencia: auto (suena como el audio de la fuente que lo rodea, por defecto) u off (desactivada)",
  "  the source audio has its phase inverted against the reference audio ({0} of {1} windows): it is inverted": "  el audio de la fuente tiene la fase invertida respecto al audio de la referencia ({0} de {1} ventanas): se invierte",
  "  the source audio is inverted (its phase, against the reference audio)": "  se invierte el audio de la fuente (su fase, respecto al audio de la referencia)",
- "polarity of the source audio in the outputs: auto (inverted if the analysis finds its phase inverted against the reference audio, default), normal or inverted": "polaridad del audio de la fuente en las salidas: auto (invertida si el análisis encuentra su fase invertida respecto al audio de la referencia, por defecto), normal o inverted (invertida)"
+ "polarity of the source audio in the outputs: auto (inverted if the analysis finds its phase inverted against the reference audio, default), normal or inverted": "polaridad del audio de la fuente en las salidas: auto (invertida si el análisis encuentra su fase invertida respecto al audio de la referencia, por defecto), normal o inverted (invertida)",
+ "  the source audio clips (peak {0:+.1f} dBFS): lowered {1:.1f} dB": "  el audio de la fuente satura (pico {0:+.1f} dBFS): bajado {1:.1f} dB",
+ "  the source audio still clips here (peak {0:+.1f} dBFS): lowered {1:.1f} dB more": "  el audio de la fuente aún satura aquí (pico {0:+.1f} dBFS): bajado {1:.1f} dB más"
 }

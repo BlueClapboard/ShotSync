@@ -16,7 +16,7 @@ from ..i18n import _t
 from ..log import log, progress
 from ..utils import cache_errors, duration, save_npz
 from ..video.reader import Video, cache_file_track, cache_write, track_suffix
-from .extraction import audio_info, extract_audio, extract_measure_and_loudness
+from .extraction import audio_info, extract_audio, extract_measure_and_loudness, read_peak
 from .measure import _measure_one, envelope, measure_windows
 
 
@@ -374,19 +374,20 @@ def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None 
     # in the same reading, the audio its loudness is measured on (audio/reference_level: so the video is not
     # read again for it)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=state.run.temp_dir) as tmp:  # (in the run's one)
-        loud, spec = Path(tmp) / "loud.raw", Path(tmp) / "spec.raw"
+        loud, spec, pk = Path(tmp) / "loud.raw", Path(tmp) / "spec.raw", Path(tmp) / "peak.txt"  # (its loudest sample too)
         # in the background (job): how far it is, kept for when the analysis waits for it (85 % reading, 10 %
         # the loudness, 5 % the spectrum)
         rep = (lambda f: job.__setitem__("fraction", 0.85 * f)) if job is not None else None
         if copy:  # measured from the start of the video, not of the copy (see extract_audio, time_origin)
             data = extract_measure_and_loudness(Path(source), 0, sr, speed, LOUD_SR, loud, label, _start_time(path), rep,
-                                                SPEC_SR, spec)  # fmt: skip
+                                                SPEC_SR, spec, pk)  # fmt: skip
         else:
             data = extract_measure_and_loudness(path, track, sr, speed, LOUD_SR, loud, label, report=rep,
-                                                spec_sr=SPEC_SR, spec_file=spec)  # fmt: skip
+                                                spec_sr=SPEC_SR, spec_file=spec, peak_file=pk)  # fmt: skip
         try:
             save_profile(path, track, speed, loud, audio_info(Path(source) if copy else Path(path), 0 if copy else track)[1],
-                         (lambda f: job.__setitem__("fraction", 0.85 + 0.1 * f)) if job is not None else None)  # fmt: skip
+                         (lambda f: job.__setitem__("fraction", 0.85 + 0.1 * f)) if job is not None else None,
+                         read_peak(pk))  # fmt: skip
         except (OSError, ValueError, subprocess.CalledProcessError):
             pass  # (measured later, when it is needed)
         try:

@@ -106,6 +106,9 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         from ...audio.polarity import effective
 
         self.timeline.waves["source"].set_sign(effective(self.polarity_option, self.analysis.get("source_polarity")))
+        from ...audio.extraction import trim_of
+
+        self.timeline.source_trim = trim_of(self.analysis.get("loudness"))  # (it clips: drawn lowered, as it plays)
         self.timeline.eq_auto_active = bool(self.eq_auto and self.analysis.get("eq"))
         from .widgets import SplitHandle
 

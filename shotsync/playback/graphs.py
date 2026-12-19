@@ -432,6 +432,9 @@ def build_graph(d: dict, source: str, reference: str, t: float, keep_pitch: bool
     keys = [(x[0], x[1]) for x in blocks]  # (the peaks are kept by the ranges before the crossfades move them)
     curves = _eq_curves(d, blocks, source, reference, speed, keep_pitch)
     sign = polarity.effective(d.get("polarity_option", "auto"), d.get("source_polarity"))
+    from ..audio.extraction import trim_of
+
+    trim = 10 ** (trim_of(d.get("loudness")) / 20)  # (the source audio that clips, lowered as a whole, like the export)
     fades, env, pre = _crossfades(blocks)
     shapes = _shapes(blocks)
     xshape = []  # per piece: the shape of its crossfade with the one before
@@ -448,7 +451,8 @@ def build_graph(d: dict, source: str, reference: str, t: float, keep_pitch: bool
         if A is None:
             vol = _no_clip(gain * vol, peak) / gain
         else:
-            vol = _no_clip(vol, peak) * sign  # (its polarity: audio/polarity)
+            # (its polarity: audio/polarity; its peak was read from the original, before it is lowered)
+            vol = _no_clip(vol, None if peak is None else peak * trim) * trim * sign
         if b <= t:
             continue
         a0, a = a, max(a, t)

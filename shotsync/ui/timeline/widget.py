@@ -39,6 +39,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
     def __init__(self, model, source: str, reference: str, audio_speed: float = 1.0, parent=None):
         super().__init__(parent)
         self.m, self.source, self.reference, self.audio_speed = model, source, reference, audio_speed
+        self.source_trim = 0.0  # the source audio that clips, lowered as a whole (dB): its waveform is drawn so
         self.a, self.b = 0.0, model.duration  # the part of the film shown (s)
         self.trk = {"picture": {"lock": False, "eye": True, "tg": True}, "frames": {"lock": True, "eye": True},
                     "source": {"lock": False, "mute": False, "solo": False, "tg": True},

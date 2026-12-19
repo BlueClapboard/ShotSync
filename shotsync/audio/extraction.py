@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +28,8 @@ def audio_info(path: Path, track: int):
     return int(i["sample_rate"]), int(i["channels"]), i.get("channel_layout", "")
 
 
-def _audio_filters(path: Path, track: int, sr: int, speed: float, fmt_name: str, keep_pitch: bool = False):
+def _audio_filters(path: Path, track: int, sr: int, speed: float, fmt_name: str, keep_pitch: bool = False,
+                   gain_db: float = 0.0):
     """ffmpeg filters that convert the audio to sr Hz with the speed corrected. Normally the pitch changes
     with the speed, like a tape played slower or faster (undoing a PAL speed-up gives back the original
     pitch, without processing the sound); keep_pitch=True only changes the duration and keeps the pitch the
@@ -34,8 +38,11 @@ def _audio_filters(path: Path, track: int, sr: int, speed: float, fmt_name: str,
     The first filter keeps the audio on its timestamps (TIMING): where the track has no audio that can be
     decoded (it starts later than the video, a gap, damaged packets) ffmpeg would simply leave it out and
     everything after it would move earlier; with it, those parts are silence and every sound stays at its
-    time (e.g. a DTS track whose first 11 s cannot be decoded: without it, the whole audio came 11 s early)."""
-    filters = [TIMING]
+    time (e.g. a DTS track whose first 11 s cannot be decoded: without it, the whole audio came 11 s early).
+
+    gain_db: the source audio lowered as a whole because it clips (see source_trim), in floating point, before
+    anything else."""
+    filters = [TIMING] + ([f"volume={gain_db:.4f}dB"] if gain_db else [])
     if keep_pitch and abs(speed - 1) > 1e-6:
         tempo = 1 / speed
         filters.append(
@@ -77,6 +84,8 @@ def extract_audio(
     progress_label: str | None = None,
     keep_pitch: bool = False,
     time_origin: float | None = None,
+    gain_db: float = 0.0,
+    peak_file=None,
 ):
     """Audio of one track with the speed corrected (speed > 1 => stretch it, also lowering the pitch:
     exactly undoing the PAL speed-up; keep_pitch=True: keeping the pitch, see _audio_filters). channels=None:
@@ -85,7 +94,10 @@ def extract_audio(
     time_origin: for a copy of the track taken out of its video (see video.reader), the start time of that
     video. A file holding only the audio starts where its first packet is, so the time before it (e.g. 11 s
     without audio at the start of the film) would be lost; with the original origin the audio keeps its
-    place."""
+    place.
+
+    gain_db: lowered as a whole (the source audio that clips: see source_trim). peak_file: its loudest sample
+    is measured on the way, in floating point (see read_peak)."""
     return _extract_audio(
         path,
         track,
@@ -99,6 +111,8 @@ def extract_audio(
         progress_label,
         keep_pitch,
         time_origin,
+        gain_db,
+        peak_file,
     )
 
 
@@ -115,9 +129,14 @@ def _extract_audio(
     progress_label: str,
     keep_pitch: bool = False,
     time_origin: float | None = None,
+    gain_db: float = 0.0,
+    peak_file=None,
 ):
     """Runs ffmpeg to extract an audio track with the speed corrected, to a file or (dest=None) to memory."""
-    filters = _audio_filters(path, track, sr, speed, fmt_name, keep_pitch)
+    filters = _audio_filters(path, track, sr, speed, fmt_name, keep_pitch, gain_db)
+    if peak_file is not None:  # (before the dither: still in floating point)
+        k = filters.index(DITHER_16) if DITHER_16 in filters else len(filters)
+        filters[k:k] = [peak_filter(peak_file)]
     cmd = ["ffmpeg", "-v", "error", "-y"]
     if time_origin is not None:  # the timestamps of the file as they are, measured from that origin
         cmd += ["-copyts"]
@@ -141,11 +160,13 @@ def _extract_audio(
 
 def extract_measure_and_loudness(path: Path, track: int, sr: int, speed: float, loud_sr: int, loud_file,
                                  progress_label: str | None = None, time_origin: float | None = None,
-                                 report=None, spec_sr: int | None = None, spec_file=None) -> bytes:  # fmt: skip
+                                 report=None, spec_sr: int | None = None, spec_file=None,
+                                 peak_file=None) -> bytes:  # fmt: skip
     """In one reading of the file, the audios the analysis measures: mono at sr Hz (returned, f32, exactly as
     extract_audio(path, track, sr, 1, speed, "f32le")), with its own channels at loud_sr Hz the one its loudness
     is measured on (s16 to loud_file) and, if spec_file is given, mono at spec_sr Hz the one its spectrum is
-    measured on (s16 to spec_file, audio/eq)."""
+    measured on (s16 to spec_file, audio/eq). If peak_file is given, the loudest sample of the track with its
+    speed and pitch corrected, before it is resampled, in floating point (see read_peak)."""
     filters = _audio_filters(path, track, sr, speed, "f32le")
     k = next((i for i, f in enumerate(filters) if f.startswith("aresample=") and f != TIMING), len(filters))
     before, after = filters[:k], filters[k:]  # (the resampling and what follows it: one per output)
@@ -157,6 +178,8 @@ def extract_measure_and_loudness(path: Path, track: int, sr: int, speed: float, 
     if time_origin is not None:
         cmd += ["-copyts"]
         before = [f"asetpts=PTS-{time_origin:.6f}/TB"] + before
+    if peak_file is not None:
+        before = before + [peak_filter(peak_file)]
     n = 3 if spec_file is not None else 2
     graph = (f"[0:a:{track}]{','.join(before)},asplit={n}[m][l]{'[s]' if n == 3 else ''};"
              f"[m]{','.join(after)}[mo];[l]{','.join(at(loud_sr))}[lo]")  # fmt: skip
@@ -173,6 +196,60 @@ def extract_measure_and_loudness(path: Path, track: int, sr: int, speed: float, 
 
 
 DITHER_16 = "aresample=osf=s16:dither_method=triangular"  # dither when reducing to 16 bits
+
+
+def _filter_path(path) -> str:
+    """A file name inside a filter graph: escaped for the option parser and then for the graph parser (forward
+    slashes also work on Windows and need no escaping)."""
+    s = str(path).replace("\\", "/") if os.name == "nt" else str(path)
+    s = re.sub(r"([\\':])", r"\\\1", s)
+    return re.sub(r"([\\'\[\],;])", r"\\\1", s)
+
+
+def peak_filter(peak_file) -> str:
+    """Filters that measure the loudest sample of the audio passing through them (unchanged), in floating point
+    (it also sees what goes over 0 dBFS), every 10 s, written to peak_file (see read_peak)."""
+    return ("asetnsamples=n=480000:p=0,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Peak_level,"
+            f"ametadata=mode=print:key=lavfi.astats.Overall.Peak_level:file={_filter_path(peak_file)}")  # fmt: skip
+
+
+def read_peak(peak_file) -> float | None:
+    """The loudest sample (dBFS, over 0 if it clips) written by peak_filter; None if it was not measured or it is
+    all silence."""
+    try:
+        text = Path(peak_file).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    vals = []
+    for line in text.splitlines():
+        if "Peak_level=" in line:
+            try:
+                v = float(line.split("=", 1)[1])
+            except ValueError:
+                continue
+            if math.isfinite(v):
+                vals.append(v)
+    return max(vals) if vals else None
+
+
+TRIM_TARGET_DB = -1.0  # where the loudest sample of a source audio that clips is left
+
+
+def source_trim(peak_db) -> float:
+    """The source audio lowered as a whole (dB, <= 0): if its loudest sample reaches 0 dBFS (it clips), just
+    enough for it to be at -1 dBFS; otherwise nothing, even if it is close to 0."""
+    if peak_db is None or not math.isfinite(float(peak_db)) or float(peak_db) < 0:
+        return 0.0
+    return round(TRIM_TARGET_DB - float(peak_db), 3)
+
+
+def trim_of(loudness) -> float:
+    """How much the source audio is lowered as a whole because it clips (dB, <= 0), from the overall baseline the
+    analysis measured (audio/reference_level; 0: it does not clip, or an analysis from before it was measured)."""
+    try:
+        return float((loudness or {}).get("source_trim_db") or 0.0)
+    except (TypeError, ValueError, AttributeError):
+        return 0.0
 # the audio follows its timestamps from time 0: what cannot be decoded is silence, never left out (see
 # _audio_filters)
 TIMING = "aresample=async=1:first_pts=0"

@@ -550,7 +550,7 @@ class TimelineDrawing:
                 g.fillRect(QRectF(c["x0"] + 1, r["y"] + 1.5, max(c["x1"] - c["x0"] - 2, 1), 2), QColor("#f2f2f2"))
             if w.mm is not None:
                 k = self.audio_speed / (w.speed or self.audio_speed)
-                self.draw_wave(g, c, w, max(a, self.a), min(b, self.b), A, k, "rgba(230,240,235,.72)", gain)
+                self.draw_wave(g, c, w, max(a, self.a), min(b, self.b), A, k, "rgba(230,240,235,.72)", gain + self.source_trim)
         self.draw_crossfades(g, r)
         if w.mm is None:
             g.setFont(self.font_label)

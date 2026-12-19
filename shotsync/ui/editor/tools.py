@@ -186,6 +186,12 @@ class EditorTools:
         b.setToolTip(T("The equalization of the selected reference audio ranges, as iZotope RX's EQ Match") if on else
                      T("Select one or more reference audio clips first."))  # fmt: skip
 
+    def _trim_text(self) -> str:
+        """The source audio that clips, lowered as a whole (the analysis measured it: audio/extraction.source_trim)."""
+        peak = float((self.level_ref or {}).get("source_peak_db") or 0.0)
+        num = (lambda v, f: format(v, f).replace(".", ",") if i18n.language() == "es" else format(v, f))  # noqa: E731
+        return T("clips (peak {0} dBFS): lowered {1} dB", num(peak, "+.1f"), num(-self.source_trim, ".1f"))
+
     def _info(self) -> None:
         """What is selected, in a line (under the pictures)."""
         m, fps = self.model, self.model.fps
@@ -223,6 +229,7 @@ class EditorTools:
                     + (f" ({T('{0} s not validated', f'{not_validated:.1f}')})" if not_validated else "")
                     + (f" · {T('reliability')} {float(conf):.1f}" if conf else "")
                     + (f" · {T('gain')} {gain:+g} dB" if gain else "")
+                    + (f" · {self._trim_text()}" if self.source_trim else "")
                     + (f" · {T('edited')}" if m.d["audio_edited"][i] else ""))  # fmt: skip
         elif s.kind == "gap":
             what = ("Silence here" if s.blank else "Reference audio here") if s.track == "audio" else "No synced picture here"
@@ -438,16 +445,18 @@ class EditorTools:
         autos = [lv["total"] - lv["user"] for lv in levels]
         w = tl.waves["source"]
         k = self.data.get("audio_speed", 1.0) / (w.speed or self.data.get("audio_speed", 1.0)) if w.mm is not None else 1.0
-        ranges, owner, paths = [], [], []
+        ranges, owner, paths, trims = [], [], [], []
         for i, G in enumerate(groups):
             for x in G["frags"]:
                 ranges.append([(x["start"] - x["A"]) * k, (x["end"] - x["A"]) * k])
                 owner.append(i)
                 paths.append(self.source)
+                trims.append(self.source_trim)  # (it clips: lowered as a whole)
         for j, g in enumerate(gaps):
             ranges.append([g.a, g.b])
             owner.append(len(groups) + j)
             paths.append(self.reference)
+            trims.append(0.0)
 
         def done(r):
             if r.get("cancel") or not r.get("gains"):
@@ -460,7 +469,7 @@ class EditorTools:
             if r.get("clamped"):
                 self._message(T("Some clips needed more than ±20 dB: they were left at the limit."))
 
-        dlg = GainDialog(self, {"id": 1, "gains": gains, "ranges": ranges, "owner": owner, "paths": paths,
+        dlg = GainDialog(self, {"id": 1, "gains": gains, "ranges": ranges, "owner": owner, "paths": paths, "trims": trims,
                                 "source": self.source, "reference": self.reference, "text": self._gain_text()}, done)  # fmt: skip
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.exec()
@@ -511,7 +520,7 @@ class EditorTools:
                 self._message(T("Some clips needed more than ±20 dB: they were left at the limit."))
 
         dlg = GainDialog(self, {"id": 1, "gains": gains, "ranges": ranges, "owner": owner, "source": self.source,
-                                "reference": self.reference, "text": text}, done)  # fmt: skip
+                                "trim": self.source_trim, "reference": self.reference, "text": text}, done)  # fmt: skip
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.exec()
         self._after()

@@ -236,6 +236,9 @@ class GainDialog(QDialog):
                         raw[i] = v
             else:
                 raw = clip_peaks(self.c.get("source", ""), self.c.get("reference", ""), ranges)
+            # (the source audio that clips, lowered as a whole: its peaks as they are then, dB per range)
+            trims = self.c.get("trims") or [float(self.c.get("trim") or 0.0)] * len(raw)
+            raw = [None if v is None else v + t for v, t in zip(raw, trims)]
         except Exception:  # noqa: BLE001 (shown as not measured)
             raw = None
         try:

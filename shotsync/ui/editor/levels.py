@@ -11,6 +11,9 @@ from PySide6.QtCore import QTimer
 class EditorLevels:
     def _levels_setup(self) -> None:
         self.level_ref = self.analysis.get("loudness") or None  # (None: an analysis from before it)
+        from ...audio.extraction import trim_of
+
+        self.source_trim = trim_of(self.level_ref)  # (the source audio that clips, lowered as a whole: dB)
         self.levels = {}  # what the level of a range depends on -> its parts (reference_level.range_level)
         self._level_reader = None
         self._level_gen = 0
@@ -50,7 +53,8 @@ class EditorLevels:
             try:
                 if self._level_reader is None:
                     self._level_reader = Reader(self.source, options.get("source_track") or 0, self.reference,
-                                                options.get("reference_track") or 0, speed, self.keep_pitch)  # fmt: skip
+                                                options.get("reference_track") or 0, speed, self.keep_pitch,
+                                                self.source_trim)  # fmt: skip
                 rd = self._level_reader
                 for n, r in enumerate(todo):
                     if gen != self._level_gen:
