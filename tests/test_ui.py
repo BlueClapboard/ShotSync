@@ -593,6 +593,7 @@ def test_the_clips_of_v1_and_a2_are_selected_for_markers(editor):
     said = []
     tl.message.connect(said.append)
     for row in ("frames", "target"):
+        QTest.qWait(600)  # (not a double click)
         r = tl.rows()[row]
         x, y = int(tl.x((tl.a + tl.b) / 2)), int(r["y"] + r["h"] / 2)
         QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
@@ -601,8 +602,8 @@ def test_the_clips_of_v1_and_a2_are_selected_for_markers(editor):
         QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
         QTest.mouseMove(tl, QPoint(x + 40, y))
         QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x + 40, y))
-        assert said and "reference" in said[-1].lower() or "referencia" in said[-1].lower()
-        QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        assert said and ("reference" in said[-1].lower() or "referencia" in said[-1].lower())
+        assert m.sel.kind == "ref"  # (still selected)
         QTest.keyClick(tl, Qt.Key_M)
         assert m.sel.kind == "marker" and m.sel.clip[0] == row
         t0 = m.marker_t(m.sel)
