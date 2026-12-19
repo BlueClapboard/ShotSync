@@ -14,7 +14,6 @@ from ..cuda import gpu, host, on_card
 from ..i18n import _t
 from ..log import log
 from ..utils import CUT_THRESHOLD
-from .hwdec import hw, native
 from .reader import Video
 from .segments import (
     DETAIL_BLUR,
@@ -90,8 +89,10 @@ def _hires_decode(v: Video, f0: int, count: int) -> list:
     # ffmpeg gives the frames that start at the time asked or later: half a frame before frame f0 so that the
     # first one is f0 itself (asking for its middle gave f0 + 1); setpts: one output frame per decoded frame
     t = max(0.0, (f0 - 0.5) / v.fps)
-    cmd = ["ffmpeg", "-v", "error", *hw(), "-ss", f"{t:.4f}", "-i", str(v.path), "-frames:v", str(count), "-vf",
-           native(v.path) + f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={HIRES_WIDTH}:-2:flags=area",
+    # decoded on the processor, not the graphics card: for short runs, starting the card's decoder costs more than
+    # decoding them (measured: 1.75x faster with 2 reads at once than the card with 8), and the frames are the same
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{t:.4f}", "-i", str(v.path), "-frames:v", str(count), "-vf",
+           f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={HIRES_WIDTH}:-2:flags=area",
            "-f", "image2pipe", "-vcodec", "pgm", "-"]  # fmt: skip
     with section(_t("high-resolution frames (sum of the readings)")):
         r = subprocess.run(cmd, capture_output=True, check=False)

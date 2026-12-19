@@ -34,7 +34,6 @@ from .alignment import (
     _mostly_black,
     hires_workers,
 )
-from .hwdec import hw, native
 from .reader import Video
 from .segments import _active, _detail_signature
 
@@ -63,9 +62,11 @@ class _Frames:
             return
         self.last = (f0, f0 + count)
         # half a frame before f0: ffmpeg gives the frames that start at that time or later (see _hires_read)
-        cmd = ["ffmpeg", "-v", "error", *hw(), "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
+        # decoded on the processor, not the graphics card: for short runs, starting the card's decoder costs more than
+        # decoding them (measured: 1.75x faster with 2 reads at once than the card with 8), and the frames are the same
+        cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
                "0:v:0", "-an", "-sn", "-frames:v", str(count), "-vf",
-               native(v.path) + f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={WIDTH}:-2:flags=area",
+               f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={WIDTH}:-2:flags=area",
                "-f", "rawvideo", "-"]  # fmt: skip
         with section(_t("high-resolution frames (sum of the readings)")):
             r = subprocess.run(cmd, capture_output=True, check=False)
