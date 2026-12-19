@@ -651,5 +651,18 @@
  "Alt+Shift+← / Alt+Shift+→": "Alt+Mayús+← / Alt+Mayús+→",
  "clips (peak {0} dBFS): lowered {1} dB": "satura (pico {0} dBFS): bajado {1} dB",
  "Playhead snapped to the cuts and markers": "Cabezal pegado a los cortes y marcadores",
- "Shift + drag on the ruler": "Mayús + arrastrar en la regla"
+ "Shift + drag on the ruler": "Mayús + arrastrar en la regla",
+ "sync: set by hand": "sincronía: ajustada a mano",
+ "sync: waveform": "sincronía: forma de onda",
+ "sync: original": "sincronía: original",
+ "inherited from the previous clip ({0} ms)": "heredada del clip anterior ({0} ms)",
+ "inherited from the next clip ({0} ms)": "heredada del clip siguiente ({0} ms)",
+ "approximate: the audio speed was corrected for drift": "aproximada: la velocidad del audio se corrigió por deriva",
+ "Sync: waveform": "Sincronía: forma de onda",
+ "Sync: original": "Sincronía: original",
+ "Sync: mixed": "Sincronía: mixta",
+ "Sync of the source audio: by the waveform (as the analysis found it) or original (the offset of its picture: as the source audio was with the source picture). The clips moved by hand keep theirs; for one clip, its right-click menu.": "Sincronía del audio de la fuente: por forma de onda (como la encontró el análisis) u original (el desfase de su imagen: como estaba el audio de la fuente con la imagen de la fuente). Los clips movidos a mano conservan el suyo; para un solo clip, su menú del botón derecho.",
+ "This analysis has only one sync (made without waveform sync, or before both were kept): analyse it again to choose.": "Este análisis tiene una sola sincronía (hecho sin sincronía por forma de onda, o de antes de guardar las dos): vuelve a analizar para poder elegir.",
+ "Original sync": "Sincronía original",
+ "Waveform sync": "Sincronía por forma de onda"
 }

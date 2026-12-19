@@ -187,6 +187,9 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
         if g["end"] - g["start"] <= 1e-6:
             continue
         c = {k: g[k] for k in ("start", "end", "A", "measured", "method", "confidence", "visual") if k in g}
+        for k in ("A_picture", "A_wave", "inherited"):  # the two syncs to choose from (audio/sync.picture_offsets)
+            if g.get(k) is not None:
+                c[k] = g[k]
         if g.get("cut"):  # a split made in the editor: here a new clip starts, even with the same offset
             c["cut"] = True
         if g.get("gain_db"):  # level set in the editor (dB)

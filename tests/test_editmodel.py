@@ -419,3 +419,38 @@ def test_moving_a_reference_clip_over_another_keeps_the_other_one():
     i = next(k for k, (a, b, *_r) in enumerate(m.d["audio"]) if abs(b - 40) < 1e-6)
     m.edge_to("source", i, "end", 38.0)
     assert abs(m.gap_offset_at(38.0, 44.0) - 0.25) < 1e-9
+
+
+def test_original_and_waveform_sync():
+    """Original / Waveform: the whole film (not the clips moved by hand), one clip (also moved by hand), undo;
+    the clips stay where they are, only what plays in them changes."""
+    raw = analysis()
+    for g, pic in zip(raw["audio"], (0.48, 0.48, 1.2, 1.2, 2.9, None)):
+        g["A_wave"] = g["A"]
+        if pic is not None:
+            g["A_picture"] = pic
+    m = EditModel(raw, FPS, DURATION)
+    assert m.sync_state() == "waveform"
+    places = [(g["start"], g["end"]) for g in m.model["audio"]]
+    m.set_sync("original")
+    assert [g["A"] for g in m.model["audio"]] == [0.48, 0.48, 1.2, 1.2, 2.9, 2.95]  # (the last: no picture)
+    assert [(g["start"], g["end"]) for g in m.model["audio"]] == places and m.sync_state() == "original"
+    m.undo()
+    assert [g["A"] for g in m.model["audio"]] == [0.5, 0.5, 1.25, 1.25, 2.9, 2.95]
+    i = next(k for k, G in enumerate(m.groups) if G["frags"][0]["start"] == 14.0)  # a clip moved by hand
+    for x in m.groups[i]["frags"]:
+        x["A"] = 1.3
+    m.derive()
+    assert m.sync_of(m.groups[i]["frags"][0]) == "manual"
+    m.set_sync("original")
+    assert [g["A"] for g in m.model["audio"]][:4] == [0.48, 0.48, 1.3, 1.2]  # (the one moved by hand keeps it)
+    m.set_sync("waveform", [Item("clip", m.groups[i]["frags"][0])])  # (one clip: also if moved by hand)
+    assert [g["A"] for g in m.model["audio"]][:4] == [0.48, 0.48, 1.25, 1.2] and m.sync_state() == "mixed"
+    assert all(x.get("edited") for x in m.groups[i]["frags"])
+
+
+def test_without_two_syncs_there_is_nothing_to_choose():
+    m = EditModel(analysis(), FPS, DURATION)  # (an analysis from before, or without waveform sync)
+    assert m.sync_state() is None and m.sync_of(m.model["audio"][0]) is None
+    before = [g["A"] for g in m.model["audio"]]
+    assert m.set_sync("original") is None and [g["A"] for g in m.model["audio"]] == before

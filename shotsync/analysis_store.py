@@ -203,6 +203,10 @@ def save_analysis(
                 visual=g.visual,
                 source_start=(g.start - g.A) / audio_speed,
                 source_end=(g.end - g.A) / audio_speed,
+                # the two syncs the editor chooses from (Original / Waveform: audio/sync.picture_offsets)
+                **({"A_picture": g.A_picture} if g.A_picture is not None else {}),
+                **({"A_wave": g.A_wave} if g.A_wave is not None else {}),
+                **({"inherited": g.inherited} if g.inherited else {}),
             )
             for g in segs
         ],
@@ -301,6 +305,8 @@ def load_analysis(path: Path, args: argparse.Namespace):
                 xfade_in_shift=None if x.get("xfade_in_shift") is None else float(x["xfade_in_shift"]),
                 xfade_out_shift=None if x.get("xfade_out_shift") is None else float(x["xfade_out_shift"]),
                 **{k: str(x[k]) for k in ("fade_in_curve", "fade_out_curve", "xfade_in_curve", "xfade_out_curve") if x.get(k)},
+                **{k: float(x[k]) for k in ("A_picture", "A_wave") if x.get(k) is not None},
+                **({"inherited": str(x["inherited"])} if x.get("inherited") else {}),
             )
         )
     state.run.splices[:] = d.get("splices", [])

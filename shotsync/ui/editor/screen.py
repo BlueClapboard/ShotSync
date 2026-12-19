@@ -86,6 +86,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         self.tools_box.setSizePolicy(pol)
         bar.addWidget(self._shortcuts_button(), 0, Qt.AlignVCenter)
         bar.addWidget(self.tools_box, 1)
+        bar.addWidget(self.sync_box, 0, Qt.AlignVCenter)
         bar.addWidget(self.pitch_box, 0, Qt.AlignVCenter)
         self.play_btn = QPushButton("▶")
         self.play_btn.setProperty("primary", True)
@@ -128,6 +129,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         self.timeline.selection_changed.connect(self._info)
         self.timeline.tool_changed.connect(lambda _t: (self._info(), self._tool_state()))
         self.timeline.context.connect(self._menu)
+        self._sync_box()  # (Original / Waveform, as the analysis left it)
         self.timeline.marker_edit.connect(lambda: (self._tools(), self._focus("marker")))
         self.rebuild = QTimer(self)  # the player plays the changes, a moment after the last one
         self.rebuild.setSingleShot(True)

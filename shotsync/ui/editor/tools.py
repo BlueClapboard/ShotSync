@@ -48,6 +48,10 @@ class EditorTools:
             if len(items) > 1:
                 lk = any(tl.locked("picture" if q.kind == "segment" else "source") for q in items)
                 add("Audio gain…", "G", self.gain_dialog, any(q.kind in ("clip", "gap") for q in items) and not tl.locked("source"))
+                clips = [q for q in items if q.kind == "clip" and m.group(q.obj)]
+                if any(m.sync_of(x) is not None for q in clips for x in m.group(q.obj)["frags"]):
+                    add("Original sync", "", lambda: self._set_sync("original", clips), not tl.locked("source"))
+                    add("Waveform sync", "", lambda: self._set_sync("waveform", clips), not tl.locked("source"))
                 menu.addSeparator()
                 add("Delete (silence)", "Supr", lambda: self._op("remove"), not lk)
                 add("Delete and close the gap", "Mayús+Supr", lambda: self._done(m.ripple_delete()), not lk)
@@ -69,6 +73,10 @@ class EditorTools:
                         lambda g=mt["g"][2], v=dv: self._done(m.fit(g, v)), not locked)  # fmt: skip
                 else:
                     add("Fit to the waveform", "", lambda: None, False)
+                cur = {m.sync_of(x) for x in G["frags"]} - {None}
+                if cur:  # (Original / Waveform for this clip, also if it was moved by hand)
+                    add("Original sync", "", lambda: self._set_sync("original", [it]), cur != {"original"} and not locked)
+                    add("Waveform sync", "", lambda: self._set_sync("waveform", [it]), cur != {"waveform"} and not locked)
                 menu.addSeparator()
                 add("Delete (silence)", "Supr", lambda: self._op("remove"), not locked)
                 add("Use the reference audio here", "", lambda: self._op("clipreference"), not locked)
@@ -189,8 +197,64 @@ class EditorTools:
     def _trim_text(self) -> str:
         """The source audio that clips, lowered as a whole (the analysis measured it: audio/extraction.source_trim)."""
         peak = float((self.level_ref or {}).get("source_peak_db") or 0.0)
-        num = (lambda v, f: format(v, f).replace(".", ",") if i18n.language() == "es" else format(v, f))  # noqa: E731
-        return T("clips (peak {0} dBFS): lowered {1} dB", num(peak, "+.1f"), num(-self.source_trim, ".1f"))
+        return T("clips (peak {0} dBFS): lowered {1} dB", self._num(peak, "+.1f"), self._num(-self.source_trim, ".1f"))
+
+    @staticmethod
+    def _num(v: float, f: str) -> str:
+        """A number as it is written in the language of the window (a decimal comma in Spanish)."""
+        return format(v, f).replace(".", ",") if i18n.language() == "es" else format(v, f)
+
+    def _sync_text(self, G) -> str:
+        """How a source clip is synced (Original / Waveform: audio/sync.picture_offsets); "" if there is no choice."""
+        x = next((x for x in G["frags"] if self.model.sync_of(x) is not None), None)
+        if x is None:
+            return ""
+        s = self.model.sync_of(x)
+        if s == "manual":
+            return T("sync: set by hand")
+        if s == "waveform":
+            text = T("sync: waveform")
+            if x.get("inherited"):
+                ms = self._num((x["A_wave"] - x["A_picture"]) * 1000, "+.1f")
+                text += " · " + T("inherited from the previous clip ({0} ms)" if x["inherited"] == "previous" else
+                                  "inherited from the next clip ({0} ms)", ms)  # fmt: skip
+            return text
+        speed, audio_speed = float(self.analysis.get("speed") or 1.0), float(self.analysis.get("audio_speed") or 1.0)
+        return T("sync: original") + (f" ({T('approximate: the audio speed was corrected for drift')})"
+                                      if abs(audio_speed / speed - 1) > 1e-9 else "")  # fmt: skip
+
+    def _sync_box(self) -> None:
+        """The selector of the sync of the whole film, as it is now (after each change)."""
+        box = getattr(self, "sync_box", None)
+        if box is None:
+            return
+        state = self.model.sync_state()
+        box.blockSignals(True)
+        box.clear()
+        box.addItem(T("Sync: waveform"), "waveform")
+        box.addItem(T("Sync: original"), "original")
+        if state == "mixed":
+            box.addItem(T("Sync: mixed"), "mixed")
+        box.setCurrentIndex({"original": 1, "mixed": 2}.get(state, 0))
+        box.setEnabled(state is not None)
+        box.setToolTip(T("Sync of the source audio: by the waveform (as the analysis found it) or original (the offset of "
+                         "its picture: as the source audio was with the source picture). The clips moved by hand keep "
+                         "theirs; for one clip, its right-click menu.") if state is not None else
+                       T("This analysis has only one sync (made without waveform sync, or before both were kept): "
+                         "analyse it again to choose."))  # fmt: skip
+        box.blockSignals(False)
+
+    def _set_sync(self, mode: str, items=None) -> None:
+        """Original / Waveform: the whole film (the selector) or the selected clips (their menu)."""
+        if mode not in ("original", "waveform"):
+            self._sync_box()
+            return
+        if self.timeline.locked("source"):
+            self._message(T("The track is locked."))
+            self._sync_box()
+            return
+        self._done(self.model.set_sync(mode, items))
+        self._after()
 
     def _info(self) -> None:
         """What is selected, in a line (under the pictures)."""
@@ -230,6 +294,7 @@ class EditorTools:
                     + (f" · {T('reliability')} {float(conf):.1f}" if conf else "")
                     + (f" · {T('gain')} {gain:+g} dB" if gain else "")
                     + (f" · {self._trim_text()}" if self.source_trim else "")
+                    + (f" · {st}" if (st := self._sync_text(G)) else "")
                     + (f" · {T('edited')}" if m.d["audio_edited"][i] else ""))  # fmt: skip
         elif s.kind == "gap":
             what = ("Silence here" if s.blank else "Reference audio here") if s.track == "audio" else "No synced picture here"
@@ -266,6 +331,7 @@ class EditorTools:
         else:
             text = ""
         self.info.setText(text)
+        self._sync_box()
         self._buttons()
         self._measure_timer.start()
         self._tools()

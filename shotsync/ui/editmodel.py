@@ -1622,6 +1622,57 @@ class EditModel:
 
         return self.do(run)
 
+    # --- the sync of the source audio: Original (its picture) / Waveform -----------------------------------
+
+    @staticmethod
+    def sync_of(frag) -> str | None:
+        """How a piece of a source clip is synced: "waveform" (the offset the analysis found by the waveform,
+        measured or inherited), "original" (the offset of its picture: the sync the source audio had with the
+        source picture), "manual" (moved or slipped in the editor) or None (nothing to choose: only one of
+        them, e.g. an analysis without waveform sync, or audio found only by the waveform)."""
+        w, p = frag.get("A_wave"), frag.get("A_picture")
+        if w is None or p is None:
+            return None
+        A = frag["A"]
+        if abs(A - w) <= 1e-9:
+            return "waveform"
+        if abs(A - p) <= 1e-9:
+            return "original"
+        return "manual"
+
+    def sync_state(self) -> str | None:
+        """The sync of the whole film (the editor's selector): "waveform", "original", "mixed" (some of each) or
+        None (nothing to choose). The clips moved or slipped by hand do not count."""
+        some = [g for g in self.model["audio"] if self.sync_of(g) is not None]
+        if not some:
+            return None
+        modes = {self.sync_of(g) for g in some if self.sync_of(g) != "manual" and abs(g["A_wave"] - g["A_picture"]) > 1e-9}
+        if not modes:  # (where it can be chosen, both are the same)
+            return "waveform"
+        return modes.pop() if len(modes) == 1 else "mixed"
+
+    def set_sync(self, mode: str, items=None):
+        """The sync of the source audio: "original" (each clip at the offset of its picture) or "waveform" (at
+        the one the analysis found by the waveform). items=None: the whole film, but not the clips moved or
+        slipped by hand (they keep what was done); with items (selected clips): those, also if moved by hand.
+        The clips stay where they are on the timeline: only what plays in them changes. Undoable."""
+        key = "A_picture" if mode == "original" else "A_wave"
+        if items is None:
+            groups = [G for G in self.groups if all(self.sync_of(x) != "manual" for x in G["frags"])]
+        else:
+            groups = [G for G in (self.group(q.obj) for q in items if q.kind == "clip") if G]
+
+        def run():
+            for G in groups:
+                for x in G["frags"]:
+                    if self.sync_of(x) is None:
+                        continue
+                    x["A"] = x[key]
+                    if items is not None:
+                        x["edited"] = True
+
+        return self.do(run)
+
     # --- saving ------------------------------------------------------------------------------------------
 
     def save_payload(self) -> dict:

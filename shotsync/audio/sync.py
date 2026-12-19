@@ -81,6 +81,41 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
 
 
 
+def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0) -> list:
+    """The two syncs of each clip, so that the editor can choose (Original / Waveform): A_picture, the offset of
+    its picture (the sync the source audio had with the source picture), and A_wave, the waveform one (its
+    offset now). The picture of a clip is the synced segment it overlaps most, or the neighbouring one whose
+    audio it continues (its audio offset within 2.5 frames); audio at an offset of its own (found only by the
+    waveform) has none. With the audio at another speed than the video (drift corrected, f_speed), the picture
+    offset is the one at the middle of the clip.
+
+    A clip with nothing in common to measure (INHERITED_METHOD) takes again, with the final offsets, its picture
+    offset plus the audio-picture difference of the previous clip validated by the waveform (or of the next one,
+    if there is none before it): the source audio keeps the delay it has in that part of the film."""
+    vis = [((t.n(t.a0)) / fps, (t.n(t.a1) + 1) / fps, t.offset_frames / fps, getattr(t, "_A_audio", None)) for t in segments]
+    near = 2.5 / fps
+    for g in segs:
+        c = (g.start + g.end) / 2
+        ov = [(min(g.end, v[1]) - max(g.start, v[0]), k) for k, v in enumerate(vis) if min(g.end, v[1]) - max(g.start, v[0]) > 1e-6]
+        cands = [k for _, k in sorted(ov, reverse=True)]
+        if not cands:  # (outside the picture: the segment before and the one after)
+            left = [k for k, v in enumerate(vis) if v[1] <= g.start + 1e-6]
+            right = [k for k, v in enumerate(vis) if v[0] >= g.end - 1e-6]
+            cands = ([left[-1]] if left else []) + ([right[0]] if right else [])
+        k = next((k for k in cands if vis[k][3] is None or abs(g.A - vis[k][3]) <= near), None)
+        g.A_picture = None if k is None else c - f_speed * (c - vis[k][2])
+    ok = sorted(((g.start + g.end) / 2, g.A - g.A_picture) for g in segs
+                if g.measured == "waveform" and g.A_picture is not None)  # fmt: skip
+    for g in segs:
+        if g.method == INHERITED_METHOD and g.A_picture is not None and ok:
+            c = (g.start + g.end) / 2
+            before = [dv for cv, dv in ok if cv < c]
+            g.A = g.A_picture + (before[-1] if before else next(dv for cv, dv in ok if cv >= c))
+            g.inherited = "previous" if before else "next"
+        g.A_wave = g.A
+    return segs
+
+
 def measure_clips(x_src: np.ndarray, x_ref: np.ndarray, sr: int, clips, noise: float, parallel: bool = True) -> list:
     """How far each clip (start, end, A) is from the waveform of the reference audio: the waveform measured
     (sample-accurate) in windows spread over the clip (AUDIO_WINDOW, every AUDIO_STEP, ±0.5 s), only those above
@@ -226,6 +261,14 @@ class AudioSegment:
     fade_out_curve: str = None  # constant power)
     xfade_in_curve: str = None
     xfade_out_curve: str = None
+    A_picture: float = None  # the offset of its picture (the sync the source audio had with the source picture);
+    # None: it has none (audio found only by the waveform, at an offset of its own)
+    A_wave: float = None  # the offset of the waveform sync (measured, or inherited); None: not synced by waveform
+    inherited: str = None  # "previous" / "next": nothing in common to measure, its picture offset plus the
+    # audio-picture difference of the previous (or next) clip validated by the waveform
+
+
+INHERITED_METHOD = "synced segment with no measurable common audio"
 
 
 def unverified_gaps(segments: list, fps: float):
@@ -272,11 +315,12 @@ def segments_from_video(segments: list, reference: Video, with_unverified: bool 
             measured="image",
             method="synced segment",
             visual=True,
+            A_picture=t.offset_frames / reference.fps,
         )
         for t in segments
     ]
     segs += [
-        AudioSegment(a, b, A, measured=GAP_LABELS[c][0], method=GAP_LABELS[c][1])
+        AudioSegment(a, b, A, measured=GAP_LABELS[c][0], method=GAP_LABELS[c][1], A_picture=A)
         for a, b, A, c in unverified_gaps(segments, reference.fps)
         if with_unverified or c is not None
     ]
@@ -595,8 +639,7 @@ def audio_engine(
         else:
             blocks.append(
                 dict(
-                    start=v0, end=v1, segment=k, A=None, rel=0.0, measured="image",
-                    method="synced segment with no measurable common audio",
+                    start=v0, end=v1, segment=k, A=None, rel=0.0, measured="image", method=INHERITED_METHOD,
                 )
             )
     # Segment with nothing in common to measure: the picture offset plus the audio-picture difference of the

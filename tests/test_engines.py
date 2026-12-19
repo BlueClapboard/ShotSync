@@ -154,6 +154,17 @@ def run_checks(synthetic: Path) -> list:
             devs.append(r["deviation"] * 1000)
     check(34, "the editor's waveform check finds nothing to fit in the clips of the analysis",
           devs and all(abs(v) < 0.5 for v in devs), f"deviations (ms) {[round(v, 2) for v in devs]}")
+    # the two syncs of each clip for the editor (Original / Waveform): the waveform one is its offset, the one of
+    # its picture is near it; a clip with nothing to measure takes the difference of the previous validated one
+    vis = [g for _, _, g in audio if g.get("visual")]
+    inh = [g for _, _, g in audio if g.get("inherited")]
+    ok_inh = all(abs((g["A"] - g["A_picture"]) - next((p["A"] - p["A_picture"]) for p in reversed(
+        [p for _, _, p in audio if p["measured"] == "waveform" and "A_picture" in p and p["start"] < g["start"]]))) < 1e-9
+        for g in inh if g["inherited"] == "previous")  # fmt: skip
+    check(35, "every clip keeps its waveform offset and its picture one (the editor's Original / Waveform)",
+          all(g.get("A_wave") == g["A"] for _, _, g in audio) and vis and
+          all("A_picture" in g and abs(g["A"] - g["A_picture"]) < 0.2 for g in vis) and ok_inh,
+          f"{len(vis)} clips with picture, {len(inh)} inherited")  # fmt: skip
     a_y = audio_at(P["P10"][0] + 1)["A"]
     check(13, "the previous offset stops applying (extra shot Y) and the new one is validated",
           near(a_y, audio_at(P["P9"][0] + 1)["A"] - 70 / fps, 0.02), f"{a_y * 1000:+.1f} ms")  # fmt: skip

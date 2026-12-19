@@ -18,6 +18,7 @@ from .audio.sync import (
     audio_engine,
     clip_to_source_audio,
     one_offset_per_segment,
+    picture_offsets,
     place_unused_audio,
     prefetch_audio,
     refine_offsets,
@@ -496,6 +497,8 @@ def run() -> None:
                 segs = place_unused_audio(segs, ma["x_src"], ma["x_ref"], ma.get("sr", 8000), reference.fps, cuts_t)
                 segs = refine_offsets(segs)  # (the clips placed there too: every clip with the one measurement)
             segs = splice_joins(segs, args, x_src8, reference.fps)
+            # the two syncs of each clip, for the editor (Original / Waveform)
+            segs = picture_offsets(segs, segments, reference.fps, audio_speed / speed_factor)
             if state.run.splices:
                 n_quiet = sum(1 for e in state.run.splices if e["silence"])
                 log.info(

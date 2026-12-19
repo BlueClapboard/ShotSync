@@ -832,3 +832,47 @@ def test_shift_snaps_the_dragged_playhead_to_the_cuts(editor):
     assert abs(m.pos - tl.frame(a)) < 1e-9
     QTest.mouseRelease(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(x, y))
     editor._after()
+
+
+def test_the_sync_selector_original_and_waveform(editor, pair):
+    """The selector above the timeline: Original puts each clip at the offset of its picture, Waveform back; the
+    information line says how a clip is synced (inherited: from which clip, by how much); both offsets are saved."""
+    from shotsync.ui.editmodel import Item
+
+    m = editor.model
+    before = pair["analysis"].read_text(encoding="utf-8")
+    assert not editor.sync_box.isEnabled()  # (this analysis has one sync only)
+    for g, pic in zip(m.model["audio"], (-0.002, 0.125)):
+        g["A_wave"], g["A_picture"] = g["A"], pic
+    m.model["audio"][1].update(A=0.123, A_wave=0.123, inherited="previous")
+    m.derive()
+    m.saved = None
+    editor._sync_box()
+    assert editor.sync_box.isEnabled() and editor.sync_box.currentData() == "waveform"
+    m.sel, m.msel = Item("clip", m.groups[1]["frags"][0]), []
+    editor._after()
+    assert "sincronía: forma de onda · heredada del clip anterior (-2,0 ms)" in editor.info.text()
+    editor.sync_box.setCurrentIndex(1)
+    editor.sync_box.activated.emit(1)
+    assert [g["A"] for g in m.model["audio"]] == [-0.002, 0.125] and editor.sync_box.currentData() == "original"
+    m.sel, m.msel = Item("clip", m.groups[1]["frags"][0]), []
+    editor._after()
+    assert "sincronía: original" in editor.info.text()
+    assert editor.save()
+    after = json.loads(pair["analysis"].read_text(encoding="utf-8"))
+    assert [(g["A"], g["A_picture"], g["A_wave"]) for g in after["audio"]] == [(-0.002, -0.002, 0.0), (0.125, 0.125, 0.123)]
+    assert after["audio"][1]["inherited"] == "previous"
+    m.undo()
+    editor._after()
+    assert [g["A"] for g in m.model["audio"]] == [0.0, 0.123] and editor.sync_box.currentData() == "waveform"
+    original = pair["analysis"].with_name(pair["analysis"].name[: -len(".json")] + ".original.json")
+    pair["analysis"].write_text(before, encoding="utf-8")  # (the next tests start from the analysis as it was)
+    original.unlink(missing_ok=True)
+    m.model = json.loads(json.dumps(m.model))
+    for g in m.model["audio"]:
+        for k in ("A_wave", "A_picture", "inherited"):
+            g.pop(k, None)
+    m.model["audio"][1]["A"] = 0.125
+    m.derive()
+    m.saved = m.snapshot()
+    editor._after()
