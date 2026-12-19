@@ -235,6 +235,7 @@ class TimelineMouse:
         m.drag(d["base"], {"move": move, "edge": edge, "slip": slip, "fade": fade, "xfade": xfade, "bedge": bedge,
                            "refmove": refmove, "refslip": refslip}[d["kind"]])  # fmt: skip
         self.update()
+        self.drag_moved.emit()
 
     def _trim_edge(self, x: float, y: float):
         """The edge of the clips to trim under the mouse, or None: inside a crossfade wide enough to be moved, only

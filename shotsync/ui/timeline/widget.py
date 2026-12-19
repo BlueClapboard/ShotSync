@@ -28,6 +28,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
     play_at = Signal(float)  # a double click on the tracks: play from there
     tracks_changed = Signal()  # an eye, M or S of the headers
     edited = Signal()  # the model changed: the player plays the new version
+    drag_moved = Signal()  # a step of a drag (the model changed, the mouse has not let go yet)
     selection_changed = Signal()
     tool_changed = Signal(str)
     message = Signal(str)  # a short note for the person (a toast)

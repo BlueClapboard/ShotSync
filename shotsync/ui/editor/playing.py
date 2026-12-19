@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 from PySide6.QtCore import QTimer
@@ -149,6 +150,17 @@ class EditorPlayback:
         if self.player:
             self.player.seek(t)
         self._times()
+
+    def _drag_picture(self) -> None:
+        """A clip being dragged: if the picture changed (the segments of V2), the source frame at the playhead as
+        it would be, at once (paused; the rest of the player takes the change when the mouse lets go)."""
+        p = self.player
+        if p is None or not p.paused:
+            return
+        segs = json.loads(json.dumps(self.model.model["segments"]))
+        if segs == p.d.get("segments"):
+            return
+        p.preview_picture({**p.d, "segments": segs}, self.model.pos)
 
     def _scrub(self, t: float) -> None:
         """The playhead being dragged (like Premiere): playing stops, quick pictures follow the mouse and the

@@ -573,6 +573,14 @@ class EditorPlayer(Player):
     def show_still(self, t: float) -> None:
         self._still_async(t)
 
+    def preview_picture(self, d: dict, t: float) -> None:
+        """While a clip of V2 is dragged in the editor (paused): the source frame at t with the segments as they are
+        now, at once (the sound takes the change when the mouse lets go: update_data)."""
+        if not self.paused:
+            return
+        self.d = d
+        self.scrub(t)
+
     def scrub(self, t: float) -> None:
         """The playhead being dragged (like Premiere while scrubbing): the pictures follow the mouse, at most ~25 a
         second (exact frames with PyAV; key frames with ffmpeg processes, the exact one when the mouse lets go)."""

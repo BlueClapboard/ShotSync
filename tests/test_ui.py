@@ -896,3 +896,30 @@ def test_analysing_again_asks_before_losing_the_edits(window, pair):
     finally:
         del window.confirm
         pair["analysis"].write_text(before, encoding="utf-8")
+
+
+def test_dragging_a_picture_clip_shows_the_source_frame_at_once(editor):
+    """Dragging a clip of V2 (paused): the source frame at the playhead follows it before the mouse lets go."""
+    m, tl = editor.model, editor.timeline
+    wait_for(lambda: editor.player is not None, what="the player")
+    p = editor.player
+    if not p.paused:
+        editor.toggle()
+    a, b, *_r = m.d["segments"][1]
+    editor._seek((a + b) / 2)
+    tl.set_tool("select")
+    snap, tl.snap = tl.snap, False
+    tl.a, tl.b = a - 2, b + 2
+    tl.update()
+    r = tl.rows()["picture"]
+    y, x = int(r["y"] + r["h"] / 2), int(tl.x((a + b) / 2))
+    before, req = json.dumps(p.d["segments"]), p.still_req
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+    QTest.mouseMove(tl, QPoint(x + 20, y))
+    QTest.mouseMove(tl, QPoint(x + 40, y))
+    wait_for(lambda: json.dumps(p.d["segments"]) != before and p.still_req > req, what="the picture during the drag")
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x + 40, y))
+    m.undo()
+    tl.snap = snap
+    editor._after()
+    editor._edited()
