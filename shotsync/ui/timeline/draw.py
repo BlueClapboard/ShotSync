@@ -369,7 +369,7 @@ class TimelineDrawing:
         (sync_span), whatever the scale of the screen."""
         from PySide6.QtCore import QRect
 
-        d, M = self.m.d, self.m.model
+        d = self.m.d
         dev = g.device()
         dpr = float(dev.devicePixelRatioF()) if dev is not None else 1.0
         lh = max(4.0, (r["h"] - 8) / 2)  # (the two lanes grow with the bar)
@@ -393,9 +393,8 @@ class TimelineDrawing:
             fill(a, b, C["ok"], lane1)
         for a, b, *_r in d["differences"]:
             fill(a, b, C["diff"], lane1, True)
-        for g_ in M["audio"]:
-            if g_.get("measured") == "unverified":
-                fill(g_["start"], g_["end"], C["unverified"], lane1)
+        for a, b in self.m.unverified_picture_ranges():  # (the picture's: they do not move with the audio)
+            fill(a, b, C["unverified"], lane1)
         for G in self.m.groups:
             for f in G["frags"]:
                 fill(f["start"], f["end"], C["srcaudio"] if f.get("measured") == "unverified" else C["ok"], lane2)

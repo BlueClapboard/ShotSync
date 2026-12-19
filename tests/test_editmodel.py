@@ -454,3 +454,15 @@ def test_without_two_syncs_there_is_nothing_to_choose():
     assert m.sync_state() is None and m.sync_of(m.model["audio"][0]) is None
     before = [g["A"] for g in m.model["audio"]]
     assert m.set_sync("original") is None and [g["A"] for g in m.model["audio"]] == before
+
+
+def test_the_unverified_picture_stays_when_its_audio_is_moved():
+    """The unverified range of the picture (Sync bar, upper lane) stays on the reference timeline when the audio
+    clip marked unverified is moved; where a segment of V2 now is, it is not drawn."""
+    m = EditModel(analysis(), FPS, DURATION)
+    before = m.unverified_picture_ranges()
+    assert len(before) == 1 and before[0][0] == m.d["segments"][1][1] and before[0][1] == m.d["segments"][2][0]
+    i = next(k for k, G in enumerate(m.groups) if G["frags"][0]["start"] == 44.0)
+    m.move({"source": [i]}, 1.5)
+    m.derive()
+    assert m.model["audio"][4]["start"] == 45.5 and m.unverified_picture_ranges() == before

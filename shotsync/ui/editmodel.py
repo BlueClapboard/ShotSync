@@ -104,6 +104,11 @@ class EditModel:
                                     "gap_offsets": raw.get("gap_offsets") or [], "ref_cuts": raw.get("ref_cuts") or [],
                                     "blanks": raw.get("blanks") or []})  # fmt: skip
         self.model["refs"] = refs_of(raw.get("ref_markers"))
+        # the unverified ranges of the picture (between two segments with the same offset, where the picture does
+        # not look alike enough), where the analysis found them on the reference timeline: they belong to the
+        # picture, so they stay there when the audio clip marked unverified is moved
+        self.unverified_picture = sorted((float(g["start"]), float(g["end"])) for g in raw["audio"]
+                                         if g.get("measured") == "unverified" and g["end"] > g["start"])  # fmt: skip
         self.groups: list = []
         self.d: dict = {}
         self.sel: Item | None = None
@@ -246,6 +251,16 @@ class EditModel:
                   else "extra_in_source" if fn <= 0 else "replaced")  # fmt: skip
             diffs.append([n0 / fps, (n0 + max(fn, 0)) / fps, kd])
         d["differences"] = diffs
+
+    def unverified_picture_ranges(self) -> list:
+        """The unverified ranges of the picture (Sync bar, upper lane), where no segment of V2 is now."""
+        out = []
+        for a, b in self.unverified_picture:
+            parts = [(a, b)]
+            for s0, s1, *_r in self.d["segments"]:
+                parts = [x for p, q in parts for x in ((p, min(q, s0)), (max(p, s1), q)) if x[1] - x[0] > 1e-6]
+            out += parts
+        return out
 
     def gaps(self, items) -> list:
         """The ranges of a track with nothing on it (longer than half a frame)."""
