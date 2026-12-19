@@ -69,7 +69,14 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         sl.setContentsMargins(1, 1, 1, 1)
         self.viewer = Viewer()
         sl.addWidget(self.viewer)
-        lay.addWidget(stage, 1)
+        from .review import ReviewPanel
+
+        self.review = ReviewPanel(self)  # ("To review": at the right of the pictures, shown with its button)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(stage, 1)
+        row.addWidget(self.review)
+        lay.addLayout(row, 1)
         self.stage = stage
         self.note = QLabel()
         self.note.setStyleSheet("color:#e0b85a; font-size:12px;")
@@ -85,6 +92,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         pol.setHeightForWidth(True)
         self.tools_box.setSizePolicy(pol)
         bar.addWidget(self._shortcuts_button(), 0, Qt.AlignVCenter)
+        bar.addWidget(self.review.button, 0, Qt.AlignVCenter)
         bar.addWidget(self.tools_box, 1)
         bar.addWidget(self.sync_box, 0, Qt.AlignVCenter)
         bar.addWidget(self.pitch_box, 0, Qt.AlignVCenter)

@@ -28,8 +28,8 @@ class WindowRunning:
             self.toast(" · ".join(errors), 5000)
             return
         if mode == "analyse" and self.opts.has_analysis and self.edited_analysis():
-            if not self.confirm(T("Analyse again"), T("The changes made in the editor will be lost: the new analysis replaces "
-                                                      "this one, with its edits."), T("Analyse again")):  # fmt: skip
+            if not self.confirm(T("Analyse again"), T("The changes made in the editor will be lost (the edits and the points of "
+                                                      "To review checked): the new analysis replaces this one."), T("Analyse again")):  # fmt: skip
                 return
         cmd, cwd, err = program_command(args)
         if err:
@@ -68,7 +68,8 @@ class WindowRunning:
         if not found.get("ok"):
             return False
         try:
-            return bool(json.loads(Path(found["path"]).read_text(encoding="utf-8")).get("edited"))
+            d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
+            return bool(d.get("edited") or d.get("review_checked"))  # (the edits, or points of "To review" checked)
         except (OSError, ValueError):
             return False
 

@@ -958,3 +958,25 @@ def test_shift_snaps_the_dragged_playhead_to_the_markers(editor):
         QTest.mouseRelease(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(x, y))
         m.undo()
     editor._after()
+
+
+def test_the_review_list_in_the_editor(editor, pair):
+    """"To review" in the editor: its button shows and hides it; a click on a row takes the playhead there (and its
+    explanation to the information line); its box marks it checked, kept in the analysis at once."""
+    p, before = editor.review, pair["analysis"].read_text(encoding="utf-8")
+    assert p.items and len(p.rows) == len(p.items)
+    p.button.setChecked(True)
+    assert p.isVisible() and p.width() < editor.width() * 0.4  # (narrow: as wide as its rows)
+    r = p.rows[0]
+    QTest.mouseClick(r, Qt.LeftButton, Qt.NoModifier, QPoint(r.width() - 8, r.height() // 2))
+    assert abs(editor.model.pos - float(r.x["a"])) < 1e-6 and r.x["type"] in editor.info.text()
+    try:
+        r.box.setChecked(True)
+        d = json.loads(pair["analysis"].read_text(encoding="utf-8"))
+        assert len(d["review_checked"]) == 1 and f"1/{len(p.items)}" in p.button.text()
+        r.box.setChecked(False)
+        assert "review_checked" not in json.loads(pair["analysis"].read_text(encoding="utf-8"))
+        p.button.setChecked(False)
+        assert not p.isVisible()
+    finally:
+        pair["analysis"].write_text(before, encoding="utf-8")

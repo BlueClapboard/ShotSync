@@ -664,8 +664,11 @@
  "Audio effects (levels, fades and crossfades)": "Efectos de audio (niveles, fundidos y fundidos cruzados)",
  "with the audio effects": "con los efectos de audio",
  "With the audio effects: levels, fades and crossfades (not the equalization)": "Con los efectos de audio: niveles, fundidos y fundidos cruzados (no la ecualización)",
- "The changes made in the editor will be lost: the new analysis replaces this one, with its edits.": "Se perderán los cambios hechos en el editor: el nuevo análisis sustituye a este, con sus ediciones.",
  "1 frame": "1 fotograma",
  "frame": "fotograma",
- "frames": "fotogramas"
+ "frames": "fotogramas",
+ "The changes made in the editor will be lost (the edits and the points of To review checked): the new analysis replaces this one.": "Se perderán los cambios hechos en el editor (las ediciones y los puntos de «Para revisar» marcados como comprobados): el nuevo análisis sustituye a este.",
+ "Checked": "Comprobado",
+ "Hide the list": "Ocultar la lista",
+ "The points to review of the analysis: a click takes you there; tick them as you check them": "Los puntos para revisar del análisis: un clic te lleva a cada uno; márcalos según los compruebes"
 }

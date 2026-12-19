@@ -151,6 +151,20 @@ class EditorPlayback:
             self.player.seek(t)
         self._times()
 
+    def go_to_review(self, x: dict) -> None:
+        """A point of "To review": the playhead there (the view of the timeline goes with it if it was out of
+        it) and its explanation in the information line."""
+        t, tl = float(x["a"]), self.timeline
+        span = tl.b - tl.a
+        if not tl.a <= t <= tl.b:
+            tl.a = tl.view_a(t - span / 2, span)
+            tl.b = tl.a + span
+            tl.view_changed.emit()
+            tl.update()
+        self._seek(t)
+        tl.move_playhead()
+        self.info.setText(f"{x['type']} · {self.review.tc(t)} · {x['what']}")
+
     def _drag_picture(self) -> None:
         """A clip being dragged: if the picture changed (the segments of V2), the source frame at the playhead as
         it would be, at once (paused; the rest of the player takes the change when the mouse lets go)."""
