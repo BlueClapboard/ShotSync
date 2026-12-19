@@ -29,7 +29,7 @@ QWidget#tools QLineEdit {{ padding:3px 6px; font-size:12px; min-height:24px; }}
 """
 
 
-SWATCH = {"ok": theme.OK, "srcaudio": theme.SOURCE_AUDIO, "referenceaudio": theme.REFERENCE_AUDIO_BRIGHT, "unverified": theme.UNVERIFIED,
+SWATCH = {"ok": theme.OK, "srcaudio": theme.SOURCE_AUDIO, "referenceaudio": theme.REFERENCE_AUDIO, "unverified": theme.UNVERIFIED,
           "diff": theme.DIFF, "edited": theme.SOURCE_AUDIO, "image": theme.IMAGE}  # fmt: skip
 
 

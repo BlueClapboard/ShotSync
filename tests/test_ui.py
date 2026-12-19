@@ -709,3 +709,40 @@ def test_the_arrows_move_the_playhead_over_the_timeline(editor):
     p1 = m.pos
     QTest.keyClick(tl, Qt.Key_Left)
     wait_for(lambda: m.pos < p1, what="the playhead one frame earlier")
+
+
+def test_the_sync_bar_has_whole_pixels_at_any_screen_scale(editor):
+    """At any screen scale (100, 125, 150, 175, 200 %), the Sync bar is drawn in whole device pixels and without
+    smoothing: no background mixed in where two ranges meet, and the marks of the same time (a difference, the
+    reference audio) take the same pixels."""
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    from shotsync.ui import theme
+    from shotsync.ui.timeline.draw import TimelineDrawing
+
+    span = TimelineDrawing.sync_span
+    for dpr in (1.0, 1.25, 1.5, 1.75, 2.0):
+        for x in (200.0, 200.3, 200.5, 333.7):
+            a, b = span(x - 40, x, dpr), span(x, x + 40, dpr)
+            assert a[1] == b[0]  # (touching ranges share their edge)
+            assert span(x, x + 0.01, dpr, True) == span(x, x + 0.02, dpr, True)  # (the same time, the same pixels)
+            m = span(x, x, dpr, True)
+            assert m[1] - m[0] == TimelineDrawing.MARK_PX
+    tl = editor.timeline
+    tl.fit()
+    C = theme.SYNC_COLORS
+    allowed = {QColor(c).rgb() for c in (C["ok"], C["diff"], C["unverified"], C["srcaudio"], C["referenceaudio"],
+                                          theme.EDITOR["track_sync"])}  # fmt: skip
+    r = tl.rows()["sync"]
+    for dpr in (1.0, 1.25, 1.5, 2.0):
+        img = QImage(round(tl.width() * dpr), round(tl.height() * dpr), QImage.Format_RGB32)
+        img.setDevicePixelRatio(dpr)
+        g = QPainter(img)
+        tl.paint_scene(g)
+        g.end()
+        lh = max(4.0, (r["h"] - 8) / 2)
+        x0, x1 = round((tl.x(0) + 1) * dpr), round((tl.x(tl.m.duration) - 1) * dpr)
+        for top in (r["y"] + 3, r["y"] + 5 + lh):
+            y = round((top + lh / 2) * dpr)
+            bad = {img.pixel(x, y) for x in range(max(x0, round(170 * dpr)), min(x1, img.width() - round(10 * dpr)))} - allowed
+            assert not bad, f"{dpr}: mixed colours {[hex(c) for c in list(bad)[:5]]}"
