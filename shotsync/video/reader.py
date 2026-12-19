@@ -133,6 +133,31 @@ def cache_file(path: Path, suffix: str, target: Path | None = None) -> Path:
     return old if not new.exists() and old.exists() else new
 
 
+def track_suffix(suffix: str, track) -> str:
+    """The name of what is computed from one audio track of a video: '.a<track><suffix>', counted from 1 as the
+    window shows them (e.g. '.a2.measure_audio.npz' for the second track)."""
+    return f".a{int(track or 0) + 1}{suffix}"
+
+
+def cache_file_track(path: Path, suffix: str, track, target: Path | None = None) -> Path:
+    """Like cache_file, for what is computed from one audio track: its own file or, if there is none, the one
+    from before the track was in the name (it keeps inside the track it was made from: the reader checks it)."""
+    new = cache_file(path, track_suffix(suffix, track), target)
+    if new.exists():
+        return new
+    old = cache_file(path, suffix, target)
+    if old.exists() and suffix.endswith(".npz"):  # (it says which track it is from: only if it is this one)
+        try:
+            import numpy as np
+
+            with np.load(old) as d:
+                if "track" in d.files and int(d["track"]) != int(track or 0):
+                    return new
+        except (OSError, ValueError):
+            return new
+    return old if old.exists() else new
+
+
 def cache_write(path: Path, suffix: str, target: Path | None = None) -> Path:
     """File to keep what was computed from a video, in the target's work folder (created if needed)."""
     path = Path(path)

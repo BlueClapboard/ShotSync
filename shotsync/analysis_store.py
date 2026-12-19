@@ -46,53 +46,70 @@ def source_id(source: Path) -> str:
     return hashlib.sha1(f"{source.name}|{size}".encode("utf-8")).hexdigest()[:8]
 
 
+def tracks_tag(source_track=0, target_track=0) -> str:
+    """The audio tracks of an analysis in its name: 'a<source>-<target>', counted from 1 as the window shows them
+    (several analyses of the same videos with different audio tracks, e.g. two dubbings)."""
+    return f"a{int(source_track or 0) + 1}-{int(target_track or 0) + 1}"
+
+
 def analysis_path(args: argparse.Namespace) -> Path:
-    """Where the analysis of this pair of videos is saved: 'analysis.<source id>.json' in the target's work
-    folder ('<target>.shotsync', see video.reader.work_dir)."""
+    """Where the analysis of this pair of videos and audio tracks is saved: 'analysis.<source id>.<tracks>.json' in
+    the target's work folder ('<target>.shotsync', see video.reader.work_dir)."""
     from .video.reader import work_dir
 
-    return work_dir(Path(args.target)) / f"analysis.{source_id(args.source)}.json"
+    tag = tracks_tag(getattr(args, "source_track", 0), getattr(args, "target_track", 0))
+    return work_dir(Path(args.target)) / f"analysis.{source_id(args.source)}.{tag}.json"
 
 
-def find_saved(source: Path, target: Path) -> Path | None:
-    """The saved analysis of this pair of videos, or None:
+def find_saved(source: Path, target: Path, source_track=0, target_track=0) -> Path | None:
+    """The saved analysis of this pair of videos and audio tracks, or None:
     - the one with this pair's name, in the target's work folder (or next to the target, where it was
       saved before there was a work folder);
     - else one of this target whose source has the same size (the source video was renamed);
     - else the old single one of the target ('<target>.analysis.json'), only if it was made with this source
-      (same name and size)."""
+      (same name and size).
+    One from before the tracks were in the name ('analysis.<source id>.json') counts when the tracks it was made
+    with (kept inside) are these."""
     from .video.reader import work_dir
 
     source, target = Path(source), Path(target)
     if not source.is_file():
         return None
-    sid = source_id(source)
+    st, tt = int(source_track or 0), int(target_track or 0)
+    sid, tag = source_id(source), tracks_tag(st, tt)
     folder = work_dir(target)
-    exact = folder / f"analysis.{sid}.json"
-    beside = target.with_name(f"{target.stem}.analysis.{sid}.json")
-    for p in (exact, beside):
-        if p.is_file():
-            return p
-    size = source.stat().st_size
 
-    def saved_source(p: Path):
+    def saved(p: Path) -> dict:
         try:
-            return json.loads(p.read_text(encoding="utf-8")).get("source", {})
+            return json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError, AttributeError):
             return {}
 
+    def same_tracks(d: dict) -> bool:
+        o = d.get("options", {}) if isinstance(d, dict) else {}
+        return int(o.get("source_track") or 0) == st and int(o.get("target_track") or 0) == tt
+
+    for p in (folder / f"analysis.{sid}.{tag}.json", target.with_name(f"{target.stem}.analysis.{sid}.{tag}.json")):
+        if p.is_file():
+            return p
+    for p in (folder / f"analysis.{sid}.json", target.with_name(f"{target.stem}.analysis.{sid}.json")):
+        if p.is_file() and same_tracks(saved(p)):
+            return p
+    size = source.stat().st_size
     others = sorted(folder.glob("analysis.*.json")) + sorted(
         target.parent.glob(f"{glob_escape(target.stem)}.analysis.*.json")
     )
     for p in others:
         if p.name.endswith(".original.json"):
             continue
-        if saved_source(p).get("size") == size:
+        d = saved(p)
+        if d.get("source", {}).get("size") == size and same_tracks(d):
             return p
     old = target.with_name(target.stem + ".analysis.json")
     if old.is_file():
-        s = saved_source(old)
-        if s.get("size") == size and s.get("name") == source.name:
+        d = saved(old)
+        s = d.get("source", {})
+        if s.get("size") == size and s.get("name") == source.name and same_tracks(d):
             return old
     return None
 
@@ -137,7 +154,7 @@ def save_analysis(
     """Saves the analysis in the target's work folder, to generate outputs later without analysing again. Returns the path, or None if it could not be saved."""
     json_path = analysis_path(args)
     try:  # the markers put in the editor stay when the films are analysed again
-        previous = find_saved(args.source, args.target)
+        previous = find_saved(args.source, args.target, args.source_track, args.target_track)
         markers = json.loads(Path(previous).read_text(encoding="utf-8")).get("markers", []) if previous else []
     except (OSError, ValueError, AttributeError):
         markers = []

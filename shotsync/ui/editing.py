@@ -23,10 +23,10 @@ AUDIO = {}  # audio for measuring of each video (path, mtime) -> (samples 8 kHz,
 def _measure_audio(path: str, target: str):
     """The audio the analysis keeps of a video (8 kHz, at the speed it was measured), or None. target: the
     target video, whose work folder keeps it."""
-    from ..video.reader import cache_file
-
     p = Path(path)
-    cache = cache_file(p, ".measure_audio.npz", Path(target) if target else p)
+    from .data import audio_cache
+
+    cache = audio_cache(p, ".measure_audio.npz", target)
     if not p.is_file() or not cache.is_file():
         return None
     key = (str(cache), cache.stat().st_mtime)

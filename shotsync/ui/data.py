@@ -129,7 +129,17 @@ def probe(path: Path, language: str = "en") -> dict:
     )
 
 
-def find_analysis(path: str, target: str, source: str = "") -> dict:
+TRACKS = {}  # video path -> audio track of the analysis open (its measured audio and waveform are those of that track)
+
+
+def audio_cache(p: Path, suffix: str, target) -> Path:
+    """What the analysis keeps of the audio track of video p that the open analysis uses (see TRACKS)."""
+    from ..video.reader import cache_file_track
+
+    return cache_file_track(p, suffix, TRACKS.get(str(p), 0), Path(target) if target else p)
+
+
+def find_analysis(path: str, target: str, source: str = "", source_track=0, target_track=0) -> dict:
     """Is there a saved analysis? (empty path: the one of this pair of videos, see analysis_store.find_saved:
     without the source video it cannot be known which one it is)."""
     from ..analysis_store import find_saved
@@ -137,7 +147,7 @@ def find_analysis(path: str, target: str, source: str = "") -> dict:
     if not path:
         if not (target and source and Path(source).is_file()):
             return {"ok": False, "path": ""}
-        found = find_saved(Path(source), Path(target))
+        found = find_saved(Path(source), Path(target), source_track, target_track)
         if found is None:
             return {"ok": False, "path": ""}
         path = str(found)
@@ -280,13 +290,14 @@ def _gpu_names(hidden: dict) -> list:
         return []
 
 
-def analysis_model(path: str, target: str, source: str = "") -> dict:
+def analysis_model(path: str, target: str, source: str = "", source_track=0, target_track=0) -> dict:
     """The saved analysis as the window draws it: target duration, video segments, differences and audio
     ranges, all in target seconds."""
-    found = find_analysis(path, target, source)
+    found = find_analysis(path, target, source, source_track, target_track)
     if not found["ok"]:
         return {"ok": False}
     d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
+    use_tracks(d, source, target)
     fps = float(d["target"]["fps"])
     return {
         "ok": True,
@@ -338,6 +349,15 @@ PEAKS = {}
 PEAKS_RATE = 100  # waveform points per second
 
 
+def use_tracks(d: dict, source: str = "", target: str = "") -> None:
+    """The audio tracks of an analysis: its measured audio and waveforms are those of these tracks (TRACKS)."""
+    o = d.get("options", {}) if isinstance(d, dict) else {}
+    for path, key in ((source or d.get("source", {}).get("path", ""), "source_track"),
+                      (target or d.get("target", {}).get("path", ""), "target_track")):  # fmt: skip
+        if path:
+            TRACKS[str(Path(path))] = int(o.get(key) or 0)
+
+
 def waveform(path: str, target: str = "") -> tuple:
     """Waveform of a video for the editor, as Premiere draws it: for every 10 ms the lowest and the highest
     point of the wave (int8 pairs, full scale = ±127, all channels mixed), from the audio that the analysis
@@ -346,17 +366,17 @@ def waveform(path: str, target: str = "") -> tuple:
     import numpy as np
 
     from ..playback import editcache
-    from ..video.reader import cache_file, cache_write
+    from ..video.reader import cache_write, track_suffix
 
     p = Path(path)
     tg = Path(target) if target else p
-    cache = cache_file(p, ".measure_audio.npz", tg)
+    cache = audio_cache(p, ".measure_audio.npz", tg)
     if not p.is_file() or not cache.is_file():
         return b"", 0.0
     key = (str(cache), cache.stat().st_mtime)
     if key not in PEAKS:
         # kept in the work folder (small: 2 bytes per 10 ms), made again when the audio of the analysis changes
-        kept = cache_file(p, ".wave.npz", tg)
+        kept = audio_cache(p, ".wave.npz", tg)
         try:
             with np.load(kept) as d:
                 if float(d["of"]) != key[1]:
@@ -373,7 +393,7 @@ def waveform(path: str, target: str = "") -> tuple:
                 hi = np.clip(np.round(x.max(axis=1) * 127), -127, 127).astype(np.int8)
                 mm = np.stack([lo, hi], axis=1)
             try:
-                with open(cache_write(p, ".wave.npz", tg), "wb") as f:
+                with open(cache_write(p, track_suffix(".wave.npz", TRACKS.get(str(p), 0)), tg), "wb") as f:
                     np.savez(f, mm=mm, speed=speed, of=key[1])
             except OSError:
                 pass
@@ -391,10 +411,8 @@ def samples(path: str, target: str, t0: float, dur: float) -> tuple:
     """The real wave of a video between t0 and t0 + dur (in the timeline of the audio of the analysis, i.e.
     with its speed corrected), all channels mixed, int16 at 48 kHz, decoded from the original: the editor
     asks for it when it is zoomed in closer than the 10 ms of waveform(). Returns (bytes, the exact start)."""
-    from ..video.reader import cache_file
-
     p = Path(path)
-    cache = cache_file(p, ".measure_audio.npz", Path(target) if target else p)
+    cache = audio_cache(p, ".measure_audio.npz", target)
     if not p.is_file() or not cache.is_file():
         return b"", t0
     begin = max(0.0, t0)
@@ -470,10 +488,8 @@ def clip_peaks(path: str, target: str, ranges: list) -> list:
     import numpy as np
 
     from ..playback import editcache
-    from ..video.reader import cache_file
-
     p = Path(path)
-    cache = cache_file(p, ".measure_audio.npz", Path(target) if target else p)
+    cache = audio_cache(p, ".measure_audio.npz", target)
     if not p.is_file() or not cache.is_file():
         return [None] * len(ranges)
     _x, _sr8, track, speed = _measure_audio(cache)
@@ -607,7 +623,8 @@ def compare_frames(source: str, target: str, t: float, analysis: str = "") -> di
     """'Ver': the target frame at t and the source frame the analysis pairs with it."""
     import base64
 
-    found = find_analysis(analysis, target, source)
+    found = find_analysis(analysis, target, source, TRACKS.get(str(Path(source)), 0) if source else 0,
+                          TRACKS.get(str(Path(target)), 0) if target else 0)  # fmt: skip
     out = {"t": t, "target": None, "source": None, "inside": False}
     d = json.loads(Path(found["path"]).read_text(encoding="utf-8")) if found["ok"] else None
     t_grab = t

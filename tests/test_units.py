@@ -31,7 +31,30 @@ def test_analysis_path() -> None:
     args = argparse.Namespace(target=Path("/films/movie.mkv"), source=Path("/films/other.mkv"))
     p = analysis_path(args)
     assert p.parent == Path("/films/movie.shotsync") and p.name.startswith("analysis.") and p.name.endswith(".json")
-    assert len(p.name) == len("analysis.12345678.json")
+    assert p.name.endswith(".a1-1.json") and len(p.name) == len("analysis.12345678.a1-1.json")
+    args.source_track, args.target_track = 1, 0  # (another audio track: another analysis)
+    assert analysis_path(args).name.endswith(".a2-1.json")
+
+
+def test_one_analysis_per_audio_track(tmp_path) -> None:
+    """Several analyses of the same videos with different audio tracks; one from before the tracks were in the
+    name still counts for the tracks it was made with."""
+    import json
+
+    from shotsync.analysis_store import find_saved, source_id
+    from shotsync.video.reader import work_dir
+
+    src, tgt = tmp_path / "src.mkv", tmp_path / "tgt.mkv"
+    src.write_bytes(b"x" * 10)
+    tgt.write_bytes(b"y")
+    folder = work_dir(tgt)
+    folder.mkdir()
+    old = folder / f"analysis.{source_id(src)}.json"
+    old.write_text(json.dumps({"source": {"size": 10}, "options": {"source_track": 0, "target_track": 0}}))
+    assert find_saved(src, tgt) == old and find_saved(src, tgt, 1, 0) is None
+    second = folder / f"analysis.{source_id(src)}.a2-1.json"
+    second.write_text(json.dumps({"source": {"size": 10}, "options": {"source_track": 1, "target_track": 0}}))
+    assert find_saved(src, tgt, 1, 0) == second and find_saved(src, tgt) == old
 
 
 def test_external_subtitle_name() -> None:

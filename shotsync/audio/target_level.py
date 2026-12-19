@@ -98,11 +98,11 @@ def _frames(raw: Path, channels: int, report=None) -> np.ndarray:
 def save_profile(path, track: int, speed: float, raw: Path, channels: int, report=None) -> np.ndarray:
     """Keeps the loudness of a whole track (see _profile) from its audio at SR Hz (s16, its channels), extracted
     in the same reading as the audio the analysis measures (audio.sync._extracted_audio)."""
-    from ..video.reader import cache_write
+    from ..video.reader import cache_write, track_suffix
 
     l = _frames(Path(raw), channels, report)
     try:
-        np.savez(cache_write(Path(path), ".loudness.npz"), l=l, track=int(track or 0), speed=float(speed), sr=SR,
+        np.savez(cache_write(Path(path), track_suffix(".loudness.npz", track)), l=l, track=int(track or 0), speed=float(speed), sr=SR,
                  version=PROFILE_VERSION)  # fmt: skip
     except OSError:
         pass
@@ -114,10 +114,10 @@ def _profile(path, track: int, speed: float, label: str) -> np.ndarray:
     its timeline (the speed corrected). Normally measured in the same reading as the audio the analysis
     measures and kept in the target's work folder; if it is not there (that audio came from an earlier
     analysis), the track is read now, once (from the copy made while reading the video, if there is one)."""
-    from ..video.reader import cache_file
+    from ..video.reader import cache_file_track
 
     path, track = Path(path), int(track or 0)
-    cache = cache_file(path, ".loudness.npz")
+    cache = cache_file_track(path, ".loudness.npz", track)
     try:
         if cache.stat().st_mtime > path.stat().st_mtime:
             with np.load(cache) as d:

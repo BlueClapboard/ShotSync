@@ -722,6 +722,17 @@ class Options:
                 back.append(d)
         return back
 
+    def audio_tracks(self) -> tuple:
+        """The source and target audio tracks chosen (each pair of tracks has its own analysis)."""
+
+        def track(d):
+            try:
+                return int(self.V.get(d) or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        return track("source_track"), track("target_track")
+
     def analysis_path(self) -> str:
         a = self.V.get("analysis")
         return (a["val"] if a and a["on"] and a["val"] else "") or ""

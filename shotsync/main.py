@@ -262,7 +262,7 @@ def run() -> None:
             )
     if args.analysis is not None:
         if args.analysis == Path("__DEFAULT__"):
-            args.analysis = find_saved(args.source, args.target) or analysis_path(args)
+            args.analysis = find_saved(args.source, args.target, args.source_track, args.target_track) or analysis_path(args)
         (
             source,
             target,

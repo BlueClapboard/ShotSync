@@ -115,7 +115,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
         o.has_analysis, self.analysis_info = False, None
         if V.get("target"):
             try:
-                j = find_analysis(o.analysis_path(), V.get("target") or "", V.get("source") or "")
+                j = find_analysis(o.analysis_path(), V.get("target") or "", V.get("source") or "", *o.audio_tracks())
                 o.has_analysis, self.analysis_info = bool(j.get("ok")), j
             except Exception:  # noqa: BLE001
                 pass
@@ -124,7 +124,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
             from ..data import analysis_model
 
             try:
-                j = analysis_model(o.analysis_path(), V.get("target") or "", V.get("source") or "") if V.get("target") else {"ok": False}
+                j = analysis_model(o.analysis_path(), V.get("target") or "", V.get("source") or "", *o.audio_tracks()) if V.get("target") else {"ok": False}
             except Exception:  # noqa: BLE001
                 j = {"ok": False}
             self.sync.bar.mark = None

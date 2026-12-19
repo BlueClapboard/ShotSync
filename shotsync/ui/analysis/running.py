@@ -139,7 +139,7 @@ class WindowRunning:
         V = self.opts.V
         if not V.get("target"):
             return
-        found = find_analysis(self.opts.analysis_path(), V["target"], V.get("source") or "")
+        found = find_analysis(self.opts.analysis_path(), V["target"], V.get("source") or "", *self.opts.audio_tracks())
         if not found.get("ok"):
             self.toast(T("There is no analysis for these videos yet."), 6000)
             return
@@ -174,7 +174,7 @@ class WindowRunning:
             self.stack.setCurrentWidget(self.editor)
             return
         V = self.opts.V
-        data = analysis_model(self.opts.analysis_path(), V.get("target") or "", V.get("source") or "")
+        data = analysis_model(self.opts.analysis_path(), V.get("target") or "", V.get("source") or "", *self.opts.audio_tracks())
         if not data.get("ok"):
             self.toast(T("There is no analysis for these videos yet."), 5000)
             return

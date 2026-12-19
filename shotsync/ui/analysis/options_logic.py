@@ -64,6 +64,8 @@ class WindowOptions:
             for k in o.follow_source_audio():
                 self.render(k)
             self._project_path()
+        if d in ("source_track", "target_track"):  # (each pair of audio tracks has its own analysis)
+            self.check_analysis()
         if render:
             self.render(d)
             if d in ("codec", "codec_mkv", "source_track", "audio_language"):  # (their bitrates, the MKV tracks)
