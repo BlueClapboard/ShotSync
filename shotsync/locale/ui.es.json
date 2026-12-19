@@ -484,7 +484,7 @@
  "The black lasts {0} less in the reference": "El negro dura {0} menos en la referencia",
  "A {0} stretch is missing in the source: its audio is joined at a point with sound and a jump may be heard. Listen to it": "La fuente tiene {0} menos: el empalme de su audio cae en un punto no silencioso y puede oírse. Conviene escucharlo",
  "A {0} stretch is extra in the source: its audio is joined at a point with sound and a jump may be heard. Listen to it": "La fuente tiene {0} de más: el empalme de su audio cae en un punto no silencioso y puede oírse. Conviene escucharlo",
- "Audible audio cut": "Corte de audio audible",
+ "Possibly audible cut": "Posible corte audible",
  "The reference has {0} that the source does not have; the source audio is joined at a silence there": "La referencia tiene {0} que la fuente no tiene: ahí el empalme del audio de la fuente cae en un silencio",
  "The reference has {0} that the source does not have; the source audio continues there (its waveform matches)": "La referencia tiene {0} que la fuente no tiene; ahí sigue el audio de la fuente (su forma de onda coincide)",
  "The reference has {0} that the source does not have; that stretch is left silent": "La referencia tiene {0} que la fuente no tiene: ahí queda en silencio",

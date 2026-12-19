@@ -253,7 +253,7 @@ class SyncModel:
                         if kind == "missing_from_source" else
                         "A {0} stretch is extra in the source: its audio is joined at a point with sound and a jump may be heard. Listen to it")  # fmt: skip
                 n = dur(hi - lo) if kind == "missing_from_source" else dur(src_len, sfps)
-                items.append({"a": a, "b": b, "cls": "audible", "type": T("Audible audio cut"), "what": T(text, n)})
+                items.append({"a": a, "b": b, "cls": "audible", "type": T("Possibly audible cut"), "what": T(text, n)})
                 continue
             covered = self.waveform_over(lo - 0.02, hi + 0.02)
             if what is None:
