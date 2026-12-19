@@ -211,6 +211,10 @@ def test_the_profiles_are_found_outside_the_analysis(tmp_path):
     src, tgt = tmp_path / "source.mkv", tmp_path / "target.mkv"
     src.write_bytes(b"x")
     tgt.write_bytes(b"x")
+    import os
+
+    for f in (src, tgt):  # (the videos older than what was computed from them, as always)
+        os.utime(f, (1_000_000_000, 1_000_000_000))
     s = np.zeros((5, N), np.float16)
     np.savez(cache_write(src, track_suffix(".spectrum.npz", 0), tgt), s=s, track=0, speed=1.04, sr=eq.SR,
              version=eq.PROFILE_VERSION)  # fmt: skip
