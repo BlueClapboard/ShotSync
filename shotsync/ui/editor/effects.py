@@ -69,9 +69,9 @@ class ShapeButton(QPushButton):
 
 
 class EffectsPanel(QFrame):
-    """The panel: one section per kind of effect (for now, the fades)."""
+    """The panel: one section per kind of effect (the fades; the audio: EQ Match)."""
 
-    def __init__(self, on_double, parent=None):
+    def __init__(self, on_double, on_eq_match=None, parent=None):
         super().__init__(parent)
         self.setObjectName("effects")
         self.setStyleSheet("QFrame#effects { background:#202020; border:1px solid #2e2e2e; border-radius:6px; }")
@@ -86,6 +86,14 @@ class EffectsPanel(QFrame):
         hint = QLabel(T("Drag one to a cut\nor to the edge of a clip"))
         hint.setStyleSheet("color:#6f7680; font-size:11px;")
         self.lay.addWidget(hint)
+        self.lay.addSpacing(8)
+        self.section(T("Audio"))
+        self.eq_btn = QPushButton("EQ Match…")
+        self.eq_btn.setFocusPolicy(Qt.NoFocus)
+        self.eq_btn.setToolTip(T("The equalization of the selected target audio ranges, as iZotope RX's EQ Match"))
+        if on_eq_match is not None:
+            self.eq_btn.clicked.connect(on_eq_match)
+        self.lay.addWidget(self.eq_btn)
         self.lay.addStretch(1)
 
     def section(self, title: str) -> None:

@@ -315,35 +315,41 @@ def test_pitch_is_one_choice_for_the_editor_and_the_window(editor, window):
     assert editor.pitch_box.currentData() is True and editor.player.keep_pitch is True
 
 
-def test_learn_and_apply_the_equalization(editor, monkeypatch):
-    """Learn the equalization of a source clip and apply it, by an amount, to the target audio range between
-    the clips: kept in the model (one step to undo), shown in the line under the pictures and played."""
-    from PySide6.QtWidgets import QInputDialog, QMenu
-
+def test_eq_match_learns_previews_and_applies(editor):
+    """EQ Match: opened from the Effects panel, it learns from a source clip, lets the selected target range be
+    heard with the EQ (and without it, to compare) and keeps it only with Apply (one step to undo)."""
     from shotsync.ui.editmodel import Item
 
     m = editor.model
     a, b, _blank = next(g for g in m.d["a1gaps"] if not g[2] and g[0] > 1)
     gap = Item("gap", track="audio", a=a, b=b)
-    menu, seen = QMenu(editor), []
-    editor._eq_menu(menu, lambda label, key, fn, ok=True: seen.append((label, bool(ok))), [gap], False)
-    assert ("Apply the learnt equalization…", False) in seen  # (nothing learnt yet)
-    editor._eq_learn(Item("clip", m.groups[0]["frags"][0]))
-    assert editor.eq_learnt is not None and len(editor.eq_learnt) == 121
-    monkeypatch.setattr(QInputDialog, "getInt", staticmethod(lambda *a, **k: (80, True)))
-    editor._eq_apply([gap])
+    editor.effects.eq_btn.click()
+    dlg = editor.eq_dialog
+    assert dlg is not None and dlg.isVisible()
+    m.sel, m.msel = Item("clip", m.groups[0]["frags"][0]), []
+    dlg.learn()
+    assert editor.eq_learnt is not None and len(editor.eq_learnt) == 121 and dlg.mode == "learn"
+    m.sel = gap
+    dlg.refresh()
+    wait_for(lambda: dlg.spectra.get((a, b)) is not None, what="the spectrum of the range")
+    dlg.amount.setValue(80)
+    assert dlg.apply_btn.isEnabled() and "1" in dlg.apply_btn.text()
+    pre = editor.eq_preview.get((a, b))
+    assert pre and pre["amount"] == 0.8 and editor.player_data()["gap_eq"]  # (heard before Apply)
+    dlg.listen.setChecked(False)
+    assert editor.eq_preview[(a, b)] == {"off": True}  # (to compare: without it)
+    dlg.listen.setChecked(True)
+    assert m.gap_eq(gap) is None  # (nothing kept yet)
+    dlg.apply()
     e = m.gap_eq(gap)
-    assert e and e["amount"] == pytest.approx(0.8) and len(e["curve"]) == 121
-    m.sel, m.msel = gap, []
+    assert e and e["amount"] == 0.8 and len(e["curve"]) == 121
     editor._after()
     assert "80 %" in editor.info.text()
-    editor._edited()
-    wait_for(lambda: not editor.rebuild.isActive(), what="the player to take the edit")
-    assert editor.player_data()["gap_eq"]
+    dlg.close()
+    assert editor.eq_preview == {}
     m.undo()
     editor._after()
     assert m.gap_eq(gap) is None and not m.dirty
-
 
 def test_the_source_wave_follows_the_polarity(editor):
     """The polarity of the source audio (audio/polarity): its waveform is drawn as it is heard."""

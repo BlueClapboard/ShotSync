@@ -191,11 +191,19 @@ def heard(src: np.ndarray, speed: float, keep_pitch: bool) -> np.ndarray:
     return np.interp(k - 12 * math.log2(float(speed)), k, np.asarray(src, np.float64))
 
 
-def _smooth(c: np.ndarray) -> np.ndarray:
-    """1/3 octave (a moving mean of 5 bands, twice: no steps)."""
+SMOOTHING = 5  # bands of the moving mean that smooths a curve: 5 = 1/3 octave (see SMOOTHINGS)
+SMOOTHINGS = ((1, "none"), (3, "1/6 oct"), (5, "1/3 oct"), (7, "1/2 oct"), (13, "1 oct"))
+
+
+def _smooth(c: np.ndarray, width: int = SMOOTHING) -> np.ndarray:
+    """A moving mean of `width` bands (odd), twice: no steps. 5 bands: 1/3 octave."""
+    width = max(1, int(width) | 1)
+    if width == 1:
+        return c
+    h = width // 2
     for _ in range(2):
-        p = np.pad(c, 2, mode="edge")
-        c = np.convolve(p, np.ones(5) / 5, mode="valid")
+        p = np.pad(c, h, mode="edge")
+        c = np.convolve(p, np.ones(width) / width, mode="valid")
     return c
 
 
@@ -215,9 +223,9 @@ def _k_weight() -> np.ndarray:
 _KW = None
 
 
-def curve(ref, dst, amount: float = 1.0):
-    """The curve (dB per band) that makes a spectrum dst sound like ref: smoothed, at most ±LIMIT and as loud as
-    without it. None if either is missing."""
+def curve(ref, dst, amount: float = 1.0, smoothing: int = SMOOTHING):
+    """The curve (dB per band) that makes a spectrum dst sound like ref: smoothed (smoothing: bands, see
+    SMOOTHINGS), at most ±LIMIT and as loud as without it. None if either is missing."""
     global _KW
     if ref is None or dst is None:
         return None
@@ -225,7 +233,7 @@ def curve(ref, dst, amount: float = 1.0):
     c = ref - dst
     weak = (ref < ref.max() - WEAK) | (dst < dst.max() - WEAK)
     c[weak] = 0.0
-    c = np.clip(_smooth(c), -LIMIT, LIMIT) * float(amount)
+    c = np.clip(_smooth(c, smoothing), -LIMIT, LIMIT) * float(amount)
     return _loudness_neutral(c, dst)
 
 
@@ -275,21 +283,25 @@ def range_curve(a: float, b: float, left, right, edge: bool, ref: dict | None, p
     """The curve of the target audio in the range [a, b) (s) without source audio, or None (no equalization).
     left / right: the source clip right before and right after it, (start, end, A), or None. edge: at the start
     or the end of the film (logos, credits: only the overall reference). profiles: (source frames, target
-    frames) kept by the analysis, or None. manual: what was set in the editor for this range ({"off": True}, or
-    {"curve": [...], "amount": 0-1})."""
+    frames) kept by the analysis, or None. manual: what was set in the editor (EQ Match) for this range
+    ({"off": True}; {"curve": [...], "amount": 0-1}: a learnt one; {"amount": 0-1}: the automatic one, by that
+    amount)."""
+    scale = 1.0
     if manual:
         if manual.get("off"):
             return None
         if manual.get("curve") is not None:
             c = np.asarray(manual["curve"], np.float64) * float(manual.get("amount", 1.0))
             return np.round(np.clip(c, -LIMIT, LIMIT), 2)
+        scale = float(manual.get("amount", 1.0))
+        auto = True  # (the automatic one chosen in EQ Match: even with the option off)
     if not auto or not ref or len(ref.get("source") or []) != len(BANDS):
         return None
     src = heard(np.asarray(ref["source"]), speed, keep_pitch)
     dst = np.asarray(ref["target"], np.float64)
     c = curve(src, dst)
     if profiles is None or edge or c is None:
-        return c
+        return c if c is None or scale == 1.0 else np.round(c * scale, 2)
     sf, df = profiles
     near = []
     for clip, side in ((left, "left"), (right, "right")):
@@ -300,10 +312,10 @@ def range_curve(a: float, b: float, left, right, edge: bool, ref: dict | None, p
         if c1 - c0 >= 1.0:
             near.append((c0, c1, A))
     s, d = _shared(near, sf, df)
-    if s is None:
-        return c
-    local = curve(heard(s, speed, keep_pitch), d)
-    return _loudness_neutral(c + np.clip(local - c, -LOCAL_MAX, LOCAL_MAX), dst)
+    if s is not None:
+        local = curve(heard(s, speed, keep_pitch), d)
+        c = _loudness_neutral(c + np.clip(local - c, -LOCAL_MAX, LOCAL_MAX), dst)
+    return c if scale == 1.0 else np.round(c * scale, 2)
 
 
 # --- applying it (the same filter in the export, the preview and the editor)

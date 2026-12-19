@@ -141,7 +141,7 @@ class EditorLayout:
         row.addLayout(col)
         from .effects import EffectsPanel
 
-        self.effects = EffectsPanel(self._shape_to_selection)  # (the fade types, dragged to the timeline)
+        self.effects = EffectsPanel(self._shape_to_selection, self._open_eq_match)  # (the fade types, dragged to the timeline)
         row.addWidget(self.effects)
         main = QVBoxLayout()
         main.setSpacing(0)

@@ -46,7 +46,9 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.data, self.keep_pitch, self.silent_gaps, self.eq_auto = data, keep_pitch, silent_gaps, eq_auto
         self.polarity_option = polarity_option  # (the polarity of the source audio: audio/polarity)
-        self.eq_learnt = None  # the spectrum learnt in the editor (Learn the equalization): (spectrum, what)
+        self.eq_learnt = None  # the spectrum learnt in EQ Match (Learn from the selection)
+        self.eq_preview = {}  # (a, b) -> the equalization the EQ Match window lets hear before Apply
+        self.eq_dialog = None
         self.analysis = json.loads(Path(data["raw"]["path"]).read_text(encoding="utf-8"))
         self.model = EditModel(data["raw"], data["fps"], data["duration"])
         self.source, self.target = data["source_path"], data["target_path"]
@@ -296,6 +298,8 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         """The player and the timers stop (before the screen goes away)."""
         self.stop_rev()
         self.timer.stop()
+        if self.eq_dialog is not None:  # (the EQ Match window goes with the editor)
+            self.eq_dialog.close()
         if self.player:
             self.player.shutdown()
         from ...video import stills

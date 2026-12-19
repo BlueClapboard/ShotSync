@@ -262,10 +262,16 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
     d["splices"] = joins
     if gap_gains is not None:
         d["gap_gains"] = [{"t": float(e["t"]), "gain_db": float(e["gain_db"])} for e in gap_gains if float(e["gain_db"])]
-    if gap_eq is not None:  # the equalization set for a target audio range (audio/eq)
-        d["gap_eq"] = [{"t": float(e["t"]), **({"off": True} if e.get("off") else
-                        {"curve": [round(float(v), 2) for v in e["curve"]], "amount": float(e.get("amount", 1.0))})}
-                       for e in gap_eq if e.get("off") or e.get("curve") is not None]  # fmt: skip
+    if gap_eq is not None:  # the equalization set for a target audio range (audio/eq, EQ Match)
+        def kept(e):
+            if e.get("off"):
+                return {"off": True}
+            if e.get("curve") is not None:
+                return {"curve": [round(float(v), 2) for v in e["curve"]], "amount": float(e.get("amount", 1.0))}
+            return {"amount": float(e.get("amount", 1.0))}  # (the automatic one, by an amount)
+
+        d["gap_eq"] = [{"t": float(e["t"]), **kept(e)} for e in gap_eq
+                       if e.get("off") or e.get("curve") is not None or e.get("amount") is not None]  # fmt: skip
     if blanks is not None:  # ranges left silent (only where no source clip plays)
         d["blank_ranges"] = blank_ranges(blanks, clips)
     if markers is not None:

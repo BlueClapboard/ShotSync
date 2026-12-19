@@ -180,3 +180,24 @@ def test_saved_equalization(tmp_path):
         pytest.skip("the minimal analysis is not enough for apply_edits")
     assert out["gap_eq"][0] == {"t": 5.0, "curve": [0.12] * N, "amount": 0.5}
     assert out["gap_eq"][1] == {"t": 9.0, "off": True}
+
+
+def test_eq_match_amount_and_smoothing():
+    """EQ Match: the automatic curve by an amount (even with the automatic one off), and the smoothing (1/3 octave
+    is the usual one)."""
+    ref = {"source": pink(0).tolist(), "target": pink(-1).tolist()}
+    full = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False)
+    half = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False, {"amount": 0.5})
+    assert np.allclose(half, np.round(full * 0.5, 2))
+    forced = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False, {"amount": 1.0}, auto=False)
+    assert np.allclose(forced, full)
+    bumpy = pink(0).copy()
+    bumpy[60:62] += 8
+    assert np.allclose(eq.curve(bumpy, pink(0)), eq.curve(bumpy, pink(0), smoothing=eq.SMOOTHING))
+    assert np.ptp(eq.curve(bumpy, pink(0), smoothing=1)) > np.ptp(eq.curve(bumpy, pink(0), smoothing=13))
+    from shotsync.ui.editing import apply_edits
+
+    d = {"source": {"path": "", "fps": FPS, "frames": 100}, "target": {"fps": FPS, "frames": 100}, "segments": [],
+         "audio": [], "ratio": 1.0}  # fmt: skip
+    out = apply_edits(d, [], [], gap_eq=[{"t": 3.0, "amount": 0.4}])
+    assert out["gap_eq"] == [{"t": 3.0, "amount": 0.4}]

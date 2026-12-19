@@ -28,10 +28,16 @@ class EditorPlayback:
             self.pitch_changed.emit(self.keep_pitch)
 
     def player_data(self) -> dict:
-        """The analysis as the player plays it, with the edits of the model ."""
+        """The analysis as the player plays it, with the edits of the model (and, while the EQ Match window
+        changes them, the equalization of the selected ranges as it would be)."""
         M = self.model.model
+        gap_eq = M["gap_eq"]
+        preview = getattr(self, "eq_preview", None) or {}
+        if preview:
+            gap_eq = [e for e in gap_eq if not any(a <= e["t"] < b for a, b in preview)]
+            gap_eq += [{**e, "t": (a + b) / 2} for (a, b), e in preview.items() if e]
         return {**self.analysis, "segments": M["segments"], "audio": M["audio"], "gap_gains": M["gap_gains"],
-                "gap_eq": M["gap_eq"], "eq_auto": self.eq_auto,
+                "gap_eq": gap_eq, "eq_auto": self.eq_auto,
                 "polarity_option": self.polarity_option, "blank_ranges": M["blanks"], "target_levels": self.target_levels() if hasattr(self, "levels") else []}  # fmt: skip
 
     def _new_player(self, t: float, playing: bool = False) -> None:
