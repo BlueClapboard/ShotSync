@@ -667,5 +667,6 @@
  "empty = <reference>.synced.a<track>.mkv": "vacío = <referencia>.synced.a<pista>.mkv",
  "Audio effects (levels, fades and crossfades)": "Efectos de audio (niveles, fundidos y fundidos cruzados)",
  "with the audio effects": "con los efectos de audio",
- "With the audio effects: levels, fades and crossfades (not the equalization)": "Con los efectos de audio: niveles, fundidos y fundidos cruzados (no la ecualización)"
+ "With the audio effects: levels, fades and crossfades (not the equalization)": "Con los efectos de audio: niveles, fundidos y fundidos cruzados (no la ecualización)",
+ "The changes made in the editor will be lost: the new analysis replaces this one, with its edits.": "Se perderán los cambios hechos en el editor: el nuevo análisis sustituye a este, con sus ediciones."
 }

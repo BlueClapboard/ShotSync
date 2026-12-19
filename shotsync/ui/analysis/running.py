@@ -27,6 +27,10 @@ class WindowRunning:
         if errors:
             self.toast(" · ".join(errors), 5000)
             return
+        if mode == "analyse" and self.opts.has_analysis and self.edited_analysis():
+            if not self.confirm(T("Analyse again"), T("The changes made in the editor will be lost: the new analysis replaces "
+                                                      "this one, with its edits."), T("Analyse again")):  # fmt: skip
+                return
         cmd, cwd, err = program_command(args)
         if err:
             self.toast(T(err[0], *err[1:]), 5000)
@@ -52,6 +56,21 @@ class WindowRunning:
         self.sync.set_status(T("Running…"), "running")
         self.redraw()
         self.refresh()
+
+    def edited_analysis(self) -> bool:
+        """The saved analysis of these videos has changes made in the editor (analysing again loses them)."""
+        from ..data import find_analysis
+
+        V = self.opts.V
+        if not V.get("reference"):
+            return False
+        found = find_analysis(self.opts.analysis_path(), V["reference"], V.get("source") or "", *self.opts.audio_tracks())
+        if not found.get("ok"):
+            return False
+        try:
+            return bool(json.loads(Path(found["path"]).read_text(encoding="utf-8")).get("edited"))
+        except (OSError, ValueError):
+            return False
 
     def cancel(self) -> None:
         if self.job is not None:

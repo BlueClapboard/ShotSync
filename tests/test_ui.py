@@ -876,3 +876,23 @@ def test_the_sync_selector_original_and_waveform(editor, pair):
     m.derive()
     m.saved = m.snapshot()
     editor._after()
+
+
+def test_analysing_again_asks_before_losing_the_edits(window, pair):
+    """Analyse again with an analysis edited in the editor: it asks first (Cancel: nothing starts); without edits,
+    nothing to ask."""
+    before = pair["analysis"].read_text(encoding="utf-8")
+    assert window.opts.has_analysis and not window.edited_analysis()
+    d = json.loads(before)
+    d["edited"] = {"time": "2026-12-19 22:40:00", "by": "ShotSync editor"}
+    pair["analysis"].write_text(json.dumps(d), encoding="utf-8")
+    asked = []
+    window.confirm = lambda *a: (asked.append(a), False)[1]
+    try:
+        assert window.edited_analysis()
+        window.launch("analyse")
+        assert asked and asked[0][0] == "Volver a analizar" and "Se perderán los cambios" in asked[0][1]
+        assert window.job is None
+    finally:
+        del window.confirm
+        pair["analysis"].write_text(before, encoding="utf-8")
