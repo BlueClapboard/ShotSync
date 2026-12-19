@@ -276,3 +276,15 @@ def test_crossfades_centred_and_moved():
     m.xfade_place(sel, xf2["cut"] + 1, xf2["cut"] + 2)  # (never off its cut)
     m.derive()
     assert m.xfade_of(sel)["t0"] <= m.xfade_of(sel)["cut"] + 1e-9
+
+
+def test_up_and_down_reach_the_start_and_the_end():
+    """↑ / ↓ go through the edit points and always reach the start and the last frame of the film, even when
+    nothing starts or ends there."""
+    m = EditModel(analysis(), FPS, DURATION)
+    m.derive()
+    m.model["segments"][0]["a0"] = 100  # (the film starts with nothing synced)
+    m.derive()
+    cuts = m.cuts()
+    assert cuts[0] == 0.0 and min(a for a, *_r in m.d["segments"]) > 0
+    assert cuts[-1] == pytest.approx(DURATION - 1 / FPS)

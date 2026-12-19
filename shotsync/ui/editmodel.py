@@ -1058,8 +1058,8 @@ class EditModel:
         return r
 
     def cuts(self, picture: bool = True, source: bool = True) -> list:
-        """The edit points of the active tracks (↑ / ↓)."""
-        c = set()
+        """The edit points of the active tracks (↑ / ↓), and always the start and the last frame of the film."""
+        c = {0.0, max(0.0, self.duration - 1 / self.fps)}
         if picture:
             for a, b, *_r in self.d["segments"]:
                 c.update((a, b))
