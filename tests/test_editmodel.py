@@ -288,3 +288,22 @@ def test_up_and_down_reach_the_start_and_the_end():
     cuts = m.cuts()
     assert cuts[0] == 0.0 and min(a for a, *_r in m.d["segments"]) > 0
     assert cuts[-1] == pytest.approx(DURATION - 1 / FPS)
+
+
+def test_moving_a_crossfade_keeps_its_length():
+    """Dragged by its inside, a crossfade keeps its length: it stops when an edge reaches its cut (or half of the
+    piece next to it), it never grows."""
+    m = EditModel(analysis(), FPS, DURATION)
+    m.derive()
+    b = next(x for x in m.d["xfades"] if x["kind"] == "x" and x["ms"] >= 10)
+    sel = Item("xfade", i=b["i"], key=b["key"])
+    base = m.snapshot()
+    for dt in (0.003, 0.5, -0.5, 5.0):
+        m.drag(base, lambda: m.xfade_move(sel, b["t0"], b["t1"], dt))
+        x = m.xfade_of(sel)
+        assert abs(x["ms"] - b["ms"]) < 1.01 and x["t0"] <= x["cut"] + 1e-9 <= x["t1"] + 2e-9
+    m.drag(base, lambda: m.xfade_move(sel, b["t0"], b["t1"], 5.0))
+    x = m.xfade_of(sel)
+    assert abs(x["t0"] - x["cut"]) < 1e-3  # (as far as it goes: its left edge on the cut)
+    m.drag(base, lambda: m.xfade_move(sel, b["t0"], b["t1"], -5.0))
+    assert abs(m.xfade_of(sel)["t1"] - x["cut"]) < 1e-3

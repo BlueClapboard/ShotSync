@@ -158,13 +158,14 @@ class TimelineMouse:
         def xfade():
             m.sel = Item("xfade", i=d["i"], key=d["key"])
             t0, t1, dt = d["t0"], d["t1"], self.t(x) - d["tx"]
-            if d["part"] == "left":
-                t0 = min(t1, t0 + dt)
-            elif d["part"] == "right":
-                t1 = max(t0, t1 + dt)
+            if d["part"] == "move":  # (inside it: it moves keeping its length)
+                r = m.xfade_move(m.sel, t0, t1, dt)
             else:
-                t0, t1 = t0 + dt, t1 + dt
-            r = m.xfade_place(m.sel, t0, t1)
+                if d["part"] == "left":
+                    t0 = min(t1, t0 + dt)
+                else:
+                    t1 = max(t0, t1 + dt)
+                r = m.xfade_place(m.sel, t0, t1)
             if r:
                 ms, shift = r
                 where = T("centred") if not shift else T("{0} ms after the cut", f"{shift:+d}")

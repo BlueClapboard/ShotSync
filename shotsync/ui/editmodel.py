@@ -315,6 +315,18 @@ class EditModel:
             fr.pop(sel.key + "_shift", None)
         return ms, shift
 
+    def xfade_move(self, sel, t0: float, t1: float, dt: float):
+        """A crossfade [t0, t1] dragged by its inside dt s: it keeps its length and stops when one of its edges
+        reaches its cut or half of the piece next to it (only its edges change its length). Returns (ms, shift ms)
+        or None."""
+        b = self.xfade_of(sel)
+        if not b:
+            return None
+        cut, length = b["cut"], t1 - t0
+        lo, hi = max(cut - length, cut - b["left"] / 2), min(cut, cut + b["right"] / 2 - length)
+        a = min(max(t0 + dt, lo), hi) if lo <= hi else t0
+        return self.xfade_place(sel, a, a + length)
+
     # --- items -------------------------------------------------------------------------------------------
 
     def group_index(self, frag) -> int:
