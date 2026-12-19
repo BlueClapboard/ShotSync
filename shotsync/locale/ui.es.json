@@ -99,7 +99,6 @@
  "Edited": "Editado",
  "Editor": "Editor",
  "embedded ones · chosen in each output": "internos · se eligen en cada salida",
- "empty = <reference>.synced.mkv": "vacío = <referencia>.synced.mkv",
  "empty = automatic name next to the reference": "vacío = nombre automático junto a la referencia",
  "empty = folder named after the format next to the reference": "vacío = carpeta con el nombre del formato junto a la referencia",
  "empty = next to the reference": "vacío = junto a la referencia",
@@ -664,5 +663,6 @@
  "Sync of the source audio: by the waveform (as the analysis found it) or original (the offset of its picture: as the source audio was with the source picture). The clips moved by hand keep theirs; for one clip, its right-click menu.": "Sincronía del audio de la fuente: por forma de onda (como la encontró el análisis) u original (el desfase de su imagen: como estaba el audio de la fuente con la imagen de la fuente). Los clips movidos a mano conservan el suyo; para un solo clip, su menú del botón derecho.",
  "This analysis has only one sync (made without waveform sync, or before both were kept): analyse it again to choose.": "Este análisis tiene una sola sincronía (hecho sin sincronía por forma de onda, o de antes de guardar las dos): vuelve a analizar para poder elegir.",
  "Original sync": "Sincronía original",
- "Waveform sync": "Sincronía por forma de onda"
+ "Waveform sync": "Sincronía por forma de onda",
+ "empty = <reference>.synced.a<track>.mkv": "vacío = <referencia>.synced.a<pista>.mkv"
 }

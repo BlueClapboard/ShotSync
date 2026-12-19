@@ -75,12 +75,17 @@ def test_output_names_follow_the_videos():
     o = Options(program_options())
     o.V["reference"] = "D:\\films\\Film.mkv"
     o.update_auto_names()
-    assert o.V["mkv"]["val"] == "D:\\films\\Film.synced.mkv"
-    assert o.V["audio"]["val"] == "D:\\films\\Film.synced.audio.und.wav"
+    assert o.V["mkv"]["val"] == "D:\\films\\Film.synced.a1.mkv"
+    assert o.V["audio"]["val"] == "D:\\films\\Film.synced.audio.a1.und.wav"
     assert o.V["subs_output"]["val"] == "D:\\films\\"
     o.info["source"] = {"audio": [{"language": "spa"}]}
     o.V["codec"] = "flac"
-    assert o.update_auto_names() == ["audio"] and o.V["audio"]["val"] == "D:\\films\\Film.synced.audio.spa.flac"
+    assert o.update_auto_names() == ["audio"] and o.V["audio"]["val"] == "D:\\films\\Film.synced.audio.a1.spa.flac"
+    o.info["source"] = {"audio": [{"language": "spa"}, {"language": "spa"}]}  # (two dubbings: the second one)
+    o.V["source_track"] = 1
+    assert sorted(o.update_auto_names()) == ["audio", "mkv"]
+    assert o.V["mkv"]["val"].endswith("Film.synced.a2.mkv") and o.V["audio"]["val"].endswith("Film.synced.audio.a2.spa.flac")
+    o.V["source_track"] = 0
     o.V["mkv"]["val"] = "E:\\mine.mkv"  # (chosen by hand: kept)
     o.V["codec"] = "ac3"
     o.update_auto_names()
@@ -88,4 +93,4 @@ def test_output_names_follow_the_videos():
     o.V["reference"] = "D:\\other\\Two.mkv"  # (a new reference: all back to the automatic ones)
     o.forget_output_names()
     o.update_auto_names()
-    assert o.V["mkv"]["val"] == "D:\\other\\Two.synced.mkv" and o.V["subs_output"]["val"] == "D:\\other\\"
+    assert o.V["mkv"]["val"] == "D:\\other\\Two.synced.a1.mkv" and o.V["subs_output"]["val"] == "D:\\other\\"

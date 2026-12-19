@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const=Path("__DEFAULT__"),
         help=_t(
-            "save the synced audio as a file, in the --codec format. Without a name: '<reference>.synced.audio.<language>.<ext>'"
+            "save the synced audio as a file, in the --codec format. Without a name: '<reference>.synced.audio.a<n>.<language>.<ext>' (n: the source audio track, from 1)"
         ),
     )
     p.add_argument(
@@ -218,7 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const=Path("__DEFAULT__"),
         help=_t(
-            "create the final MKV: the reference + the synced audio and subtitles. Without a name: '<reference>.synced.mkv', next to the reference. Only the MKV is saved (the separate audio and subtitles only if requested with --audio and --subs). This is the default output if none is requested"
+            "create the final MKV: the reference + the synced audio and subtitles. Without a name: '<reference>.synced.a<n>.mkv' (n: the source audio track, from 1), next to the reference. Only the MKV is saved (the separate audio and subtitles only if requested with --audio and --subs). This is the default output if none is requested"
         ),
     )
     p.add_argument(
@@ -226,7 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="__DEFAULT__",  # text: keeps the trailing slash
         help=_t(
-            "export a project for video editing applications, in the --project-format format, with its video and audio media. It can be given a folder (everything is saved inside, named after the reference) or a name. With nothing: in a folder named after the format next to the reference (e.g. 'AAF/<reference>.synced.aaf'). The media are named after their video + the format (e.g. '<source>.aaf.mp4', '<reference>.aaf.wav')"
+            "export a project for video editing applications, in the --project-format format, with its video and audio media. It can be given a folder (everything is saved inside, named after the reference) or a name. With nothing: in a folder named after the format next to the reference (e.g. 'AAF/<reference>.synced.a<n>.aaf'). The media are named after their video + the format (e.g. '<source>.aaf.mp4', '<reference>.aaf.wav')"
         ),
     )
     p.add_argument(

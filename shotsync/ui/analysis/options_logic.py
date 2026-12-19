@@ -288,9 +288,10 @@ class WindowOptions:
         cur = V[d] if isinstance(V[d], str) else (V[d].get("val") if isinstance(V[d], dict) else "") or ""
         initial = cur or V.get("reference") or V.get("source") or ""
         if kind.startswith("save") and not cur and V.get("reference"):
-            t = V["reference"]
-            initial = t[: t.rfind(".")] if "." in file_name(t) else t
-            initial += ".synced" + kind.split(":")[1]
+            initial = o.auto_name(d)  # (the automatic name: with the source audio track)
+            if not initial:
+                t = V["reference"]
+                initial = (t[: t.rfind(".")] if "." in file_name(t) else t) + ".synced" + kind.split(":")[1]
         from ..data import SUBTITLE_PATTERNS, VIDEO_PATTERNS
 
         start = initial if Path(initial).is_dir() else str(Path(initial).parent) if initial else ""

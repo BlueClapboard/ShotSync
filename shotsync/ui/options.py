@@ -159,7 +159,7 @@ DIALOGS = {'source': 'video',
 NAME_HINTS = {'analysis': 'empty = the one of this pair of videos',
  'project': 'empty = folder named after the format next to the reference',
  'subs_output': 'empty = next to the reference',
- 'mkv': 'empty = <reference>.synced.mkv',
+ 'mkv': 'empty = <reference>.synced.a<track>.mkv',
  'audio': 'empty = automatic name next to the reference'}
 # the help of the window where the program's own (that of the command line) does not fit the window
 UI_HELP = {"analysis": "By default the saved analysis of this pair of videos is used. Choose another file here to use a"
@@ -647,10 +647,24 @@ class Options:
         if d == "subs_output":
             return folder
         if d == "mkv":
-            return folder + stem + ".synced.mkv"
+            return folder + stem + ".synced." + self.track_name() + ".mkv"
         if d == "audio":
-            return folder + stem + ".synced.audio." + self.audio_language() + AUDIO_EXT.get(self.V.get("codec"), ".wav")
+            return (folder + stem + ".synced.audio." + self.track_name() + "." + self.audio_language()
+                    + AUDIO_EXT.get(self.V.get("codec"), ".wav"))  # fmt: skip
         return ""
+
+    def track_name(self) -> str:
+        """The source audio track in the automatic names: 'a<n>', counted from 1 (as the program does)."""
+        try:
+            return f"a{int(self.V.get('source_track') or 0) + 1}"
+        except (TypeError, ValueError):
+            return "a1"
+
+    def _auto_mkv(self, v: str) -> bool:
+        """The automatic MKV name with any track (or without one, as it was before)."""
+        a = self.auto_name("mkv")
+        base = a[: a.find(".synced.") + len(".synced")] if ".synced." in a else ""
+        return bool(base) and re.fullmatch(re.escape(base) + r"(\.a\d+)?\.mkv", v) is not None
 
     def audio_language(self) -> str:
         """The language of the synced audio: the one given, else the source track's (as the program does)."""
@@ -670,11 +684,13 @@ class Options:
             return self.is_auto_path(v)
         if v == "" or v == self.auto_names.get(d) or v == self.auto_name(d):
             return True
-        if d == "audio":  # (the automatic name with another language or format)
+        if d == "audio":  # (the automatic name with another track, language or format)
             a = self.auto_name(d)
             base = a[: a.find(".synced.audio.") + len(".synced.audio.")] if ".synced.audio." in a else ""
             rest = v[len(base) :] if base and v.startswith(base) else None
-            return rest is not None and re.fullmatch(r"[^.\\/]+\.[A-Za-z0-9]+", rest) is not None
+            return rest is not None and re.fullmatch(r"(a\d+\.)?[^.\\/]+\.[A-Za-z0-9]+", rest) is not None
+        if d == "mkv":
+            return self._auto_mkv(v)
         return False
 
     def update_auto_names(self) -> list:

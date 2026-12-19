@@ -503,7 +503,8 @@ PROJECT_FORMATS = {
 
 def media_base(base: Path, path: Path, fmt_name: str = "fcp7xml") -> Path:
     """Name (without extension) of a project media file: that of its video + '.<format>', in the project
-    folder (e.g. 'film.mkv' -> '<folder>/film.aaf', then '.mp4', '.wav'...)."""
+    folder (e.g. 'film.mkv' -> '<folder>/film.aaf', then '.mp4', '.wav'...; the source audio also with its
+    track: 'film.aaf.a2.wav')."""
     return Path(base).parent / (Path(path).stem + "." + fmt_name)
 
 
@@ -518,6 +519,8 @@ def _project_job(
 ):
     """A project media file: (parameters that define it, function, args, kwargs, label)."""
     reference = media_base(base, path, args.project_format)
+    if key == "source_audio":  # (with its track: two dubbings of the same source are not named the same)
+        reference = reference.with_name(f"{reference.name}.a{int(args.source_track or 0) + 1}")
     if key == "reference_video":
         mode, container = args.project_reference_video, args.project_reference_container
         return (

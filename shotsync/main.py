@@ -190,9 +190,12 @@ def run() -> None:
     args.wants_subs = args.subs
     check_tracks(args)
     language = args.audio_language or list_tracks(args.source, "a")[args.source_track]["language"]
+    # the automatic names carry the source audio track (counted from 1, as the window and the analysis name):
+    # two dubbings of the same source synced to the same reference are not named the same
+    track = f"a{args.source_track + 1}"
     if args.mkv:
         if args.mkv == Path("__DEFAULT__"):
-            args.mkv = args.reference.with_name(args.reference.stem + ".synced.mkv")
+            args.mkv = args.reference.with_name(f"{args.reference.stem}.synced.{track}.mkv")
         if args.mkv.suffix.lower() != ".mkv":
             args.mkv = args.mkv.with_name(args.mkv.name + ".mkv")
     if args.project is not None:
@@ -200,11 +203,11 @@ def run() -> None:
         if text == "__DEFAULT__":
             # default: a folder named after the format next to the reference video (created if it does not exist)
             args.project = (
-                args.reference.parent / PROJECT_FORMATS[args.project_format][0] / (args.reference.stem + ".synced")
+                args.reference.parent / PROJECT_FORMATS[args.project_format][0] / f"{args.reference.stem}.synced.{track}"
             )
         elif Path(text).is_dir() or text.endswith(("/", "\\")):
             # a folder: everything (project, video and audio) inside, named after the reference
-            args.project = Path(text) / (args.reference.stem + ".synced")
+            args.project = Path(text) / f"{args.reference.stem}.synced.{track}"
         else:
             args.project = Path(text)
         if args.project.suffix.lower() in (".xml", PROJECT_FORMATS[args.project_format][1]):
@@ -213,7 +216,7 @@ def run() -> None:
     temp_dir(args)  # (made now, before any work: everything temporary of the run goes in it)
     if args.audio == Path("__DEFAULT__"):
         args.audio = args.reference.with_name(
-            f"{args.reference.stem}.synced.audio.{language}" + CODECS[args.codec]["ext"]
+            f"{args.reference.stem}.synced.audio.{track}.{language}" + CODECS[args.codec]["ext"]
         )
     # The requested audio is saved in the --codec format; the WAV master is temporary unless the requested
     # format is WAV or the project needs it.
@@ -243,7 +246,7 @@ def run() -> None:
     master_needed = args.mkv or args.final_audio is not None
     if args.audio is None and master_needed and not args.analysis_only:
         if args.project is not None:  # the project links to it: it is saved next to it
-            args.audio = args.project.with_name(f"{args.reference.stem}.synced.audio.{language}.wav")
+            args.audio = args.project.with_name(f"{args.reference.stem}.synced.audio.{track}.{language}.wav")
         else:
             args.audio = temp_dir(args) / f"audio.{language}.wav"
 
