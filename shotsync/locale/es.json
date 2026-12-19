@@ -412,5 +412,8 @@
  "measuring the spectrum of the source audio": "midiendo el espectro del audio de origen",
  "measuring the spectrum of the target audio": "midiendo el espectro del audio de destino",
  "  the spectrum of the audio could not be measured ({0})": "  no se ha podido medir el espectro del audio ({0})",
- "equalization of the target audio where it covers an unmatched range: auto (it sounds like the source audio around it, default) or off": "ecualización del audio del destino donde cubre un intervalo sin correspondencia: auto (suena como el audio de origen que lo rodea, por defecto) u off (desactivada)"
+ "equalization of the target audio where it covers an unmatched range: auto (it sounds like the source audio around it, default) or off": "ecualización del audio del destino donde cubre un intervalo sin correspondencia: auto (suena como el audio de origen que lo rodea, por defecto) u off (desactivada)",
+ "  the source audio has its phase inverted against the target audio ({0} of {1} windows): it is inverted": "  el audio de origen tiene la fase invertida respecto al audio del destino ({0} de {1} ventanas): se invierte",
+ "  the source audio is inverted (its phase, against the target audio)": "  se invierte el audio de origen (su fase, respecto al audio del destino)",
+ "polarity of the source audio in the outputs: auto (inverted if the analysis finds its phase inverted against the target audio, default), normal or inverted": "polaridad del audio de origen en las salidas: auto (invertida si el análisis encuentra su fase invertida respecto al audio del destino, por defecto), normal o inverted (invertida)"
 }

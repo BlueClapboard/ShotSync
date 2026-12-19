@@ -39,11 +39,13 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
     _match_ready = Signal()
     _levels_ready = Signal()  # (from the background: more levels of the target audio known)
 
-    def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False, eq_auto: bool = True):
+    def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False, eq_auto: bool = True,
+                 polarity_option: str = "auto"):  # fmt: skip
         super().__init__()
         self.setObjectName("page")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.data, self.keep_pitch, self.silent_gaps, self.eq_auto = data, keep_pitch, silent_gaps, eq_auto
+        self.polarity_option = polarity_option  # (the polarity of the source audio: audio/polarity)
         self.eq_learnt = None  # the spectrum learnt in the editor (Learn the equalization): (spectrum, what)
         self.analysis = json.loads(Path(data["raw"]["path"]).read_text(encoding="utf-8"))
         self.model = EditModel(data["raw"], data["fps"], data["duration"])
@@ -108,6 +110,9 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         self._measure_timer.timeout.connect(self._measure)
         self._match_ready.connect(self._tools, Qt.QueuedConnection)
         self.timeline = Timeline(self.model, self.source, self.target, data.get("audio_speed", 1.0))
+        from ...audio.polarity import effective
+
+        self.timeline.waves["source"].set_sign(effective(self.polarity_option, self.analysis.get("source_polarity")))
         lay.addWidget(self._timeline_panel())
         self.toast = Toast(self)
         self.timeline.seek.connect(self._seek)

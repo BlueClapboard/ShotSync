@@ -493,6 +493,20 @@ def audio_engine(
         k = bisect_left(starts, c + 1e-9) - 1
         return k if k >= 0 and c < vis[k][1] else None
 
+    # 0) The polarity of the source audio (audio/polarity): inverted, it is measured inverted back (exact), so
+    # that the waveform peaks are found where they are; what is heard follows the option (--source-polarity).
+    from .polarity import detect
+
+    pol = detect(x_src, x_dst, [(p, expected(k, (p + long / 2) / sr)) for p in positions
+                                if (k := segment_at((p + long / 2) / sr)) is not None], long, max_lag, sr)  # fmt: skip
+    state.run.source_polarity = pol["sign"]
+    if pol["sign"] < 0:
+        x_src = -x_src
+        x_source = x_src
+        state.run.measure_audio["x_src"] = x_src
+        log.info(_t("  the source audio has its phase inverted against the target audio ({0} of {1} windows): it is inverted")
+                 .format(pol["inverted"], pol["inverted"] + pol["same"]))  # fmt: skip
+
     # 1) Every window against the offset of the segment containing it AND of the previous and next ones: the
     # audio of a segment may not follow an edit that only changed the picture (e.g. a second of picture that
     # the source has and its audio does not), so it is also searched where the neighbouring segments put it.

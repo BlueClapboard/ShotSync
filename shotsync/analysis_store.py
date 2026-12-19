@@ -170,6 +170,7 @@ def save_analysis(
         target_gain=target_gain,
         loudness=state.run.loudness,
         eq=state.run.eq,
+        source_polarity=state.run.source_polarity,
         audio_analysed=bool(analyse_audio),
         segments=[
             dict(
@@ -313,6 +314,7 @@ def load_analysis(path: Path, args: argparse.Namespace):
     state.run.gap_gains[:] = d.get("gap_gains", [])
     state.run.loudness = d.get("loudness") or None
     state.run.eq = d.get("eq") or None
+    state.run.source_polarity = d.get("source_polarity")
     state.run.gap_eq[:] = d.get("gap_eq", [])
     state.run.blank_ranges[:] = [[float(a), float(b)] for a, b in d.get("blank_ranges", [])]
     log.info(

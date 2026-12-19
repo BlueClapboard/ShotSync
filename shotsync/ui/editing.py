@@ -87,6 +87,8 @@ def audio_match(d: dict, source: str, target: str, start: float, end: float, A: 
     if xs is None or xt is None:
         return {"ok": False, "error": "no_audio"}
     (x_src, sp_src), (x_dst, _) = xs, xt
+    if int(d.get("source_polarity") or 1) < 0:  # (measured as the analysis measured it: audio/polarity)
+        x_src = -x_src
     sr = 8000
     speed = float(d.get("audio_speed") or d.get("speed") or 1.0)
     k = speed / sp_src if sp_src else 1.0

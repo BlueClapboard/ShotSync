@@ -534,5 +534,8 @@
  "Some ranges are silent or cannot be read: they keep their equalization.": "Algunos tramos están en silencio o no se pueden leer: conservan su ecualización.",
  "equalization: automatic": "ecualización: automática",
  "equalization: none": "ecualización: ninguna",
- "equalization: learnt ({0} %)": "ecualización: aprendida ({0} %)"
+ "equalization: learnt ({0} %)": "ecualización: aprendida ({0} %)",
+ "Polarity of the source audio": "Polaridad del audio de origen",
+ "Automatic (as the analysis detects it)": "Automática (según detecte el análisis)",
+ "Inverted": "Invertida"
 }

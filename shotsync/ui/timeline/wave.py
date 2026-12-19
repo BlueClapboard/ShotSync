@@ -16,6 +16,8 @@ class Wave:
         self.path, self.target, self.on_ready = path, target, on_ready
         self.mm, self.n, self.rate, self.speed = None, 0, 100, 1.0
         self.fine: dict = {}  # chunk number -> (start, int16 samples) or None while it is read
+        self.sign = 1  # -1: drawn inverted, as it is heard (the polarity of the source audio: audio/polarity)
+        self.lock = threading.Lock()
         threading.Thread(target=self._load, daemon=True).start()
 
     def _load(self) -> None:
@@ -28,8 +30,22 @@ class Wave:
         if data:
             import numpy as np
 
-            self.mm = np.frombuffer(data, np.int8).reshape(-1, 2)
-            self.n, self.rate, self.speed = len(self.mm), PEAKS_RATE, float(speed or 1.0)
+            with self.lock:
+                mm = np.frombuffer(data, np.int8).reshape(-1, 2)
+                self.mm = _flip_peaks(mm) if self.sign < 0 else mm
+                self.n, self.rate, self.speed = len(self.mm), PEAKS_RATE, float(speed or 1.0)
+        self.on_ready()
+
+    def set_sign(self, sign: int) -> None:
+        """Draws the wave inverted (sign -1) or as it is (1): what is already read and what arrives later."""
+        sign = -1 if sign < 0 else 1
+        with self.lock:
+            if sign == self.sign:
+                return
+            self.sign = sign
+            if self.mm is not None:
+                self.mm = _flip_peaks(self.mm)
+            self.fine = {c: (x[0], _flip_samples(x[1])) if x else x for c, x in self.fine.items()}
         self.on_ready()
 
     def chunk(self, c: int):
@@ -49,7 +65,9 @@ class Wave:
             from ..data import samples
 
             data, start = samples(self.path, self.target, c * CHUNK, CHUNK + 0.02)
-            self.fine[c] = (float(start), np.frombuffer(data, np.int16))
+            x = np.frombuffer(data, np.int16)
+            with self.lock:
+                self.fine[c] = (float(start), _flip_samples(x) if self.sign < 0 else x)
         except Exception:  # noqa: BLE001
             self.fine.pop(c, None)
         self.on_ready()
@@ -76,3 +94,16 @@ class Wave:
         start, data = x
         i = round((u - start) * SR)
         return data[i] / 32767 if 0 <= i < len(data) else 0.0
+
+
+def _flip_peaks(mm):
+    """The (lowest, highest) points of an inverted wave: (-highest, -lowest)."""
+    import numpy as np
+
+    return np.stack([-mm[:, 1].astype(np.int16), -mm[:, 0].astype(np.int16)], axis=1).clip(-127, 127).astype(np.int8)
+
+
+def _flip_samples(x):
+    import numpy as np
+
+    return (-x.astype(np.int32)).clip(-32767, 32767).astype(np.int16)

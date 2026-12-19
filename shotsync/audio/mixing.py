@@ -345,13 +345,20 @@ def build_audio(
             )
             dst_audio = np.memmap(f_dst, np.int32, "r").reshape(-1, n_dst)
 
+        # the polarity of the source audio (audio/polarity: the option, or the one the analysis detected)
+        from .polarity import effective
+
+        sign = effective(getattr(args, "source_polarity", "auto"), state.run.source_polarity)
+        if sign < 0:
+            log.info(_t("  the source audio is inverted (its phase, against the target audio)"))
+
         def read_source(start, end, A):
             out = np.zeros((end - start, channels), np.float64)
             start_from = start - int(round(A * sr))
             a, b = max(start_from, 0), min(start_from + (end - start), len(x))
             if b > a:
                 out[a - start_from : b - start_from] = x[a:b]
-            return out
+            return -out if sign < 0 else out
 
         def read_target(start, end):
             out = np.zeros((end - start, channels), np.float64)

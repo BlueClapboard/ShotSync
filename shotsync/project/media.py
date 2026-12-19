@@ -553,8 +553,12 @@ def _project_job(
             _t("source video"),
         )
     if key == "source_audio":
+        from .. import state
+        from ..audio.polarity import effective
+
+        sign = effective(getattr(args, "source_polarity", "auto"), state.run.source_polarity)
         return (
-            (str(path), args.source_track, round(speed_factor, 12)),
+            (str(path), args.source_track, round(speed_factor, 12)) + ((-1,) if sign < 0 else ()),
             project_audio,
             (
                 path,
@@ -566,7 +570,7 @@ def _project_job(
                 if args.pitch != "keep"
                 else _t("source audio (speed corrected, pitch kept)"),
             ),
-            {},
+            dict(adapt=["volume=-1"]) if sign < 0 else {},  # (its phase inverted: audio/polarity)
             "source_audio",
         )
     if key == "target_audio":

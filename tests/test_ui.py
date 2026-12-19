@@ -343,3 +343,15 @@ def test_learn_and_apply_the_equalization(editor, monkeypatch):
     m.undo()
     editor._after()
     assert m.gap_eq(gap) is None and not m.dirty
+
+
+def test_the_source_wave_follows_the_polarity(editor):
+    """The polarity of the source audio (audio/polarity): its waveform is drawn as it is heard."""
+    w = editor.timeline.waves["source"]
+    wait_for(lambda: w.mm is not None, what="the source waveform")
+    before = w.mm.copy()
+    w.set_sign(-1)
+    assert (w.mm[:, 0] == -before[:, 1]).all() and (w.mm[:, 1] == -before[:, 0]).all()
+    w.set_sign(1)
+    assert (w.mm == before).all()
+    assert editor.player_data()["polarity_option"] == "auto"

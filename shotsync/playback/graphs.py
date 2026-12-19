@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..audio import eq
+from ..audio import eq, polarity
 
 SR = 48000
 # each piece of audio stays on its timestamps: where the file has no audio (e.g. a track that starts later),
@@ -388,6 +388,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
     blocks = _blocks(d, total)
     keys = [(x[0], x[1]) for x in blocks]  # (the peaks are kept by the ranges before the crossfades move them)
     curves = _eq_curves(d, blocks, source, target, speed, keep_pitch)
+    sign = polarity.effective(d.get("polarity_option", "auto"), d.get("source_polarity"))
     fades, env, pre = _crossfades(blocks)
     for k, (a, b, A, g_db, *_rest) in enumerate(blocks):
         fin, fout = env[k]
@@ -400,7 +401,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
         if A is None:
             vol = _no_clip(gain * vol, peak) / gain
         else:
-            vol = _no_clip(vol, peak)
+            vol = _no_clip(vol, peak) * sign  # (its polarity: audio/polarity)
         if b <= t:
             continue
         a0, a = a, max(a, t)

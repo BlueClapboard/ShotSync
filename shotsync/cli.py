@@ -145,6 +145,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=_t("leave the unmatched ranges silent instead of covering them with the target audio"),
     )
     p.add_argument(
+        "--source-polarity",
+        dest="source_polarity",
+        choices=["auto", "normal", "inverted"],
+        default="auto",
+        help=_t(
+            "polarity of the source audio in the outputs: auto (inverted if the analysis finds its phase inverted against the target audio, default), normal or inverted"
+        ),
+    )
+    p.add_argument(
         "--target-eq",
         dest="target_eq",
         choices=["auto", "off"],
