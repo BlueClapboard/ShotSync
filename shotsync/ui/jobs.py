@@ -82,6 +82,7 @@ class Job:
         self.code = None
         self.proc = None
         self.cancelled = False
+        self.temp = None  # where the program keeps its temporary files (its event temp_dir): deleted if cancelled
         self._thread = None
 
     @property
@@ -141,6 +142,8 @@ class Job:
             self.code = -1
         finally:
             self.proc = None
+            if self.cancelled:
+                self._clean()
             if self.code not in (0, None) and not self.cancelled:  # (in the log file: to find out later why)
                 from .. import applog
 
@@ -152,12 +155,36 @@ class Job:
             if self.on_done:
                 self.on_done(self.code)
 
+    def _clean(self) -> None:
+        """After a cancel (the program ended at once, without cleaning): its temporary folder and the files it
+        left half written in the work folder. (On Windows a file can stay locked a moment after the end of the
+        processes: it tries again for a few seconds.)"""
+        import shutil
+        import time
+
+        from ..utils import clean_parts
+
+        t = self.temp
+        if not t:
+            return
+        for _ in range(20):
+            if t.get("path"):
+                shutil.rmtree(t["path"], ignore_errors=True)
+            if t.get("work") and t.get("pid"):
+                clean_parts(Path(t["work"]), int(t["pid"]))
+            if not (t.get("path") and Path(t["path"]).exists()):
+                break
+            time.sleep(0.25)
+
     def _handle(self, raw: bytes, replace: bool) -> None:
         text = raw.decode("utf-8", "replace").rstrip()
         if text.startswith("@@EVENT "):  # what the analysis has found so far: for the sync bar
             try:
                 ev = json.loads(text[8:])
             except ValueError:
+                return
+            if ev.get("kind") == "temp_dir":
+                self.temp = ev
                 return
             self.events.append(ev)
             if self.on_event:

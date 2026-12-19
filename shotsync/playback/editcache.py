@@ -42,6 +42,8 @@ def write(video: str, suffix: str, reference: str, value, also: str | None = Non
         d = {"stamp": _stamp(video), "value": value}
         if also:
             d["also"] = _stamp(also)
-        cache_write(Path(video), suffix, Path(reference)).write_text(json.dumps(d), encoding="utf-8")
+        from ..utils import write_text_whole
+
+        write_text_whole(cache_write(Path(video), suffix, Path(reference)), json.dumps(d))
     except (OSError, ValueError, TypeError):
         pass

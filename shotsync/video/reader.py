@@ -18,10 +18,12 @@ from ..utils import (
     ANALYSIS_WIDTH,
     CUT_THRESHOLD,
     _fps_text,
+    cache_errors,
     duration,
     ffprobe,
     fraction,
     progress_bar,
+    save_npz,
     timecode,
 )
 from .hwdec import hw, native
@@ -181,9 +183,15 @@ def read_video(
     again (a Blu-ray of 30 GB on a hard disk: several minutes). It is registered in state.run.audio_copies
     only if the reading went through in one go."""
     cache = cache_file(path, ".signatures.ivtc.npz" if ivtc else ".signatures.npz")
+    data = None
     if cache.exists() and cache.stat().st_mtime > path.stat().st_mtime:
         progress(_t("  {0}: reading cache...").format(path.name))
-        data = np.load(cache)
+        try:  # (damaged or incomplete: read again)
+            with np.load(cache) as d:
+                data = {"fps": d["fps"], "frames": d["frames"]}
+        except cache_errors():
+            data = None
+    if data is not None:
         fps_cached, cached_frames = float(data["fps"]), data["frames"]
         expected_frames = duration(path) * fps_cached
         if (
@@ -275,7 +283,7 @@ def read_video(
             frames = _decode_with_resume(path, cmd, size, height, fps)
     try:
         log.info(_t("  saving cache of {0}...").format(path.name))
-        np.savez(cache_write(path, ".signatures.ivtc.npz" if ivtc else ".signatures.npz"), fps=fps, frames=frames)
+        save_npz(cache_write(path, ".signatures.ivtc.npz" if ivtc else ".signatures.npz"), fps=fps, frames=frames)
     except OSError:
         pass
     return Video(path, fps, frames)

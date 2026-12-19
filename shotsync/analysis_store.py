@@ -19,6 +19,7 @@ from .audio.sync import AudioSegment
 from .errors import ShotSyncError
 from .i18n import _t
 from .log import log
+from .utils import write_text_whole
 from .video.reader import Video
 from .video.segments import Segment
 
@@ -213,9 +214,7 @@ def save_analysis(
     )
     try:
         json_path.parent.mkdir(exist_ok=True)
-        json_path.write_text(
-            json.dumps(data, ensure_ascii=False, indent=1, default=_to_json), encoding="utf-8"
-        )
+        write_text_whole(json_path, json.dumps(data, ensure_ascii=False, indent=1, default=_to_json))
     except (OSError, TypeError, ValueError) as e:
         log.info(_t("\n(the analysis could not be saved: {0})").format(e))
         return None

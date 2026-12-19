@@ -251,3 +251,121 @@ def diff_label(kind: str, short: bool = False) -> str:
     """Text shown for a difference kind, in the interface language."""
     labels = DIFF_KINDS.get(kind)
     return _t(labels[1] if short else labels[0]) if labels else kind
+
+
+# --- files written so that a cut (cancel, crash) never leaves half of one under its real name ----------------
+
+def cache_errors() -> tuple:
+    """What reading a kept file can raise when it is incomplete or damaged: it is then made again."""
+    import zipfile
+
+    return (OSError, KeyError, ValueError, EOFError, zipfile.BadZipFile)
+
+
+def part_path(path: Path) -> Path:
+    """Where a file is written before it gets its name: next to it, marked with this process (clean_parts)."""
+    path = Path(path)
+    return path.with_name(f"{path.name}.part{__import__('os').getpid()}{path.suffix}")
+
+
+def save_npz(path: Path, **arrays) -> None:
+    """np.savez, written whole under another name and then renamed."""
+    import os
+
+    import numpy as np
+
+    tmp = part_path(path)
+    try:
+        np.savez(tmp, **arrays)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def write_text_whole(path: Path, text: str, encoding: str = "utf-8") -> None:
+    """Path.write_text, written whole under another name and then renamed."""
+    import os
+
+    tmp = part_path(path)
+    try:
+        tmp.write_text(text, encoding=encoding)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether a process with that id is running (on Windows and elsewhere)."""
+    import os
+
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+_PART = re.compile(r"\.part(\d+)(\.[^.]+)?$")
+
+
+def clean_parts(folder: Path, pid: int | None = None) -> None:
+    """Deletes the files half written (part_path) in a folder: those of process pid, or of any process that is
+    no longer running."""
+    try:
+        items = list(Path(folder).iterdir())
+    except OSError:
+        return
+    for f in items:
+        m = _PART.search(f.name)
+        if not m or not f.is_file():
+            continue
+        owner = int(m.group(1))
+        if (pid is not None and owner == pid) or (pid is None and not pid_alive(owner)):
+            f.unlink(missing_ok=True)
+
+
+TEMP_PREFIX = ".shotsync_tmp_"
+OWNER = "owner.pid"
+
+
+def clean_temp_dirs(*bases) -> None:
+    """Deletes the temporary folders of runs that ended without cleaning them (cancelled, crashed, the computer
+    turned off): those whose program is no longer running (an older one without its owner: after a day)."""
+    import shutil
+    import time
+
+    for base in bases:
+        try:
+            items = list(Path(base).glob(TEMP_PREFIX + "*"))
+        except OSError:
+            continue
+        for d in items:
+            if not d.is_dir():
+                continue
+            try:
+                owner = int((d / OWNER).read_text().strip())
+                orphan = not pid_alive(owner)
+            except (OSError, ValueError):
+                try:
+                    orphan = time.time() - d.stat().st_mtime > 86400
+                except OSError:
+                    orphan = False
+            if orphan:
+                shutil.rmtree(d, ignore_errors=True)

@@ -399,8 +399,10 @@ def waveform(path: str, reference: str = "") -> tuple:
                 hi = np.clip(np.round(x.max(axis=1) * 127), -127, 127).astype(np.int8)
                 mm = np.stack([lo, hi], axis=1)
             try:
-                with open(cache_write(p, track_suffix(".wave.npz", TRACKS.get(str(p), 0)), tg), "wb") as f:
-                    np.savez(f, mm=mm, speed=speed, of=key[1])
+                from ..utils import save_npz
+
+                save_npz(cache_write(p, track_suffix(".wave.npz", TRACKS.get(str(p), 0)), tg), mm=mm, speed=speed,
+                         of=key[1])  # fmt: skip
             except OSError:
                 pass
             PEAKS[key] = (mm.tobytes(), speed)

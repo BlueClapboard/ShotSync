@@ -14,7 +14,7 @@ import numpy as np
 from .. import events, state
 from ..i18n import _t
 from ..log import log, progress
-from ..utils import duration
+from ..utils import cache_errors, duration, save_npz
 from ..video.reader import Video, cache_file_track, cache_write, track_suffix
 from .extraction import audio_info, extract_audio, extract_measure_and_loudness
 from .measure import _measure_one, envelope, measure_windows
@@ -305,7 +305,7 @@ def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray |
                 and int(d["timing"]) == 2
             ):
                 return d["x"]
-    except (OSError, KeyError, ValueError):
+    except cache_errors():
         pass
     return None
 
@@ -313,8 +313,8 @@ def _cached_audio(path: Path, track: int, sr: int, speed: float) -> np.ndarray |
 def _save_audio(path: Path, track: int, sr: int, speed: float, x: np.ndarray) -> None:
     """Keeps the audio for measuring in the reference's work folder for the next analyses (see _cached_audio)."""
     try:
-        np.savez(cache_write(Path(path), track_suffix(".measure_audio.npz", track)), x=x, track=track, sr=sr, speed=speed,
-                 timing=2)  # fmt: skip
+        save_npz(cache_write(Path(path), track_suffix(".measure_audio.npz", track)), x=x, track=track, sr=sr,
+                 speed=speed, timing=2)  # fmt: skip
     except OSError:
         pass
 
@@ -350,7 +350,7 @@ def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None 
     copy = source is not None and Path(source).exists()
     # in the same reading, the audio its loudness is measured on (audio/reference_level: so the video is not
     # read again for it)
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=state.run.temp_dir) as tmp:  # (in the run's one)
         loud, spec = Path(tmp) / "loud.raw", Path(tmp) / "spec.raw"
         # in the background (job): how far it is, kept for when the analysis waits for it (85 % reading, 10 %
         # the loudness, 5 % the spectrum)

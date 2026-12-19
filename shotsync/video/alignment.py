@@ -13,7 +13,7 @@ from ..cpuuse import section
 from ..cuda import gpu, host, on_card
 from ..i18n import _t
 from ..log import log
-from ..utils import CUT_THRESHOLD
+from ..utils import CUT_THRESHOLD, cache_errors, save_npz
 from .reader import Video
 from .segments import (
     DETAIL_BLUR,
@@ -470,7 +470,7 @@ def _detail_changes(v: Video) -> np.ndarray:
             with np.load(cache) as d:
                 if d["settings"].shape == settings.shape and np.array_equal(d["settings"], settings):
                     return d["cd"]
-    except (OSError, KeyError, ValueError):
+    except cache_errors():
         pass
     both = val[1:] & val[:-1]
     det = np.zeros((N, DETAIL_SIZE[0] * DETAIL_SIZE[1]), np.float32)
@@ -482,7 +482,7 @@ def _detail_changes(v: Video) -> np.ndarray:
     cd[1:] = np.where(both, cd[1:], 0)
     if cache is not None:
         try:
-            np.savez(cache_write(Path(path), ".detail_changes.npz"), cd=cd, settings=settings)
+            save_npz(cache_write(Path(path), ".detail_changes.npz"), cd=cd, settings=settings)
         except OSError:
             pass
     return cd

@@ -23,6 +23,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..utils import cache_errors, save_npz
+
 SR = 44100  # the rate the spectrum is measured at (up to 22 kHz)
 FRAME = 1.0  # s: the spectrum of each second of the track
 NFFT = 16384
@@ -90,7 +92,7 @@ def save_profile(path, track: int, speed: float, raw: Path, report=None) -> np.n
     s = spectrum_frames(_Scaled(x), SR, report)
     del x
     try:
-        np.savez(cache_write(Path(path), track_suffix(".spectrum.npz", track)), s=s.astype(np.float16),
+        save_npz(cache_write(Path(path), track_suffix(".spectrum.npz", track)), s=s.astype(np.float16),
                  track=int(track or 0), speed=float(speed), sr=SR, version=PROFILE_VERSION)  # fmt: skip
     except OSError:
         pass
@@ -129,7 +131,7 @@ def load_profile(path, track: int, speed: float, reference=None):
                       and int(d["sr"]) == SR and int(d["version"]) == PROFILE_VERSION)  # fmt: skip
                 _PROFILES[key] = d["s"].astype(np.float32) if ok else None
         return _PROFILES[key]
-    except (OSError, KeyError, ValueError):
+    except cache_errors():
         return None
 
 
@@ -210,9 +212,9 @@ def _smooth(c: np.ndarray, width: int = SMOOTHING) -> np.ndarray:
 
 def _k_weight() -> np.ndarray:
     """The K-weighting (BS.1770) of each band, as power."""
-    from .mixing import _k_weighting
-
     from scipy.signal import freqz
+
+    from .mixing import _k_weighting
 
     out = np.ones(len(BANDS))
     for b, a in _k_weighting(48000):

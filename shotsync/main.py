@@ -70,17 +70,32 @@ def chosen_subs(text: str | None):
 
 
 def temp_dir(args: argparse.Namespace) -> Path:
-    """Temporary folder next to the output (same drive), deleted automatically at the end."""
+    """Temporary folder next to the output (same drive), deleted automatically at the end; everything temporary
+    of the run goes in it. The window is told where it is (event temp_dir): if the run is cancelled (ended at
+    once, without cleaning), the window deletes it. Folders left by runs that ended without cleaning (cancelled,
+    crashed, the computer turned off) are deleted here, and the files they left half written in the work folder."""
     if state.run.temp_dir is None:
         import atexit
+        import os
         import shutil
 
+        from .utils import OWNER, TEMP_PREFIX, clean_parts, clean_temp_dirs
+        from .video.reader import work_dir
+
         base = (args.mkv or args.reference).resolve().parent
+        clean_temp_dirs(base, tempfile.gettempdir())
+        work = work_dir(args.reference)
+        clean_parts(work)
         try:
-            state.run.temp_dir = Path(tempfile.mkdtemp(prefix=".shotsync_tmp_", dir=base))
+            state.run.temp_dir = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX, dir=base))
         except OSError:  # a folder that cannot be written (read only): the system temporary folder
-            state.run.temp_dir = Path(tempfile.mkdtemp(prefix=".shotsync_tmp_"))
+            state.run.temp_dir = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX))
+        try:
+            (state.run.temp_dir / OWNER).write_text(str(os.getpid()))
+        except OSError:
+            pass
         atexit.register(shutil.rmtree, state.run.temp_dir, ignore_errors=True)
+        events.emit("temp_dir", path=str(state.run.temp_dir), work=str(work), pid=os.getpid())
     return state.run.temp_dir
 
 
@@ -194,6 +209,7 @@ def run() -> None:
         if args.project.suffix.lower() in (".xml", PROJECT_FORMATS[args.project_format][1]):
             args.project = args.project.with_suffix("")
         args.project.resolve().parent.mkdir(parents=True, exist_ok=True)
+    temp_dir(args)  # (made now, before any work: everything temporary of the run goes in it)
     if args.audio == Path("__DEFAULT__"):
         args.audio = args.reference.with_name(
             f"{args.reference.stem}.synced.audio.{language}" + CODECS[args.codec]["ext"]

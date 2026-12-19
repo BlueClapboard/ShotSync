@@ -315,7 +315,7 @@ def build_audio(
     cover_gaps = not args.silent_gaps
     log.info(_t("  source audio channel layout: {0}").format(mix.description))
     k = _k_weighting(sr)
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=state.run.temp_dir) as tmp:  # (in the run's one)
         f_src = Path(tmp) / "source.raw"
         extract_audio(
             args.source,

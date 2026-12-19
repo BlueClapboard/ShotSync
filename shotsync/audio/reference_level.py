@@ -21,6 +21,7 @@ import numpy as np
 from .. import state
 from ..i18n import _t
 from ..log import log
+from ..utils import cache_errors, save_npz
 from .extraction import audio_info, extract_audio
 from .mixing import (
     CLIP_CEILING_DB,
@@ -102,7 +103,7 @@ def save_profile(path, track: int, speed: float, raw: Path, channels: int, repor
 
     l = _frames(Path(raw), channels, report)
     try:
-        np.savez(cache_write(Path(path), track_suffix(".loudness.npz", track)), l=l, track=int(track or 0), speed=float(speed), sr=SR,
+        save_npz(cache_write(Path(path), track_suffix(".loudness.npz", track)), l=l, track=int(track or 0), speed=float(speed), sr=SR,
                  version=PROFILE_VERSION)  # fmt: skip
     except OSError:
         pass
@@ -124,7 +125,7 @@ def _profile(path, track: int, speed: float, label: str) -> np.ndarray:
                 if (int(d["track"]) == track and float(d["speed"]) == float(speed) and int(d["sr"]) == SR
                         and int(d["version"]) == PROFILE_VERSION):  # fmt: skip
                     return d["l"]
-    except (OSError, KeyError, ValueError):
+    except cache_errors():
         pass
     return read_profiles(path, track, speed, label)[0]
 
@@ -142,7 +143,7 @@ def read_profiles(path, track: int, speed: float, label: str) -> tuple:
         from .sync import _start_time
 
         origin = _start_time(path)
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=state.run.temp_dir) as tmp:  # (in the run's one)
         raw, spec = Path(tmp) / "a.raw", Path(tmp) / "s.raw"
         extract_measure_and_loudness(src, idx, 8000, speed, SR, raw, label, origin, spec_sr=eq.SR, spec_file=spec)
         loud = save_profile(path, track, speed, raw, audio_info(src, idx)[1])
