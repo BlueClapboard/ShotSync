@@ -12,7 +12,7 @@ from ..i18n import T
 COLUMNS = (("Playback", "Navigation", "Tools", "View"), ("Editing", "Markers", "Tracks"))
 KEY = "editor/shortcuts_geometry"
 KEYCAP = ("background:#2a2f38; border:1px solid #454c58; border-bottom:2px solid #3a404b; border-radius:4px;"
-          " padding:1px 6px; color:#e6e9ee; font-size:12px;")  # fmt: skip
+          " padding:0px 6px; color:#e6e9ee; font-size:12px;")  # fmt: skip
 
 
 def keys_widget(keys: str, mouse: bool) -> QWidget:
@@ -44,6 +44,8 @@ class ShortcutsWindow(QDialog):
         self.setModal(False)
         groups = dict(icons.SHORTCUTS)
         page = QWidget()
+        page.setObjectName("page")  # (the window's dark background, inside the scroll area too)
+        page.setAttribute(Qt.WA_StyledBackground, True)
         outer = QVBoxLayout(page)
         outer.setContentsMargins(22, 18, 22, 18)
         outer.setSpacing(14)
@@ -56,12 +58,12 @@ class ShortcutsWindow(QDialog):
             g = QGridLayout(cw)
             g.setContentsMargins(0, 0, 0, 0)
             g.setHorizontalSpacing(18)
-            g.setVerticalSpacing(7)
+            g.setVerticalSpacing(4)
             r = 0
             for name in col:
                 head = QLabel(T(name).upper())
                 head.setStyleSheet("color:#2d8ceb; font-size:11.5px; font-weight:600; letter-spacing:1px;"
-                                   + ("" if r == 0 else " padding-top:12px;"))  # fmt: skip
+                                   + ("" if r == 0 else " padding-top:10px;"))  # fmt: skip
                 self.heads.append(head)
                 g.addWidget(head, r, 0, 1, 2)
                 r += 1
@@ -80,6 +82,7 @@ class ShortcutsWindow(QDialog):
         scroll.setWidget(page)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; }")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(scroll)
