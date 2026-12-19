@@ -13,6 +13,26 @@ from ..i18n import T
 from .common import HEAD, LABEL, RULER, SR, tc
 
 
+_RAZOR = None
+
+
+def razor_cursor():
+    """The razor of the Razor tool as the cursor (as in Premiere): the same picture as its button, its blade where
+    the mouse is."""
+    global _RAZOR
+    if _RAZOR is None:
+        from PySide6.QtGui import QCursor
+
+        from ..icons import TOOLS
+        from ..widgets import svg_pixmap
+
+        svg = next(s for t, _tip, s in TOOLS if t == "cut")
+        pm = svg_pixmap(svg, 24, "#ffffff")
+        half = round(pm.width() / max(pm.devicePixelRatio(), 1) / 2)  # (in screen points, whatever the scale)
+        _RAZOR = QCursor(pm, half, half)
+    return _RAZOR
+
+
 class TimelineMouse:
     """The mouse on the timeline: dragging edges, clips, fades and the playhead, the selection box, the headers, the menu."""
 
@@ -63,7 +83,7 @@ class TimelineMouse:
         elif self.tool == "hand":
             cur = Qt.OpenHandCursor
         elif self.tool == "cut" and tracks:
-            cur = Qt.CrossCursor
+            cur = razor_cursor()
         elif self.tool == "slip" and tracks:
             cur = Qt.SizeHorCursor
         elif self.tool == "zoom" and tracks:

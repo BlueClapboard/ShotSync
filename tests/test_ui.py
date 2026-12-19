@@ -521,3 +521,13 @@ def test_track_heights_and_the_timeline_height(editor):
     assert tl.tracks_total() > before
     QTest.mouseDClick(handle, Qt.LeftButton, Qt.NoModifier, QPoint(5, 4))
     assert all(tl.track_h[k] == default_heights()[k] for k in ("picture", "frames", "source", "target"))
+
+
+def test_the_razor_tool_shows_a_razor(editor):
+    """With the Razor tool, the cursor over the tracks is the razor of its button, not a cross."""
+    tl = editor.timeline
+    tl.set_tool("cut")
+    r = tl.rows()["source"]
+    tl._hover((tl.x((tl.a + tl.b) / 2), r["y"] + r["h"] / 2))
+    assert tl.cursor().shape() == Qt.BitmapCursor and not tl.cursor().pixmap().isNull()
+    tl.set_tool("select")
