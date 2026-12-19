@@ -347,11 +347,17 @@ def test_learn_and_apply_the_equalization(editor, monkeypatch):
 
 def test_the_source_wave_follows_the_polarity(editor):
     """The polarity of the source audio (audio/polarity): its waveform is drawn as it is heard."""
+    import numpy as np
+
     w = editor.timeline.waves["source"]
-    wait_for(lambda: w.mm is not None, what="the source waveform")
+    w.set_sign(1)
+    with w.lock:  # (the test videos have no audio of an analysis: a made-up wave)
+        w.mm = np.array([[-10, 20], [-127, 127], [0, 5]], np.int8)
+        w.fine = {0: (0.0, np.array([-32768, 3, 32767], np.int16))}
     before = w.mm.copy()
     w.set_sign(-1)
     assert (w.mm[:, 0] == -before[:, 1]).all() and (w.mm[:, 1] == -before[:, 0]).all()
+    assert w.fine[0][1].tolist() == [32767, -3, -32767]
     w.set_sign(1)
     assert (w.mm == before).all()
     assert editor.player_data()["polarity_option"] == "auto"
