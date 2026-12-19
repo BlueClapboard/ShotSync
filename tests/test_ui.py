@@ -923,3 +923,38 @@ def test_dragging_a_picture_clip_shows_the_source_frame_at_once(editor):
     tl.snap = snap
     editor._after()
     editor._edited()
+
+
+def test_shift_snaps_the_dragged_playhead_to_the_markers(editor):
+    """With Shift, the playhead dragged on the ruler also snaps to the markers (of the film and of the clips)."""
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    from shotsync.ui.editmodel import Item
+
+    m, tl = editor.model, editor.timeline
+    a, b, *_r = m.d["segments"][1]
+    t = tl.frame(a + (b - a) / 2)  # (far from any cut)
+    for kind in ("film", "clip"):
+        if kind == "film":
+            m.add_marker(t)
+        else:
+            m.pos = t
+            m.sel, m.msel = Item("segment", m.model["segments"][1]), []
+            m.mark(t)
+        tl.a, tl.b = t - 1.0, t + 1.0
+        tl.update()
+        y = int(tl.rows()["picture"]["y"] - 4)
+        x = int(tl.x(t) - 8)
+
+        def move(mods):
+            tl.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPointF(x, y), QPointF(x, y), Qt.NoButton, Qt.LeftButton, mods))
+
+        QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x - 60, y))
+        move(Qt.NoModifier)
+        assert m.pos < t - 1e-6
+        move(Qt.ShiftModifier)
+        assert abs(m.pos - t) < 1e-9, kind
+        QTest.mouseRelease(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(x, y))
+        m.undo()
+    editor._after()
