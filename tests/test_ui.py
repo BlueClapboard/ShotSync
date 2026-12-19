@@ -387,3 +387,35 @@ def test_the_automatic_polarity_says_what_was_detected(window):
         assert first_text() == "Automática (según detecte el análisis)"
     finally:
         window.analysis_info = saved
+
+
+def test_a_fade_is_selected_and_its_shape_chosen(editor):
+    """Clicking a fade selects it; its menu offers the shapes with the one it has ticked; a shape chosen is drawn
+    and played (one step to undo)."""
+    from PySide6.QtWidgets import QMenu
+
+    from shotsync.ui.editmodel import Item
+
+    m, tl = editor.model, editor.timeline
+    m.sel, m.msel = Item("clip", m.groups[0]["frags"][0]), []
+    editor._done(m.op("fade", "in", 2000))
+    tl.fit()
+    f = next(x for x in m.d["xfades"] if x["kind"] == "in")
+    r = tl.rows()["source"]
+    it = tl.item_at(tl.x((f["t0"] + f["t1"]) / 2), r["y"] + r["h"] - 6)
+    assert it is not None and it.kind == "fade" and it.key == "in"
+    m.sel = it
+    menu = QMenu(editor)
+    editor._curve_menu(menu, m.fade_of(it), False)
+    ticked = [a.text() for a in menu.actions() if a.isChecked()]
+    assert ticked == ["Potencia constante"]
+    editor._op("curve", "exp")
+    assert m.fade_of(it)["curve"] == "exp"
+    editor._after()
+    assert "Exponencial" in editor.info.text()
+    editor._edited()
+    wait_for(lambda: not editor.rebuild.isActive(), what="the player to take the edit")
+    m.undo()
+    m.undo()
+    editor._after()
+    assert not m.dirty

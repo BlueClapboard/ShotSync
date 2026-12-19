@@ -660,6 +660,19 @@ def build_audio(
                 fades[i] = 0
                 env[i][1] = env[i][1] or anti
                 env[i + 1][0] = env[i + 1][0] or anti
+        # the shape of each fade and crossfade (audio/fadecurve; constant power unless changed in the editor)
+        from .fadecurve import DEFAULT, gain as curve_gain
+
+        env_curve = [(getattr(c, "fade_in_curve", None) or DEFAULT, getattr(c, "fade_out_curve", None) or DEFAULT)
+                     if c is not None else (DEFAULT, DEFAULT) for c in clip_of]  # fmt: skip
+        xcurve = []
+        for i in range(len(blocks) - 1):
+            nxt, cur = clip_of[i + 1], clip_of[i]
+            k = getattr(nxt, "xfade_in_curve", None) if nxt is not None else None
+            if k is None and cur is not None and nxt is None:
+                k = getattr(cur, "xfade_out_curve", None)
+            xcurve.append(k or DEFAULT)
+        xcurve.append(DEFAULT)
         # each crossfade centred on its cut, or where it was moved to in the editor (audio/crossfade): `pre`
         # samples before the cut and `post` after it
         from .crossfade import split
@@ -704,18 +717,28 @@ def build_audio(
                     pos = np.arange(t0, t0 + len(data)) - start  # samples from the start of the block
                     if n_in and pos[0] < n_in:
                         k = min(len(data), n_in - pos[0])
-                        data[:k] *= np.sin(pos[:k] / n_in * np.pi / 2)[:, None]
+                        if env_curve[i][0] == DEFAULT:
+                            data[:k] *= np.sin(pos[:k] / n_in * np.pi / 2)[:, None]
+                        else:
+                            data[:k] *= curve_gain(env_curve[i][0], pos[:k] / n_in)[:, None]
                     if n_out:
                         left = end - np.arange(t0, t0 + len(data))  # samples to the end of the block
                         m = (left <= n_out) & (left > 0)
-                        data[m] *= np.sin(left[m] / n_out * np.pi / 2)[:, None]
+                        if env_curve[i][1] == DEFAULT:
+                            data[m] *= np.sin(left[m] / n_out * np.pi / 2)[:, None]
+                        else:
+                            data[m] *= curve_gain(env_curve[i][1], left[m] / n_out)[:, None]
                         data[left <= 0] = 0.0
                 if slope is not None and t0 == s_eff and fade_in:
                     n = min(fade_in, len(data), len(slope))
                     # constant power (as Premiere): the one that goes out by the cosine, the one that comes in by the
                     # sine (the sum keeps its loudness when the two are different sounds)
-                    ang = np.linspace(0, np.pi / 2, n)[:, None]
-                    data[:n] = slope[:n] * np.cos(ang) + data[:n] * np.sin(ang)
+                    if xcurve[i - 1] == DEFAULT:
+                        ang = np.linspace(0, np.pi / 2, n)[:, None]
+                        data[:n] = slope[:n] * np.cos(ang) + data[:n] * np.sin(ang)
+                    else:  # (another shape chosen in the editor: audio/fadecurve)
+                        u = np.linspace(0, 1, n)
+                        data[:n] = slope[:n] * curve_gain(xcurve[i - 1], 1 - u)[:, None] + data[:n] * curve_gain(xcurve[i - 1], u)[:, None]
                 enc.stdin.write(np.clip(data[: t1 - t0], -(2**31), 2**31 - 1).astype(np.int32).tobytes())
                 if t1 == e_eff:
                     slope = data[t1 - t0 :]

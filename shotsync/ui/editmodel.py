@@ -18,6 +18,8 @@ import copy
 import json
 import math
 
+from ..audio import fadecurve
+
 CROSSFADE_MS = 10  # between two different source clips (as the export)
 TARGET_FADE_MS = 80  # with the target audio or a silent range
 GAIN_LIMIT = 20.0  # dB, either way
@@ -63,6 +65,8 @@ class Item:
             return False
         if self.kind == "gap":  # (a range with nothing: by its place)
             return self.track == other.track and abs(self.a - other.a) < 1e-6 and abs(self.b - other.b) < 1e-6
+        if self.kind in ("xfade", "fade"):  # (by its clip and its side)
+            return self.i == other.i and self.key == other.key
         return self.obj is other.obj
 
     def __repr__(self) -> str:
@@ -261,23 +265,27 @@ class EditModel:
             frags = self.groups[i]["frags"]
             fr = frags[0] if key == "xfade_in" else frags[-1]
             user = fr.get(key) is not None
+            curve = fadecurve.kind_of(fr.get(key + "_curve"))
             ms = float(fr[key]) if user else auto
             shift = float(fr.get(key + "_shift") or 0)
             mx = max(0, math.floor((left + right) / 2 * 1000))  # (no fixed limit: half of each piece next to it)
             pre, post = split(min(ms, mx) / 1000, shift / 1000, left, right)
             return {"t0": t - pre, "t1": t + post, "cut": t, "kind": "x", "i": i, "key": key, "auto": auto,
                     "ms": round((pre + post) * 1000, 3), "user": user or bool(shift), "max": mx, "shift": shift,
-                    "left": left, "right": right}  # fmt: skip
+                    "left": left, "right": right, "curve": curve}  # fmt: skip
 
         A_ = d["audio"]
         for i, (a, b, _m, A) in enumerate(A_):
             fi, fo = d["audio_fades"][i]
             prev = A_[i - 1] if i > 0 else None
             nxt = A_[i + 1] if i + 1 < len(A_) else None
+            G = self.groups[i]
             if fi:
-                out.append({"t0": a, "t1": min(b, a + fi / 1000), "kind": "in"})
+                out.append({"t0": a, "t1": min(b, a + fi / 1000), "kind": "in", "i": i, "key": "in",
+                            "curve": fadecurve.kind_of(G["frags"][0].get("fade_in_curve"))})  # fmt: skip
             if fo:
-                out.append({"t0": max(a, b - fo / 1000), "t1": b, "kind": "out"})
+                out.append({"t0": max(a, b - fo / 1000), "t1": b, "kind": "out", "i": i, "key": "out",
+                            "curve": fadecurve.kind_of(G["frags"][-1].get("fade_out_curve"))})  # fmt: skip
             if prev and abs(prev[1] - a) < f:
                 same = abs(prev[3] - A) < 1e-6 and d["audio_gain"][i - 1] == d["audio_gain"][i]
                 if not same and not d["audio_fades"][i - 1][1] and not fi:
@@ -339,7 +347,7 @@ class EditModel:
         s = sel or self.sel
         if not s:
             return None
-        if s.kind == "xfade":
+        if s.kind in ("xfade", "fade"):
             return None
         if s.kind == "segment":
             i = _index(self.model["segments"], s.obj)
@@ -456,8 +464,10 @@ class EditModel:
                 g["edited"] = True
                 right.pop("xfade_in", None)
                 right.pop("xfade_in_shift", None)
+                right.pop("xfade_in_curve", None)
                 g.pop("xfade_out", None)
                 g.pop("xfade_out_shift", None)
+                g.pop("xfade_out_curve", None)
                 self._split_marks(g, right, "source")
                 M["audio"].append(right)
         return None
@@ -514,6 +524,14 @@ class EditModel:
             if fr is not None:
                 fr[s.key] = 0
                 fr.pop(s.key + "_shift", None)
+            return None
+        if s.kind == "fade":  # (the fade goes; the clip stays selected)
+            x = self.fade_frag(s)
+            if x is not None:
+                x.pop("fade_" + s.key, None)
+                x.pop("fade_" + s.key + "_curve", None)
+                x["edited"] = True
+                self.sel = Item("clip", self.groups[s.i]["frags"][0])
             return None
         r = self.sel_range()
         track = "picture" if s.kind == "segment" else "audio"
@@ -572,6 +590,22 @@ class EditModel:
             return self.do(getattr(self, "op_" + name), *args)
         if name == "remove" and s.kind == "gap" and (s.track != "audio" or s.blank):
             return None
+        if name == "curve":  # the shape of the selected fade or crossfade (audio/fadecurve)
+            if s.kind not in ("fade", "xfade"):
+                return None
+            fr = self.fade_frag(s) if s.kind == "fade" else self.xfade_frag(s.i, s.key)
+            if fr is None:
+                return None
+            key = ("fade_" + s.key if s.kind == "fade" else s.key) + "_curve"
+
+            def run():
+                if fadecurve.kind_of(args[0]) == fadecurve.DEFAULT:
+                    fr.pop(key, None)
+                else:
+                    fr[key] = args[0]
+                fr["edited"] = True
+
+            return self.do(run)
         if name in ("xfset", "xfauto"):
             if s.kind != "xfade":
                 return None
@@ -810,6 +844,7 @@ class EditModel:
         k = "fade_" + side
         if v is None:
             x.pop(k, None)
+            x.pop(k + "_curve", None)
         else:
             x[k] = max(0, min(self._fade_room(G, side), jround(v)))
         x["edited"] = True
@@ -826,6 +861,19 @@ class EditModel:
         if not sel or sel.kind != "xfade":
             return None
         return next((x for x in self.d["xfades"] if x["kind"] == "x" and x["i"] == sel.i and x["key"] == sel.key), None)
+
+    def fade_of(self, sel: Item):
+        """The fade (in or out) of a clip that is selected, as the timeline draws it, or None."""
+        if not sel or sel.kind != "fade":
+            return None
+        return next((x for x in self.d["xfades"] if x["kind"] == sel.key and x.get("i") == sel.i), None)
+
+    def fade_frag(self, sel: Item):
+        """The piece of the clip that keeps a selected fade (the first one: fade in; the last one: fade out)."""
+        if not sel or sel.i is None or not (0 <= sel.i < len(self.groups)):
+            return None
+        G = self.groups[sel.i]
+        return G["frags"][0] if sel.key == "in" else G["frags"][-1]
 
     def xfade_frag(self, i: int, key: str):
         if i is None or not (0 <= i < len(self.groups)):
@@ -1032,6 +1080,7 @@ class EditModel:
         k = "fade_" + side
         if at_edge:
             x.pop(k, None)
+            x.pop(k + "_curve", None)
         else:
             x[k] = ms
         self.sel = Item("clip", G["frags"][0])

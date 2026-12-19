@@ -199,6 +199,10 @@ class AudioSegment:
     xfade_out: float = None  # the same at its end, when no source clip follows it (ms)
     xfade_in_shift: float = None  # where that crossfade was moved to in the editor: its middle, ms after the cut
     xfade_out_shift: float = None  # (None: centred on the cut)
+    fade_in_curve: str = None  # the shape of each fade and crossfade set in the editor (audio/fadecurve; None:
+    fade_out_curve: str = None  # constant power)
+    xfade_in_curve: str = None
+    xfade_out_curve: str = None
 
 
 def unverified_gaps(segments: list, fps: float):

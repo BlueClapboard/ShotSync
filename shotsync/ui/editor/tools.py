@@ -88,10 +88,16 @@ class EditorTools:
                 add("Delete", "Supr", lambda: self._op("remove"), not locked)
             elif it.kind == "xfade":
                 b = m.xfade_of(it)
+                self._curve_menu(menu, b, locked)
+                menu.addSeparator()
                 add("Hard cut (0 ms)", "Supr", lambda: self._op("xfset", 0), not locked and b and b["ms"] != 0)
                 a = menu.addAction(f"{T('Automatic')} ({b['auto'] if b else ''} ms)")
                 a.setEnabled(bool(not locked and b and b["user"]))
                 a.triggered.connect(lambda _c=False: (self._op("xfauto"), self._after()))
+            elif it.kind == "fade":
+                self._curve_menu(menu, m.fade_of(it), locked)
+                menu.addSeparator()
+                add("Remove fade", "Supr", lambda: self._op("remove"), not locked)
             else:  # a range with nothing
                 if it.track == "audio" and it.blank:
                     add("Use the target audio here", "", lambda: self._op("target"), not locked)
@@ -186,6 +192,18 @@ class EditorTools:
             return T("equalization: none")
         return T("equalization: learnt ({0} %)", f"{round(float(e.get('amount', 1)) * 100)}")
 
+    def _curve_menu(self, menu, b, locked: bool) -> None:
+        """The shapes of a fade or crossfade (audio/fadecurve), the one it has ticked."""
+        from ...audio import fadecurve
+
+        now = (b or {}).get("curve", fadecurve.DEFAULT)
+        for kind in fadecurve.KINDS:
+            a = menu.addAction(T(fadecurve.NAMES[kind]))
+            a.setCheckable(True)
+            a.setChecked(kind == now)
+            a.setEnabled(bool(b) and not locked)
+            a.triggered.connect(lambda _c=False, k=kind: (self._op("curve", k), self._after()))
+
     def _after(self) -> None:
         self._info()
         self.timeline.update()
@@ -248,9 +266,18 @@ class EditorTools:
             if s.track == "audio" and not s.blank:
                 text += " · " + self._eq_text(s)
         elif s.kind == "xfade":
+            from ...audio import fadecurve
+
             b = m.xfade_of(s)
             text = (f"{T('Crossfade')} · {tc(b['t0'], fps)} · {b['ms']:g} ms"
-                    + (f" · {T('automatic')}: {b['auto']} ms" if b.get("user") else f" ({T('automatic')})")) if b else ""  # fmt: skip
+                    + (f" · {T('automatic')}: {b['auto']} ms" if b.get("user") else f" ({T('automatic')})")
+                    + f" · {T(fadecurve.NAMES[b.get('curve', fadecurve.DEFAULT)])}") if b else ""  # fmt: skip
+        elif s.kind == "fade":
+            from ...audio import fadecurve
+
+            b = m.fade_of(s)
+            text = (f"{T('Fade in' if s.key == 'in' else 'Fade out')} · {tc(b['t0'], fps)} · "
+                    f"{round((b['t1'] - b['t0']) * 1000)} ms · {T(fadecurve.NAMES[b['curve']])}") if b else ""  # fmt: skip
         elif s.kind == "marker":
             text = f"{T('Clip marker' if s.clip else 'Marker')} · {tc(m.marker_t(s), fps)}" + (f" · {s.obj['text']}" if s.obj.get("text") else "")
         else:

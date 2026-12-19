@@ -170,7 +170,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, QWidget):
             return None
         if s.kind == "segment" or (s.kind == "gap" and s.track == "picture"):
             return "picture"
-        if s.kind in ("clip", "xfade") or (s.kind == "gap" and s.track == "audio"):
+        if s.kind in ("clip", "xfade", "fade") or (s.kind == "gap" and s.track == "audio"):
             return "source"
         return None
 
@@ -229,6 +229,16 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, QWidget):
                 best = (b, x1 - x0)
         return best[0] if best else None
 
+    def fade_at(self, x: float, y: float):
+        """The fade (in or out) of a clip under the mouse, as it is drawn, or None."""
+        r = self.rows()["source"]
+        if y < r["y"] + STRIP + 1 or y > r["y"] + r["h"] - 2:
+            return None
+        for b in self.m.d["xfades"]:
+            if b["kind"] in ("in", "out") and self.x(b["t0"]) - 1 <= x <= self.x(b["t1"]) + 1:
+                return b
+        return None
+
     def item_at(self, x: float, y: float):
         row = self.row_at(y)
         if not row or x < LABEL:
@@ -237,6 +247,9 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, QWidget):
             xb = self.xfade_at(x, y)
             if xb:  # (a crossfade box before the clip under it)
                 return Item("xfade", i=xb["i"], key=xb["key"])
+            fb = self.fade_at(x, y)
+            if fb:  # (the fade of a clip, over the clip)
+                return Item("fade", i=fb["i"], key=fb["key"])
         return self.m.item_at(row, self.t(x))
 
     def _done(self, msg) -> None:

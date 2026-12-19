@@ -7,6 +7,7 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 
+from ...audio import fadecurve
 from .. import theme
 from ..i18n import T
 from .common import GAP, HEAD, LABEL, RULER, SR, STRIP, rgba, tc
@@ -522,7 +523,8 @@ class TimelineDrawing:
                 mx = (x0 + x1) / 2
                 x0, x1 = mx - 1.5, mx + 1.5
             user = kind != "x" or bx.get("user")
-            sel = kind == "x" and self.m.sel is not None and self.m.sel.kind == "xfade" and self.m.sel.i == bx["i"] and self.m.sel.key == bx["key"]
+            s = self.m.sel
+            sel = s is not None and s.kind == ("xfade" if kind == "x" else "fade") and s.i == bx.get("i") and s.key == bx.get("key")
             hov = kind == "x" and self.xf_hover is not None and self.xf_hover["i"] == bx["i"] and self.xf_hover["key"] == bx["key"]
             if sel or hov:
                 g.fillRect(QRectF(x0 - 1, y0 - 1, x1 - x0 + 2, h + 2), rgba("rgba(45,140,235,.45)" if sel else "rgba(255,255,255,.12)"))
@@ -532,14 +534,13 @@ class TimelineDrawing:
             g.drawRect(QRectF(round(x0) + 0.5, y0 + 0.5, max(round(x1 - x0) - 1, 1), h - 1))
             if x1 - x0 < 8:
                 continue
+            shape = bx.get("curve", fadecurve.DEFAULT)  # (drawn with its own shape: audio/fadecurve)
             for out in ((True, False) if kind == "x" else (kind == "out",)):
                 g.setPen(QPen(rgba("rgba(255,190,120,.95)" if out else "rgba(140,220,255,.95)"), 1.3))
-                pts = []
-                for x in range(int(x0), int(x1) + 1):
-                    kk = (x - x0) / (x1 - x0) * math.pi / 2
-                    v = math.cos(kk) if out else math.sin(kk)
-                    pts.append(QPointF(x, y0 + h - 2 - v * (h - 4)))
-                g.drawPolyline(QPolygonF(pts))
+                xs = list(range(int(x0), int(x1) + 1))
+                us = [(x - x0) / (x1 - x0) for x in xs]
+                vs = fadecurve.gain(shape, [1 - u for u in us] if out else us)
+                g.drawPolyline(QPolygonF([QPointF(x, y0 + h - 2 - float(v) * (h - 4)) for x, v in zip(xs, vs)]))
 
     def draw_target_audio(self, g, r: dict) -> None:
         c = self.draw_clip(g, 0, self.m.duration, r, theme.CLIP_COLORS["target"], self.target.replace("\\", "/").split("/")[-1])

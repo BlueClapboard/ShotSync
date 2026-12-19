@@ -297,6 +297,7 @@ def load_analysis(path: Path, args: argparse.Namespace):
                 xfade_out=None if x.get("xfade_out") is None else float(x["xfade_out"]),
                 xfade_in_shift=None if x.get("xfade_in_shift") is None else float(x["xfade_in_shift"]),
                 xfade_out_shift=None if x.get("xfade_out_shift") is None else float(x["xfade_out_shift"]),
+                **{k: str(x[k]) for k in ("fade_in_curve", "fade_out_curve", "xfade_in_curve", "xfade_out_curve") if x.get(k)},
             )
         )
     state.run.splices[:] = d.get("splices", [])

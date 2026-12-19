@@ -218,6 +218,9 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
             # crossfades set in the editor (ms): their lengths and where they were moved to
             if g.get(k) is not None:
                 c[k] = float(g[k])
+        for k in ("fade_in_curve", "fade_out_curve", "xfade_in_curve", "xfade_out_curve"):  # their shapes (audio/fadecurve)
+            if g.get(k):
+                c[k] = str(g[k])
         for k in ("start", "end", "A"):  # numbers as they came (so an untouched clip stays exactly the same)
             c[k] = g[k] if isinstance(g[k], (int, float)) else float(g[k])
         if g.get("edited"):

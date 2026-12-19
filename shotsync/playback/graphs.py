@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..audio import eq, polarity
+from ..audio import eq, fadecurve, polarity
 
 SR = 48000
 # each piece of audio stays on its timestamps: where the file has no audio (e.g. a track that starts later),
@@ -82,34 +82,41 @@ def _escape(path: str) -> str:
     return re.sub(r"([\\'\[\],;])", r"\\\1", s)
 
 
+def _empty(a: float, b: float, silent: bool = False) -> list:
+    """A block with no source audio (see _blocks)."""
+    return [a, b, None, 0.0, None, None, None, None, silent, None, None, None, None, None, None]
+
+
 def _blocks(d: dict, total: float) -> list:
     """The plan of the synced audio over the whole target, like the export: [start, end, A, gain dB, fade in,
-    fade out, crossfade in, crossfade out, silent, crossfade in moved, crossfade out moved] with A the offset of the source audio (None: no source
+    fade out, crossfade in, crossfade out, silent, crossfade in moved, crossfade out moved, and the shapes of the
+    fade in, fade out, crossfade in and crossfade out (audio/fadecurve; None: constant power)] with A the offset of the source audio (None: no source
     audio), the level set in the editor (for a target audio range, the correction over the automatic level),
     the fades set in the editor (ms, None: none), the length of the automatic crossfades changed in the editor
     (ms, None: the usual one) and whether the range was left silent in the editor (no target audio)."""
     clips = [(g["start"], g["end"], g["A"], float(g.get("gain_db") or 0.0), g.get("fade_in"), g.get("fade_out"),
-              bool(g.get("cut")), g.get("xfade_in"), g.get("xfade_out"), g.get("xfade_in_shift"), g.get("xfade_out_shift"))
+              bool(g.get("cut")), g.get("xfade_in"), g.get("xfade_out"), g.get("xfade_in_shift"), g.get("xfade_out_shift"),
+              g.get("fade_in_curve"), g.get("fade_out_curve"), g.get("xfade_in_curve"), g.get("xfade_out_curve"))
              for g in d.get("audio", [])]  # fmt: skip
     if not clips:  # an analysis without audio: the picture offset of each segment
-        clips = [(s["target_start"], s["target_end"], s["offset_seconds"], 0.0, None, None, False, None, None, None, None)
-                 for s in d.get("segments", [])]  # fmt: skip
+        clips = [(s["target_start"], s["target_end"], s["offset_seconds"], 0.0, None, None, False, None, None, None, None,
+                  None, None, None, None) for s in d.get("segments", [])]  # fmt: skip
     out, pos = [], 0.0
-    for a, b, A, g, fi, fo, cut, xi, xo, xis, xos in sorted(clips, key=lambda c: c[0]):
+    for a, b, A, g, fi, fo, cut, xi, xo, xis, xos, fic, foc, xic, xoc in sorted(clips, key=lambda c: c[0]):
         a, b = max(a, pos), min(b, total)
         if b <= a:
             continue
         if a > pos + 1e-6:
-            out.append([pos, a, None, 0.0, None, None, None, None, False, None, None])
+            out.append(_empty(pos, a))
         last = out[-1] if out else None
         if (last and last[2] is not None and abs(last[2] - A) < 1e-6 and abs(last[1] - a) < 1e-6 and last[3] == g
-                and not cut and last[5] is None and fi is None and xi is None and xis is None):  # fmt: skip
-            last[1], last[5], last[7], last[10] = b, fo, xo, xos
+                and not cut and last[5] is None and fi is None and xi is None and xis is None and xic is None):  # fmt: skip
+            last[1], last[5], last[7], last[10], last[12], last[14] = b, fo, xo, xos, foc, xoc
         else:
-            out.append([a, b, A, g, fi, fo, xi, xo, False, xis, xos])
+            out.append([a, b, A, g, fi, fo, xi, xo, False, xis, xos, fic, foc, xic, xoc])
         pos = b
     if total > pos + 1e-6:
-        out.append([pos, total, None, 0.0, None, None, None, None, False, None, None])
+        out.append(_empty(pos, total))
     # the ranges left silent in the editor: inside the ranges without source audio
     silent = sorted((float(a), float(b)) for a, b in d.get("blank_ranges", []))
     if silent:
@@ -124,11 +131,11 @@ def _blocks(d: dict, total: float) -> list:
                 if s1 - s0 <= 1e-6:
                     continue
                 if s0 - p > 1e-6:
-                    split.append([p, s0, None, 0.0, None, None, None, None, False, None, None])
-                split.append([s0, s1, None, 0.0, None, None, None, None, True, None, None])
+                    split.append(_empty(p, s0))
+                split.append(_empty(s0, s1, True))
                 p = s1
             if x[1] - p > 1e-6:
-                split.append([p, x[1], None, 0.0, None, None, None, None, False, None, None])
+                split.append(_empty(p, x[1]))
         out = split
     levels = d.get("target_levels") or []  # (the editor: the whole level of a range, as the export's)
     base = 20 * math.log10(max(float(d.get("target_gain") or 1.0), 1e-6))
@@ -177,6 +184,21 @@ def _crossfades(blocks: list) -> tuple:
         b0, b1 = split(out[i], float(sh or 0) / 1000, L[1] - L[0], R[1] - R[0])
         pre[i], out[i] = b0, b0 + b1
     return out, env, pre
+
+
+def _shapes(blocks: list) -> list:
+    """Per block, the shapes (audio/fadecurve) of its fade in, its fade out and its crossfade with the next one,
+    as the export takes them."""
+    from ..audio.fadecurve import kind_of
+
+    out = []
+    for i, x in enumerate(blocks):
+        R = blocks[i + 1] if i + 1 < len(blocks) else None
+        xc = None
+        if R is not None:
+            xc = R[13] if R[2] is not None else (x[14] if x[2] is not None else None)
+        out.append((kind_of(x[11]), kind_of(x[12]), kind_of(xc)))
+    return out
 
 
 CLIP_CEILING = 10 ** (-1.0 / 20)  # the loudest a sample may get when a level is raised (like the export)
@@ -367,19 +389,25 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
         label = f"[p{len(labels)}]"
         labels.append(label)
         xin.append(min(xf, int(round(b * SR)) - int(round(a * SR))))  # not longer than this piece
+        xshape.append(shape["x"])
         fades = ""
+        k_in, k_out = shape["fin"], shape["fout"]  # (their shapes: audio/fadecurve)
         # the fades as in the whole block (start a0): if the playback starts inside one, it goes on from there
         if fin > 0 and a - a0 < fin:
             if a - a0 < 1e-6:
-                fades += f",afade=t=in:st=0:d={min(fin, b - a):.6f}:curve=qsin"
-            else:  # g = sin(time since the start of the block / fin · π/2)
+                fades += f",afade=t=in:st=0:d={min(fin, b - a):.6f}:curve={fadecurve.FFMPEG[k_in]}"
+            elif k_in == fadecurve.DEFAULT:  # g = sin(time since the start of the block / fin · π/2)
                 fades += f",volume='min(1,sin((t+{a - a0:.6f})/{fin:.6f}*PI/2))':eval=frame"
+            else:
+                fades += f",volume='{fadecurve.expression(k_in, f'(t+{a - a0:.6f})/{fin:.6f}')}':eval=frame"
         if fout > 0:
             d = min(fout, b - a0)
             if b - a >= d - 1e-6:
-                fades += f",afade=t=out:st={b - a - d:.6f}:d={d:.6f}:curve=qsin"
-            else:  # g = sin(time to the end of the block / fout · π/2)
+                fades += f",afade=t=out:st={b - a - d:.6f}:d={d:.6f}:curve={fadecurve.FFMPEG[k_out]}"
+            elif k_out == fadecurve.DEFAULT:  # g = sin(time to the end of the block / fout · π/2)
                 fades += f",volume='max(0,sin(({b - a:.6f}-t)/{d:.6f}*PI/2))':eval=frame"
+            else:
+                fades += f",volume='{fadecurve.expression(k_out, f'({b - a:.6f}-t)/{d:.6f}')}':eval=frame"
         lines.append(f"{body}apad,atrim=end_sample={n},asetpts=PTS-STARTPTS{fades}{label}")
 
     def silence(a, b, ext=0.0, xf=0):
@@ -390,8 +418,12 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
     curves = _eq_curves(d, blocks, source, target, speed, keep_pitch)
     sign = polarity.effective(d.get("polarity_option", "auto"), d.get("source_polarity"))
     fades, env, pre = _crossfades(blocks)
+    shapes = _shapes(blocks)
+    xshape = []  # per piece: the shape of its crossfade with the one before
+    shape = {"fin": fadecurve.DEFAULT, "fout": fadecurve.DEFAULT, "x": fadecurve.DEFAULT}
     for k, (a, b, A, g_db, *_rest) in enumerate(blocks):
         fin, fout = env[k]
+        shape.update(fin=shapes[k][0], fout=shapes[k][1], x=shapes[k - 1][2] if k > 0 else fadecurve.DEFAULT)
         # from where its crossfade with the one before begins to where its crossfade with the next one begins
         a, b = a - (pre[k - 1] if k > 0 else 0.0), b - pre[k]
         vol = 10 ** (g_db / 20)
@@ -440,7 +472,8 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
     for k in range(1, len(labels)):
         out = f"[j{k}]"
         if xin[k] > 0:
-            lines.append(f"{cur}{labels[k]}acrossfade=ns={xin[k]}:o=1:c1=qsin:c2=qsin{out}")
+            c = fadecurve.FFMPEG[xshape[k]]  # (its shape: audio/fadecurve)
+            lines.append(f"{cur}{labels[k]}acrossfade=ns={xin[k]}:o=1:c1={c}:c2={c}{out}")
         else:
             lines.append(f"{cur}{labels[k]}concat=n=2:v=0:a=1{out}")
         cur = out

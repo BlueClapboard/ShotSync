@@ -540,5 +540,10 @@
  "Inverted": "Invertida",
  "Automatic (not detected: analyse again)": "Automática (sin detectar: vuelve a analizar)",
  "Automatic (detected: inverted)": "Automática (detectada: invertida)",
- "Automatic (detected: normal)": "Automática (detectada: normal)"
+ "Automatic (detected: normal)": "Automática (detectada: normal)",
+ "Remove fade": "Quitar fundido",
+ "Constant power": "Potencia constante",
+ "Constant gain": "Ganancia constante",
+ "Exponential": "Exponencial",
+ "Logarithmic": "Logarítmico"
 }

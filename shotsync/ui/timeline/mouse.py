@@ -7,6 +7,7 @@ import time
 
 from PySide6.QtCore import Qt, QTimer
 
+from ...audio import fadecurve
 from ..editmodel import Item
 from ..i18n import T
 from .common import HEAD, LABEL, RULER, SR, tc
@@ -248,7 +249,7 @@ class TimelineMouse:
         d = self._start_drag(x, y)
         if d:
             self.drag = d
-        elif self.tool == "select" and not (under and under.kind == "xfade"):
+        elif self.tool == "select" and not (under and under.kind in ("xfade", "fade")):
             self.drag = {"x": x, "y": y, "a": self.a, "moved": False, "box": True, "add": mod, "start": self.m.sel_list()}
         else:
             self.drag = {"x": x, "a": self.a, "moved": False}
@@ -522,11 +523,16 @@ class TimelineMouse:
                 return f"{T('Segment')} {i + 1} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {off:.3f} s"
             return T("No segment")
         if row == "source":
+            fb = self.fade_at(x, y)
+            if fb:
+                return T("Fade in" if fb["kind"] == "in" else "Fade out") + \
+                    f" {round((fb['t1'] - fb['t0']) * 1000)} ms · {T(fadecurve.NAMES[fb['curve']])}"
             i = next((k for k, (a, b, *_r) in enumerate(d["audio"]) if a <= t < b), -1)
             if i < 0:
                 xb = self.xfade_at(x, y)
                 if xb:
-                    return f"{T('Crossfade')} {xb['ms']:g} ms" + ("" if xb["user"] else f" ({T('automatic')})")
+                    return f"{T('Crossfade')} {xb['ms']:g} ms" + ("" if xb["user"] else f" ({T('automatic')})") + \
+                        f" · {T(fadecurve.NAMES[xb.get('curve', fadecurve.DEFAULT)])}"
                 p = next((g_ for g_ in d["a1gaps"] if g_[0] <= t < g_[1]), None)
                 return T("Silence" if p and p[2] else "Target audio")
             a, b, _m, A = d["audio"][i]
