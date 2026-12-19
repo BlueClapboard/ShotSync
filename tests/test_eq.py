@@ -103,6 +103,7 @@ def test_the_preview_filter_is_the_export_filter(tmp_path):
     x = (rng.standard_normal(sr * 4) * 0.05).astype(np.float32)
     x.tofile(tmp_path / "n.f32")
     c = np.clip(6 * np.sin(np.arange(N) / 9.0), -12, 12)
+    assert eq.ffmpeg_filter(c).count("entry(") <= 64  # (some builds of ffmpeg refuse more than ~100 entries)
     r = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", str(tmp_path / "n.f32"),
                         "-af", eq.ffmpeg_filter(c) + ",atrim=start=1:duration=2,asetpts=PTS-STARTPTS", "-f", "f32le", "-"],
                        capture_output=True, check=True)  # fmt: skip

@@ -309,10 +309,15 @@ def range_curve(a: float, b: float, left, right, edge: bool, ref: dict | None, p
 # --- applying it (the same filter in the export, the preview and the editor)
 
 
+# the filter takes the curve every 1/6 octave (61 points: the curve is smoothed by 1/3 octave, nothing is lost;
+# ffmpeg's firequalizer refuses more than about 100 entries in some builds)
+POINTS = slice(None, None, 2)
+
+
 def _gains_at(c, f: np.ndarray) -> np.ndarray:
-    """The curve at the frequencies f: linear in frequency between the bands, flat outside them (as ffmpeg's
+    """The curve at the frequencies f: linear in frequency between its points, flat outside them (as ffmpeg's
     firequalizer interpolates its entries)."""
-    return np.interp(f, BANDS, np.asarray(c, np.float64))
+    return np.interp(f, BANDS[POINTS], np.asarray(c, np.float64)[POINTS])
 
 
 def kernel(c, sr: int) -> np.ndarray:
@@ -342,5 +347,5 @@ def apply(read, t0: int, t1: int, c, sr: int) -> np.ndarray:
 
 def ffmpeg_filter(c, sr: int | None = None) -> str:
     """The same filter as an ffmpeg filter (the preview and the editor)."""
-    entries = ";".join(f"entry({f:.2f},{g:.2f})" for f, g in zip(BANDS, c))
+    entries = ";".join(f"entry({f:.2f},{g:.2f})" for f, g in zip(BANDS[POINTS], np.asarray(c)[POINTS]))
     return f"firequalizer=gain_entry='{entries}':delay={DELAY}:zero_phase=1:wfunc=hann:accuracy=2"
