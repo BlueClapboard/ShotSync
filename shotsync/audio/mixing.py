@@ -504,8 +504,8 @@ def build_audio(
         eq_auto = getattr(args, "target_eq", "auto") != "off"
         eq_prof = None
         if cover_gaps and n_gaps and (state.run.eq or state.run.gap_eq):
-            ps = eq.load_profile(args.source, args.source_track, speed_factor)
-            pt = eq.load_profile(args.target, args.target_track, 1.0)
+            ps = eq.load_profile(args.source, args.source_track, speed_factor, args.target)
+            pt = eq.load_profile(args.target, args.target_track, 1.0, args.target)
             eq_prof = (ps, pt) if ps is not None and pt is not None else None
 
         def eq_side(j):

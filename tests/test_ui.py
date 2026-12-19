@@ -343,6 +343,8 @@ def test_eq_match_learns_previews_and_applies(editor):
     dlg.apply()
     e = m.gap_eq(gap)
     assert e and e["amount"] == 0.8 and len(e["curve"]) == 121
+    assert dlg.remove_btn.isEnabled() and dlg.remove_btn.property("primary")  # (blue: there is an EQ to remove)
+    assert "80 %" in dlg.status.text()
     editor._after()
     assert "80 %" in editor.info.text()
     dlg.close()
@@ -453,3 +455,26 @@ def test_the_effects_panel_drops_a_fade_type(editor):
     m.undo()
     editor._after()
     assert not m.dirty
+
+
+def test_the_range_tool_selects_a_fragment_to_learn_from(editor):
+    """The Range tool (R): dragging on A2 selects a fragment of audio; EQ Match learns from it; a click clears it."""
+    m, tl = editor.model, editor.timeline
+    tl.fit()
+    tl.set_tool("range")
+    r = tl.rows()["target"]
+    y = r["y"] + r["h"] / 2
+    x0, x1 = round(tl.x(2.0)), round(tl.x(6.0))
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x0, int(y)))
+    for x in range(x0, x1, max(1, (x1 - x0) // 8)):
+        QTest.mouseMove(tl, QPoint(x, int(y)))
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x1, int(y)))
+    assert tl.range_sel and tl.range_sel[0] == "target" and tl.range_sel[2] - tl.range_sel[1] > 3
+    editor.effects.eq_btn.click()
+    dlg = editor.eq_dialog
+    dlg.learn()
+    assert editor.eq_learnt is not None and dlg.learnt_what.startswith("Rango A2")
+    QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x0, int(y)))
+    assert tl.range_sel is None
+    tl.set_tool("select")
+    dlg.close()

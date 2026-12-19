@@ -113,12 +113,13 @@ class _Scaled:
 _PROFILES = {}
 
 
-def load_profile(path, track: int, speed: float):
-    """The spectrum of a whole track kept by the analysis (frames × bands, dB) or None."""
+def load_profile(path, track: int, speed: float, target=None):
+    """The spectrum of a whole track kept by the analysis (frames × bands, dB) or None. target: the target video,
+    whose work folder keeps it (needed outside the analysis: the editor, the preview)."""
     from ..video.reader import cache_file_track
 
     try:
-        cache = cache_file_track(Path(path), ".spectrum.npz", int(track or 0))
+        cache = cache_file_track(Path(path), ".spectrum.npz", int(track or 0), Path(target) if target else None)
         key = (str(cache), cache.stat().st_mtime, float(speed))
         if key not in _PROFILES:
             if cache.stat().st_mtime <= Path(path).stat().st_mtime:

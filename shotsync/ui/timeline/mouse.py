@@ -59,6 +59,8 @@ class TimelineMouse:
             cur = Qt.SizeHorCursor
         elif self.tool == "zoom" and tracks:
             cur = Qt.PointingHandCursor
+        elif self.tool == "range" and self.audio_row_at(y):
+            cur = Qt.IBeamCursor
         else:
             cur = Qt.ArrowCursor
         self.setCursor(cur)
@@ -234,6 +236,9 @@ class TimelineMouse:
             return
         mods = e.modifiers()
         self.drag = None
+        if self.tool == "range":  # (a fragment of A1 or A2: what EQ Match learns from)
+            self.range_press(x, y)
+            return
         if self.tool in ("hand", "zoom"):
             self.drag = {"x": x, "a": self.a, "moved": False, "tool": self.tool}
             if self.tool == "hand":
@@ -332,6 +337,9 @@ class TimelineMouse:
                     t = self.m.snap_time(self.t(x), None, self.snap, self.px_per_s())
                     d["marker"]["t"] = max(0.0, min(self.m.duration, t))
                     d["label"] = tc(d["marker"]["t"], self.m.fps)
+            elif d.get("range"):
+                if d["moved"]:
+                    self.range_drag(d, x)
             elif d.get("toggle") or d.get("tool") == "zoom" or d.get("cut"):
                 pass
             elif d.get("box"):
@@ -409,6 +417,9 @@ class TimelineMouse:
                 self.m.pos = self.frame(d["marker"]["t"])
                 self.seek.emit(self.m.pos)
             self.update()
+            return
+        if d.get("range"):
+            self.range_release(d)
             return
         if d.get("tool") == "zoom":
             if not d["moved"]:

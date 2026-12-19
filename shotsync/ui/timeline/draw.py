@@ -478,6 +478,7 @@ class TimelineDrawing:
                     c = self.draw_clip(g, p0, p1, r, theme.CLIP_COLORS["target"],
                                        T("Target audio") + (f" · {'+' if gg > 0 else ''}{gg:g} dB" if gg else ""))  # fmt: skip
                     self.draw_wave(g, c, wt, max(p0, self.a), min(p1, self.b), 0, 1, "rgba(205,224,245,.75)", gg)
+                    self.draw_eq_mark(g, p0, p1, r)
                 continue
             x0, x1 = max(self.x(p0), LABEL), min(self.x(p1), LABEL + self.track_width())
             pen = QPen(rgba("rgba(255,255,255,.18)"), 1, Qt.DashLine)
@@ -511,6 +512,22 @@ class TimelineDrawing:
             g.setFont(self.font_label)
             g.setPen(QColor(theme.MUTED))
             g.drawText(QPointF(LABEL + 10, r["y"] + r["h"] - 10), T("No saved audio to draw the waveform (analyse again)."))
+
+    def draw_eq_mark(self, g, p0: float, p1: float, r: dict) -> None:
+        """«EQ» on a target audio range that has an equalization (EQ Match, or the automatic one)."""
+        e = next((x for x in self.m.model.get("gap_eq", []) if p0 <= x["t"] < p1), None)
+        if not ((e is not None and not e.get("off")) or (e is None and self.eq_auto_active)):
+            return
+        x0 = max(self.x(p0), LABEL) + 4
+        if min(self.x(p1), LABEL + self.track_width()) - x0 < 26:
+            return
+        g.setFont(self.font_small)
+        rect = QRectF(x0, r["y"] + STRIP + 4, 20, 12)
+        g.setPen(Qt.NoPen)
+        g.setBrush(QColor("#e0b85a"))
+        g.drawRoundedRect(rect, 3, 3)
+        g.setPen(QColor("#1b1d22"))
+        g.drawText(rect, Qt.AlignCenter, "EQ")
 
     def draw_crossfades(self, g, r: dict) -> None:
         y0, h = r["y"] + STRIP + 1, r["h"] - STRIP - 3

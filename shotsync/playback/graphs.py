@@ -331,8 +331,8 @@ def _eq_curves(d: dict, blocks: list, source: str, target: str, speed: float, ke
     if not ref and not manual_all:
         return {}
     options = d.get("options", {})
-    ps = eq.load_profile(source, int(options.get("source_track") or 0), speed)
-    pt = eq.load_profile(target, int(options.get("target_track") or 0), 1.0)
+    ps = eq.load_profile(source, int(options.get("source_track") or 0), speed, target)
+    pt = eq.load_profile(target, int(options.get("target_track") or 0), 1.0, target)
     prof = (ps, pt) if ps is not None and pt is not None else None
 
     def side(j):

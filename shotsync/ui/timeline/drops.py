@@ -7,7 +7,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPen
 
 from ..i18n import T
-from .common import STRIP, rgba
+from .common import LABEL, STRIP, rgba, tc
 
 MIME = "application/x-shotsync-shape"  # what the panel's buttons carry: the name of a shape (audio/fadecurve)
 NEAR_CUT = 8  # px: how close to a cut a drop counts as on the cut
@@ -104,3 +104,60 @@ class TimelineDrops:
         g.setPen(QPen(QColor("#2d8ceb"), 2))
         g.setBrush(Qt.NoBrush)
         g.drawRect(QRectF(x0, y0, x1 - x0, hh))
+
+
+class TimelineRange:
+    """The Range tool: a fragment of A1 or A2 selected by dragging (what EQ Match learns from)."""
+
+    def audio_row_at(self, y: float):
+        rows = self.rows()
+        for k in ("source", "target"):
+            r = rows[k]
+            if r["y"] <= y < r["y"] + r["h"]:
+                return k
+        return None
+
+    def range_press(self, x: float, y: float) -> bool:
+        row = self.audio_row_at(y)
+        if row is None:
+            if self.range_sel:
+                self.range_sel = None
+                self.selection_changed.emit()
+                self.update()
+            return False
+        self.drag = {"x": x, "a": self.a, "moved": False, "range": row, "t0": self.frame(self.t(x))}
+        return True
+
+    def range_drag(self, d: dict, x: float) -> None:
+        t = self.frame(min(max(self.t(x), 0.0), self.m.duration))
+        a, b = sorted((d["t0"], t))
+        if b - a >= 1 / self.m.fps:
+            self.range_sel = (d["range"], a, b)
+            d["label"] = f"{tc(a, self.m.fps)} – {tc(b, self.m.fps)} · {b - a:.2f} s"
+        self.update()
+
+    def range_release(self, d: dict) -> None:
+        if not d["moved"]:
+            self.range_sel = None
+        self.selection_changed.emit()
+        self.update()
+
+    def draw_range(self, g) -> None:
+        r = self.range_sel
+        if not r:
+            return
+        row, a, b = r
+        rr = self.rows()[row]
+        x0, x1 = max(self.x(a), LABEL), min(self.x(b), LABEL + self.track_width())
+        if x1 <= x0:
+            return
+        g.fillRect(QRectF(x0, rr["y"], x1 - x0, rr["h"]), rgba("rgba(45,140,235,.25)"))
+        g.setPen(QPen(QColor("#2d8ceb"), 2))
+        g.setBrush(Qt.NoBrush)
+        g.drawRect(QRectF(x0, rr["y"] + 1, x1 - x0, rr["h"] - 2))
+        text = f"{'A1' if row == 'source' else 'A2'} · {tc(a, self.m.fps)} – {tc(b, self.m.fps)}"
+        g.setFont(self.font_label)
+        w = g.fontMetrics().horizontalAdvance(text) + 10
+        g.fillRect(QRectF(x0, rr["y"] - 15, w, 15), QColor("#2d8ceb"))
+        g.setPen(QColor("#ffffff"))
+        g.drawText(QRectF(x0 + 5, rr["y"] - 15, w, 15), Qt.AlignVCenter | Qt.AlignLeft, text)

@@ -13,13 +13,13 @@ from ..editmodel import Item
 from ..i18n import T
 from .common import GAP, LABEL, RULER, SR, STRIP
 from .draw import TimelineDrawing
-from .drops import TimelineDrops
+from .drops import TimelineDrops, TimelineRange
 from .keys import TimelineKeys
 from .mouse import TimelineMouse
 from .wave import Wave
 
 
-class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, QWidget):
+class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, TimelineRange, QWidget):
     """The tracks of the editor for an EditModel (shotsync.ui.editmodel)."""
 
     seek = Signal(float)  # the playhead moved by the user (s)
@@ -55,6 +55,8 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, QWid
         self.edge = self.cut_at = self.track_sel = self.xf_hover = None
         self.hover_clip = -1
         self.in_p = self.out_p = None  # the in and out points (I / O)
+        self.range_sel = None  # a fragment of audio selected with the Range tool: (row "source"/"target", t0, t1)
+        self.eq_auto_active = False  # the automatic equalization applies (the option on, an analysis that has it)
         self.setMouseTracking(True)
         self.setAcceptDrops(True)  # (a fade type dragged from the Effects panel: drops)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -143,7 +145,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, QWid
     # --- tools, selection and editing with the mouse and the keys -------------------------------------------
 
     TOOLS = {"select": Qt.Key_V, "cut": Qt.Key_C, "hand": Qt.Key_H, "track": Qt.Key_A, "ripple": Qt.Key_B,
-             "slip": Qt.Key_Y, "zoom": Qt.Key_Z}  # fmt: skip
+             "slip": Qt.Key_Y, "zoom": Qt.Key_Z, "range": Qt.Key_R}  # fmt: skip
 
     def set_tool(self, tool: str) -> None:
         self.tool = tool
@@ -359,6 +361,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, QWid
         g = QPainter(self)
         g.drawPixmap(0, 0, self._scene)
         self.draw_drop_hint(g)
+        self.draw_range(g)
         self.draw_playhead(g, self.rows())
         g.end()
 

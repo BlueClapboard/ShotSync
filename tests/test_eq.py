@@ -201,3 +201,23 @@ def test_eq_match_amount_and_smoothing():
          "audio": [], "ratio": 1.0}  # fmt: skip
     out = apply_edits(d, [], [], gap_eq=[{"t": 3.0, "amount": 0.4}])
     assert out["gap_eq"] == [{"t": 3.0, "amount": 0.4}]
+
+
+def test_the_profiles_are_found_outside_the_analysis(tmp_path):
+    """The editor and the preview (no analysis running) find the spectra kept in the target's work folder."""
+    from shotsync import state
+    from shotsync.video.reader import cache_write, track_suffix
+
+    src, tgt = tmp_path / "source.mkv", tmp_path / "target.mkv"
+    src.write_bytes(b"x")
+    tgt.write_bytes(b"x")
+    s = np.zeros((5, N), np.float16)
+    np.savez(cache_write(src, track_suffix(".spectrum.npz", 0), tgt), s=s, track=0, speed=1.04, sr=eq.SR,
+             version=eq.PROFILE_VERSION)  # fmt: skip
+    before = state.run.target
+    state.run.target = None
+    try:
+        assert eq.load_profile(src, 0, 1.04) is None  # (as before: not found)
+        assert eq.load_profile(src, 0, 1.04, tgt).shape == (5, N)
+    finally:
+        state.run.target = before

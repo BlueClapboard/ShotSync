@@ -115,6 +115,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         from ...audio.polarity import effective
 
         self.timeline.waves["source"].set_sign(effective(self.polarity_option, self.analysis.get("source_polarity")))
+        self.timeline.eq_auto_active = bool(self.eq_auto and self.analysis.get("eq"))
         lay.addWidget(self._timeline_panel())
         self.toast = Toast(self)
         self.timeline.seek.connect(self._seek)
