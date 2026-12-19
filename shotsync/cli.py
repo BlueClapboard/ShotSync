@@ -145,6 +145,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=_t("leave the unmatched ranges silent instead of covering them with the target audio"),
     )
     p.add_argument(
+        "--target-eq",
+        dest="target_eq",
+        choices=["auto", "off"],
+        default="auto",
+        help=_t(
+            "equalization of the target audio where it covers an unmatched range: auto (it sounds like the source audio around it, default) or off"
+        ),
+    )
+    p.add_argument(
         "--subs-output",
         nargs="?",
         const="__DEFAULT__",

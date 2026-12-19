@@ -46,6 +46,9 @@ class EditorTools:
             if len(items) > 1:
                 lk = any(tl.locked("picture" if q.kind == "segment" else "source") for q in items)
                 add("Audio gain…", "G", self.gain_dialog, any(q.kind in ("clip", "gap") for q in items) and not tl.locked("source"))
+                ranges = [q for q in items if q.kind == "gap" and q.track == "audio" and not q.blank]
+                if ranges:
+                    self._eq_menu(menu, add, ranges, tl.locked("source"))
                 menu.addSeparator()
                 add("Delete (silence)", "Supr", lambda: self._op("remove"), not lk)
                 add("Delete and close the gap", "Mayús+Supr", lambda: self._done(m.ripple_delete()), not lk)
@@ -59,6 +62,7 @@ class EditorTools:
                 add("Remove fades", "", lambda: self._done(m.do(lambda: (m.set_fade("in", None), m.set_fade("out", None)))),
                     (fi is not None or fo is not None) and not locked)  # fmt: skip
                 add("Audio gain…", "G", self.gain_dialog, not locked)
+                add("Learn the equalization", "", lambda: self._eq_learn(it))
                 mt = self.match  # (the waveform check of this clip, when it is done: its offset that fits best)
                 res = (mt or {}).get("res") or {}
                 dv = res.get("deviation") if mt and mt["obj"] is it.obj and not mt["pending"] and res.get("ok") else None
@@ -98,9 +102,89 @@ class EditorTools:
                     add("Leave in silence", "Supr", lambda: self._op("remove"), not locked)
                     add("Audio gain…", "G", self.gain_dialog, not locked)
                     menu.addSeparator()
+                    add("Learn the equalization", "", lambda: self._eq_learn(it))
+                    self._eq_menu(menu, add, [it], locked)
+                    menu.addSeparator()
                 add("Close the gap", "Mayús+Supr", lambda: self._done(m.ripple_delete()), not locked)
                 add("Zoom to the gap", "F", tl.zoom_to_selection)
         menu.exec(gpos)
+
+    # --- equalization (audio/eq: like iZotope RX's EQ Match) ----------------------------------------------
+
+    def _eq_menu(self, menu, add, ranges: list, locked: bool) -> None:
+        """The equalization of target audio ranges: the learnt one, the automatic one or none."""
+        m = self.model
+        now = [m.gap_eq(g) for g in ranges]
+        learnt = self.eq_learnt is not None
+        add("Apply the learnt equalization…", "", lambda: self._eq_apply(ranges), learnt and not locked)
+        add("Automatic equalization", "", lambda: self._done(m.set_gap_eq(ranges, [None] * len(ranges))),
+            any(e is not None for e in now) and not locked)  # fmt: skip
+        add("No equalization", "", lambda: self._done(m.set_gap_eq(ranges, [{"off": True}] * len(ranges))),
+            not all(e and e.get("off") for e in now) and not locked)  # fmt: skip
+
+    def _eq_learn(self, it) -> None:
+        """Learn the equalization: the spectrum of the selected clip (the source audio, as it sounds with the
+        pitch correction chosen) or target audio range, to apply it to other ranges."""
+        from PySide6.QtWidgets import QApplication
+
+        from ...audio import eq
+
+        m = self.model
+        options = self.analysis.get("options", {})
+        speed = float(self.analysis.get("audio_speed") or self.analysis.get("speed") or 1.0)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            if it.kind == "clip":
+                G = m.group(it.obj)
+                a, b, A = G["frags"][0]["start"], G["frags"][-1]["end"], G["frags"][0]["A"]
+                spec = eq.measure_range(self.source, int(options.get("source_track") or 0), (a - A) / speed, b - a,
+                                        speed, self.keep_pitch)  # fmt: skip
+            else:
+                spec = eq.measure_range(self.target, int(options.get("target_track") or 0), it.a, it.b - it.a)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if spec is None:
+            self._message(T("This fragment is silent or cannot be read: nothing was learnt."))
+            return
+        self.eq_learnt = spec
+        self._message(T("Equalization learnt: select one or more ranges with the target audio and choose «Apply the learnt equalization»."))
+
+    def _eq_apply(self, ranges: list) -> None:
+        """Apply the learnt equalization to target audio ranges, by an amount (0-100 %)."""
+        from PySide6.QtWidgets import QApplication, QInputDialog
+
+        from ...audio import eq
+
+        if self.eq_learnt is None:
+            return
+        amount, ok = QInputDialog.getInt(self, T("Apply the learnt equalization"), T("Amount (%):"), 100, 0, 100, 5)
+        if not ok:
+            return
+        options = self.analysis.get("options", {})
+        entries = []
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for g in ranges:
+                spec = eq.measure_range(self.target, int(options.get("target_track") or 0), g.a, g.b - g.a)
+                c = eq.curve(self.eq_learnt, spec)
+                entries.append({"curve": [float(v) for v in c], "amount": amount / 100} if c is not None else None)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if any(e is None for e in entries):
+            self._message(T("Some ranges are silent or cannot be read: they keep their equalization."))
+        keep = [(g, e) for g, e in zip(ranges, entries) if e is not None]
+        if keep:
+            self._done(self.model.set_gap_eq([g for g, _e in keep], [e for _g, e in keep]))
+        self._after()
+
+    def _eq_text(self, s) -> str:
+        """The equalization of a target audio range, in the line under the pictures."""
+        e = self.model.gap_eq(s)
+        if e is None:
+            return T("equalization: automatic") if self.eq_auto and self.analysis.get("eq") else T("equalization: none")
+        if e.get("off"):
+            return T("equalization: none")
+        return T("equalization: learnt ({0} %)", f"{round(float(e.get('amount', 1)) * 100)}")
 
     def _after(self) -> None:
         self._info()
@@ -161,6 +245,8 @@ class EditorTools:
                 text += " · " + self._level_text(s)
             elif gg:
                 text += f" · {T('level over the automatic one')} {gg:+g} dB"
+            if s.track == "audio" and not s.blank:
+                text += " · " + self._eq_text(s)
         elif s.kind == "xfade":
             b = m.xfade_of(s)
             text = (f"{T('Crossfade')} · {tc(b['t0'], fps)} · {b['ms']:g} ms"

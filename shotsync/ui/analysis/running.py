@@ -146,6 +146,7 @@ class WindowRunning:
         d = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         source = V.get("source") if V.get("source") and Path(V["source"]).is_file() else d["source"]["path"]
         target = V["target"] if Path(V["target"]).is_file() else d["target"]["path"]
+        d["eq_auto"] = V.get("target_eq", "auto") != "off"  # (the automatic equalization of the target audio)
         if self.preview is None:
             from ...playback.preview import PreviewWindow
 
@@ -183,7 +184,7 @@ class WindowRunning:
         for dlg in (self.options_dlg, self.advanced_dlg, self.log_dlg):
             if dlg is not None:
                 dlg.close_overlay()
-        w = EditorScreen(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")))
+        w = EditorScreen(data, V.get("pitch", "keep") == "keep", bool(V.get("silent_gaps")), V.get("target_eq", "auto") != "off")
         w.saved.connect(self.check_analysis)
         w.back.connect(self.close_editor)
         w.pitch_changed.connect(lambda keep: self.changed("pitch", "keep" if keep else "speed", render=True))

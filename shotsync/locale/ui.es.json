@@ -519,5 +519,20 @@
  "The waveform does not match clearly here": "La forma de onda no coincide con claridad aquí",
  "Waveform: deviation {0} ms · reliability {1}": "Forma de onda: desvío {0} ms · fiabilidad {1}",
  "centred": "centrado",
- "{0} ms after the cut": "{0} ms desde el corte"
+ "{0} ms after the cut": "{0} ms desde el corte",
+ "Equalization of the target audio": "Ecualización del audio de destino",
+ "Automatic (like the source audio)": "Automática (como el audio de origen)",
+ "Off": "Desactivada",
+ "Learn the equalization": "Aprender ecualización",
+ "Apply the learnt equalization…": "Aplicar ecualización aprendida…",
+ "Apply the learnt equalization": "Aplicar ecualización aprendida",
+ "Automatic equalization": "Ecualización automática",
+ "No equalization": "Sin ecualización",
+ "This fragment is silent or cannot be read: nothing was learnt.": "Este fragmento está en silencio o no se puede leer: no se ha aprendido nada.",
+ "Equalization learnt: select one or more ranges with the target audio and choose «Apply the learnt equalization».": "Ecualización aprendida: selecciona uno o varios tramos con audio del destino y elige «Aplicar ecualización aprendida».",
+ "Amount (%):": "Cantidad (%):",
+ "Some ranges are silent or cannot be read: they keep their equalization.": "Algunos tramos están en silencio o no se pueden leer: conservan su ecualización.",
+ "equalization: automatic": "ecualización: automática",
+ "equalization: none": "ecualización: ninguna",
+ "equalization: learnt ({0} %)": "ecualización: aprendida ({0} %)"
 }

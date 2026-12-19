@@ -81,6 +81,7 @@ class EditModel:
         self.source_frames, self.target_frames = int(raw["source_frames"]), int(raw["target_frames"])
         self.model = copy.deepcopy({"segments": raw["segments"], "audio": raw["audio"],
                                     "markers": raw.get("markers") or [], "gap_gains": raw.get("gap_gains") or [],
+                                    "gap_eq": raw.get("gap_eq") or [],
                                     "blanks": raw.get("blanks") or []})  # fmt: skip
         self.groups: list = []
         self.d: dict = {}
@@ -150,6 +151,7 @@ class EditModel:
         M["markers"] = M.get("markers") or []
         M["markers"].sort(key=lambda m: m["t"])
         M["gap_gains"] = M.get("gap_gains") or []
+        M["gap_eq"] = M.get("gap_eq") or []
         d["segments"] = [[self.n(s, s["a0"]) / fps, (self.n(s, s["a1"]) + 1) / fps, s["offset_frames"] / fps]
                          for s in M["segments"]]  # fmt: skip
         d["segments_edited"] = [bool(s.get("edited")) for s in M["segments"]]
@@ -191,6 +193,7 @@ class EditModel:
         d["a1gaps"] = gaps
         if self.levels_follow_ranges:
             self._anchor_gap_gains()
+            self._anchor_gap_eq()
         d["xfades"] = self._xfades()
         diffs, segs = [], M["segments"]
         for k in range(len(segs) + 1):
@@ -715,6 +718,44 @@ class EditModel:
             if r not in best or size > best[r][0]:
                 best[r] = (size, e["gain_db"])
         M["gap_gains"] = [{"t": (a + b) / 2, "gain_db": g, "a": a, "b": b} for (a, b), (_s, g) in sorted(best.items())]
+
+    def _anchor_gap_eq(self) -> None:
+        """The equalization set for a range follows it, as its level does (see _anchor_gap_gains)."""
+        M = self.model
+        ranges = [(a, b) for a, b, blank in self.d["a1gaps"] if not blank]
+        if not M.get("gap_eq") or not ranges:
+            M["gap_eq"] = [] if not ranges else M.get("gap_eq") or []
+            return
+        best = {}
+        for e in M["gap_eq"]:
+            t, a0, b0 = float(e["t"]), float(e.get("a", e["t"])), float(e.get("b", e["t"]))
+            r = next((r for r in ranges if r[0] <= t < r[1]), None)
+            if r is None:
+                over = [(min(b0, r[1]) - max(a0, r[0]), r) for r in ranges]
+                ov, r = max(over, key=lambda x: x[0]) if over else (0, None)
+                if r is None or ov <= 0:
+                    continue
+            if r not in best or b0 - a0 > best[r][0]:
+                best[r] = (b0 - a0, e)
+        M["gap_eq"] = [{**e, "t": (a + b) / 2, "a": a, "b": b} for (a, b), (_s, e) in sorted(best.items())]
+
+    def gap_eq(self, gap: Item):
+        """What was set here for the equalization of a target audio range ({"off": True} or {"curve", "amount"}),
+        or None (the automatic one)."""
+        return next((e for e in self.model["gap_eq"] if gap.a <= e["t"] < gap.b), None)
+
+    def set_gap_eq(self, gaps: list, entries: list):
+        """The equalization of target audio ranges (one step to undo): each to {"off": True}, {"curve": [...],
+        "amount": 0-1} or None (the automatic one)."""
+
+        def run():
+            M = self.model
+            for gap, e in zip(gaps, entries):
+                M["gap_eq"] = [x for x in M["gap_eq"] if not (gap.a <= x["t"] < gap.b)]
+                if e:
+                    M["gap_eq"].append({**e, "t": (gap.a + gap.b) / 2, "a": gap.a, "b": gap.b})
+
+        return self.do(run)
 
     def set_mixed_gains(self, clips: list, values: list, gaps: list, gap_values: list):
         """The Audio gain window over clips and ranges with the target audio at once (one step to undo): each
@@ -1360,4 +1401,4 @@ class EditModel:
         """What ui/editing.save_edits takes."""
         M = self.model
         return {"segments": M["segments"], "audio": M["audio"], "markers": M["markers"],
-                "gap_gains": M["gap_gains"], "blanks": M["blanks"]}  # fmt: skip
+                "gap_gains": M["gap_gains"], "blanks": M["blanks"], "gap_eq": M["gap_eq"]}  # fmt: skip

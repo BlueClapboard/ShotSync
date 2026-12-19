@@ -126,6 +126,16 @@ def _profile(path, track: int, speed: float, label: str) -> np.ndarray:
                     return d["l"]
     except (OSError, KeyError, ValueError):
         pass
+    return read_profiles(path, track, speed, label)[0]
+
+
+def read_profiles(path, track: int, speed: float, label: str) -> tuple:
+    """Reads a whole audio track once (from the copy made while reading the video, if there is one) and keeps
+    its loudness profile and its spectrum (audio/eq) in the target's work folder: (loudness, spectrum)."""
+    from . import eq
+    from .extraction import extract_measure_and_loudness
+
+    path, track = Path(path), int(track or 0)
     copy = state.run.audio_copies.get((str(path), track))
     src, idx, origin = (Path(copy), 0, None) if copy is not None and Path(copy).exists() else (path, track, None)
     if src != path:
@@ -133,9 +143,25 @@ def _profile(path, track: int, speed: float, label: str) -> np.ndarray:
 
         origin = _start_time(path)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        raw = Path(tmp) / "a.raw"
-        extract_audio(src, idx, SR, None, speed, "s16le", str(raw), progress_label=label, time_origin=origin)
-        return save_profile(path, track, speed, raw, audio_info(src, idx)[1])
+        raw, spec = Path(tmp) / "a.raw", Path(tmp) / "s.raw"
+        extract_measure_and_loudness(src, idx, 8000, speed, SR, raw, label, origin, spec_sr=eq.SR, spec_file=spec)
+        loud = save_profile(path, track, speed, raw, audio_info(src, idx)[1])
+        return loud, eq.save_profile(path, track, speed, spec)
+
+
+def spectrum_profile(path, track: int, speed: float, label: str):
+    """The spectrum of a whole track kept by the analysis or, if it is not there (that audio came from an
+    earlier analysis), read now (with its loudness, in the same reading). None if it cannot be read."""
+    from . import eq
+
+    s = eq.load_profile(path, track, speed)
+    if s is not None:
+        return s
+    try:
+        return read_profiles(path, track, speed, label)[1]
+    except (subprocess.CalledProcessError, OSError) as e:
+        log.info(_t("  the spectrum of the audio could not be measured ({0})").format(e))
+        return None
 
 
 def measure_reference(segs: list, args, speed: float) -> dict | None:

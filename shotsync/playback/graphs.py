@@ -18,6 +18,10 @@ import re
 import subprocess
 from pathlib import Path
 
+import numpy as np
+
+from ..audio import eq
+
 SR = 48000
 # each piece of audio stays on its timestamps: where the file has no audio (e.g. a track that starts later),
 # silence, never the following audio moved earlier
@@ -298,6 +302,34 @@ def stereo_matrix(names: list):
     return m / np.where(s > 0, s, 1)
 
 
+def _eq_curves(d: dict, blocks: list, source: str, target: str, speed: float, keep_pitch: bool) -> dict:
+    """The equalization of each target audio range (audio/eq: the same calculation as the export's), by the
+    index of its block."""
+    ref, manual_all = d.get("eq"), d.get("gap_eq") or []
+    if not ref and not manual_all:
+        return {}
+    options = d.get("options", {})
+    ps = eq.load_profile(source, int(options.get("source_track") or 0), speed)
+    pt = eq.load_profile(target, int(options.get("target_track") or 0), 1.0)
+    prof = (ps, pt) if ps is not None and pt is not None else None
+
+    def side(j):
+        if not 0 <= j < len(blocks) or blocks[j][2] is None:
+            return None
+        return (blocks[j][0], blocks[j][1], blocks[j][2])
+
+    out = {}
+    for k, x in enumerate(blocks):
+        if x[2] is not None or x[8]:
+            continue
+        manual = next((e for e in manual_all if x[0] <= float(e["t"]) < x[1]), None)
+        c = eq.range_curve(x[0], x[1], side(k - 1), side(k + 1), k == 0 or k == len(blocks) - 1, ref, prof, speed,
+                           keep_pitch, manual, d.get("eq_auto", True))  # fmt: skip
+        if c is not None and np.abs(c).max() >= 0.05:
+            out[k] = c
+    return out
+
+
 def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, silent_gaps: bool,
                 layout: str = "stereo", peaks: dict | None = None, mute: tuple = (False, True)) -> tuple:  # fmt: skip
     """The lavfi graph that plays the synced film from target time t, in the channel layout given. Returns
@@ -355,6 +387,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
 
     blocks = _blocks(d, total)
     keys = [(x[0], x[1]) for x in blocks]  # (the peaks are kept by the ranges before the crossfades move them)
+    curves = _eq_curves(d, blocks, source, target, speed, keep_pitch)
     fades, env, pre = _crossfades(blocks)
     for k, (a, b, A, g_db, *_rest) in enumerate(blocks):
         fin, fout = env[k]
@@ -379,8 +412,10 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
                 silence(a, b, ext, xf)
             else:
                 idx_t = info_t["audio"][max(track_t, 0)][0]
+                c = curves.get(k)  # (its equalization: before the trim, so that it has the audio around it)
                 piece(a, b, f"amovie={tgt}:s={idx_t}:sp={max(a - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
-                            f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + ext + 0.5:.6f},"
+                            + (f"{eq.ffmpeg_filter(c)}," if c is not None else "")
+                            + f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + ext + 0.5:.6f},"
                             f"asetpts=PTS-{info_t['start'] + a:.6f}/TB,{TIMING},"
                             f"{fmt},volume={gain * vol:.6f},", ext, xf, fin, fout, a0)  # fmt: skip
             continue

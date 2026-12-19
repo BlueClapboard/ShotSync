@@ -490,11 +490,31 @@ def build_audio(
 
             reader = Reader(args.source, args.source_track, args.target, args.target_track, speed_factor,
                             args.pitch == "keep")  # fmt: skip
+        # the equalization of each range (audio/eq: the same as the editor's and the preview's)
+        from . import eq
+
+        curves = {}
+        eq_auto = getattr(args, "target_eq", "auto") != "off"
+        eq_prof = None
+        if cover_gaps and n_gaps and (state.run.eq or state.run.gap_eq):
+            ps = eq.load_profile(args.source, args.source_track, speed_factor)
+            pt = eq.load_profile(args.target, args.target_track, 1.0)
+            eq_prof = (ps, pt) if ps is not None and pt is not None else None
+
+        def eq_side(j):
+            if not 0 <= j < len(blocks) or blocks[j][2] is None:
+                return None
+            return (blocks[j][0] / sr, blocks[j][1] / sr, blocks[j][2])
         for i, (start, end, A) in enumerate(blocks):
             if A is not None or not cover_gaps or blank[i]:
                 continue
             progress_bar(_t("matching the loudness of the target audio"), done_list, n_gaps)
             done_list += 1
+            manual = next((e for e in state.run.gap_eq if start <= float(e["t"]) * sr < end), None)
+            c = eq.range_curve(start / sr, end / sr, eq_side(i - 1), eq_side(i + 1), i == 0 or i == len(blocks) - 1,
+                               state.run.eq, eq_prof, speed_factor, args.pitch == "keep", manual, eq_auto)  # fmt: skip
+            if c is not None and np.abs(c).max() >= 0.05:
+                curves[i] = c
             if reader is not None:  # (the same calculation as the editor's)
 
                 def side(j):
@@ -551,7 +571,9 @@ def build_audio(
             log.info("")
 
         def matched_target(i, t0, t1):
-            """Target audio of [t0, t1) with the loudness of unmatched range i."""
+            """Target audio of [t0, t1) with the loudness and the equalization of unmatched range i."""
+            if i in curves:
+                return eq.apply(read_target, t0, t1, curves[i], sr) * settings.get(i, 1.0)
             return read_target(t0, t1) * settings.get(i, 1.0)
 
         # writing with crossfades

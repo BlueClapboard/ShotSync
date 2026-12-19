@@ -39,11 +39,12 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
     _match_ready = Signal()
     _levels_ready = Signal()  # (from the background: more levels of the target audio known)
 
-    def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False):
+    def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False, eq_auto: bool = True):
         super().__init__()
         self.setObjectName("page")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.data, self.keep_pitch, self.silent_gaps = data, keep_pitch, silent_gaps
+        self.data, self.keep_pitch, self.silent_gaps, self.eq_auto = data, keep_pitch, silent_gaps, eq_auto
+        self.eq_learnt = None  # the spectrum learnt in the editor (Learn the equalization): (spectrum, what)
         self.analysis = json.loads(Path(data["raw"]["path"]).read_text(encoding="utf-8"))
         self.model = EditModel(data["raw"], data["fps"], data["duration"])
         self.source, self.target = data["source_path"], data["target_path"]

@@ -340,6 +340,7 @@ def analysis_model(path: str, target: str, source: str = "", source_track=0, tar
             "edited": d.get("edited"),
             "markers": d.get("markers", []),
             "gap_gains": d.get("gap_gains", []),
+            "gap_eq": d.get("gap_eq", []),
             "blanks": d.get("blank_ranges", []),
         },
         "markers": [[m["t"], m.get("text", ""), m.get("color", "")] for m in d.get("markers", [])],

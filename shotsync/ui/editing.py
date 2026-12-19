@@ -167,7 +167,8 @@ def blank_ranges(blanks, clips) -> list:
     return out
 
 
-def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=None, gap_gains=None, blanks=None) -> dict:
+def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=None, gap_gains=None, blanks=None,
+                gap_eq=None) -> dict:  # fmt: skip
     """The analysis d with the editor's segments and audio clips, and everything worked out from them."""
     from ..audio.mixing import _in_silence, audio_level, quiet_level
     from ..video.engine import differences
@@ -256,6 +257,10 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
     d["splices"] = joins
     if gap_gains is not None:
         d["gap_gains"] = [{"t": float(e["t"]), "gain_db": float(e["gain_db"])} for e in gap_gains if float(e["gain_db"])]
+    if gap_eq is not None:  # the equalization set for a target audio range (audio/eq)
+        d["gap_eq"] = [{"t": float(e["t"]), **({"off": True} if e.get("off") else
+                        {"curve": [round(float(v), 2) for v in e["curve"]], "amount": float(e.get("amount", 1.0))})}
+                       for e in gap_eq if e.get("off") or e.get("curve") is not None]  # fmt: skip
     if blanks is not None:  # ranges left silent (only where no source clip plays)
         d["blank_ranges"] = blank_ranges(blanks, clips)
     if markers is not None:
@@ -267,14 +272,15 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
     return d
 
 
-def save_edits(path: str, segments: list, audio: list, source: str = "", markers=None, gap_gains=None, blanks=None) -> dict:
+def save_edits(path: str, segments: list, audio: list, source: str = "", markers=None, gap_gains=None, blanks=None,
+               gap_eq=None) -> dict:  # fmt: skip
     """Writes the editor's changes in the analysis (keeping the original the first time)."""
     p = Path(path)
     d = json.loads(p.read_text(encoding="utf-8"))
     original = p.with_name(p.name[: -len(".json")] + ".original.json") if p.name.endswith(".json") else None
     if original is not None and not original.exists():
         shutil.copy2(p, original)
-    new = apply_edits(d, segments, audio, source or d["source"].get("path", ""), markers, gap_gains, blanks)
+    new = apply_edits(d, segments, audio, source or d["source"].get("path", ""), markers, gap_gains, blanks, gap_eq)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(new, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(p)

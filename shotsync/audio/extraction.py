@@ -141,22 +141,32 @@ def _extract_audio(
 
 def extract_measure_and_loudness(path: Path, track: int, sr: int, speed: float, loud_sr: int, loud_file,
                                  progress_label: str | None = None, time_origin: float | None = None,
-                                 report=None) -> bytes:  # fmt: skip
-    """In one reading of the file, the two audios the analysis measures: mono at sr Hz (returned, f32, exactly
-    as extract_audio(path, track, sr, 1, speed, "f32le")) and, with its own channels at loud_sr Hz, the one
-    its loudness is measured on (s16 to loud_file)."""
+                                 report=None, spec_sr: int | None = None, spec_file=None) -> bytes:  # fmt: skip
+    """In one reading of the file, the audios the analysis measures: mono at sr Hz (returned, f32, exactly as
+    extract_audio(path, track, sr, 1, speed, "f32le")), with its own channels at loud_sr Hz the one its loudness
+    is measured on (s16 to loud_file) and, if spec_file is given, mono at spec_sr Hz the one its spectrum is
+    measured on (s16 to spec_file, audio/eq)."""
     filters = _audio_filters(path, track, sr, speed, "f32le")
     k = next((i for i, f in enumerate(filters) if f.startswith("aresample=") and f != TIMING), len(filters))
     before, after = filters[:k], filters[k:]  # (the resampling and what follows it: one per output)
-    loud_after = [f.replace(f"aresample={sr}", f"aresample={loud_sr}", 1) if f.startswith(f"aresample={sr}") else f for f in after]
+
+    def at(rate):
+        return [f.replace(f"aresample={sr}", f"aresample={rate}", 1) if f.startswith(f"aresample={sr}") else f for f in after]
+
     cmd = ["ffmpeg", "-v", "error", "-y"]
     if time_origin is not None:
         cmd += ["-copyts"]
         before = [f"asetpts=PTS-{time_origin:.6f}/TB"] + before
-    graph = f"[0:a:{track}]{','.join(before)},asplit=2[m][l];[m]{','.join(after)}[mo];[l]{','.join(loud_after)}[lo]"
+    n = 3 if spec_file is not None else 2
+    graph = (f"[0:a:{track}]{','.join(before)},asplit={n}[m][l]{'[s]' if n == 3 else ''};"
+             f"[m]{','.join(after)}[mo];[l]{','.join(at(loud_sr))}[lo]")  # fmt: skip
+    if n == 3:
+        graph += f";[s]{','.join(at(spec_sr))}[so]"
     cmd += ["-i", str(path), "-filter_complex", graph,
             "-map", "[mo]", "-ac", "1", "-f", "f32le", "-",
             "-map", "[lo]", "-f", "s16le", str(loud_file)]  # fmt: skip
+    if n == 3:
+        cmd += ["-map", "[so]", "-ac", "1", "-f", "s16le", str(spec_file)]
     if progress_label or report is not None:
         return ffmpeg_with_progress(cmd, progress_label or "", duration(path) * speed, capture=True, report=report)
     return subprocess.run(cmd, capture_output=True, check=True).stdout

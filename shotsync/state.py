@@ -26,6 +26,8 @@ class RunState:
     measure_audio: dict = field(default_factory=dict)  # source and target audio at 8 kHz used to measure
     target_gain_db: float | None = None  # overall target audio gain measured while building the audio
     loudness: dict | None = None  # the overall reference of the target audio level, measured in the analysis
+    eq: dict | None = None  # the overall reference of the target audio equalization (audio/eq), measured in the analysis
+    gap_eq: list = field(default_factory=list)  # equalization set in the editor for a target audio range: {t, a, b, curve, amount} or {t, a, b, off}
     # (audio/target_level): {gain_db, ceiling}; None for an analysis from before it
     soft_pulldown: set = field(default_factory=set)  # 29.97 videos that are 23.976 with flag-based telecine
     confirmed_gaps: dict = field(

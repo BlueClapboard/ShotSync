@@ -505,6 +505,18 @@ def run() -> None:
             if state.run.loudness:
                 log.info(_t("  target audio level: {0:+.1f} dB so that its overall loudness matches the source audio")
                          .format(state.run.loudness["gain_db"]))  # fmt: skip
+            state.run.eq = None
+            try:  # the overall reference of its equalization (audio/eq: the same profiles, already read)
+                from .audio import eq
+                from .audio.target_level import spectrum_profile
+
+                with _step(_t("measuring the spectrum of the audio")):
+                    common = sorted((g.start, g.end, g.A) for g in segs if g.A is not None and g.end > g.start)
+                    sp_s = spectrum_profile(args.source, args.source_track, audio_speed, _t("measuring the spectrum of the source audio"))
+                    sp_t = spectrum_profile(args.target, args.target_track, 1.0, _t("measuring the spectrum of the target audio"))
+                    state.run.eq = eq.reference(common, sp_s, sp_t)
+            except (subprocess.CalledProcessError, OSError, ValueError) as e:
+                log.info(_t("  the spectrum of the audio could not be measured ({0})").format(e))
         saved = save_analysis(
             args,
             source,

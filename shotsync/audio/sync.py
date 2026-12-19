@@ -338,6 +338,8 @@ def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None 
     import tempfile
 
     from .target_level import SR as LOUD_SR
+    from .eq import SR as SPEC_SR
+    from .eq import save_profile as save_spectrum
     from .target_level import save_profile
 
     source = state.run.audio_copies.get((str(path), track))
@@ -345,19 +347,25 @@ def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None 
     # in the same reading, the audio its loudness is measured on (audio/target_level: so the video is not
     # read again for it)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        loud = Path(tmp) / "loud.raw"
-        # in the background (job): how far it is, kept for when the analysis waits for it (90 % reading, 10 %
-        # the loudness)
-        rep = (lambda f: job.__setitem__("fraction", 0.9 * f)) if job is not None else None
+        loud, spec = Path(tmp) / "loud.raw", Path(tmp) / "spec.raw"
+        # in the background (job): how far it is, kept for when the analysis waits for it (85 % reading, 10 %
+        # the loudness, 5 % the spectrum)
+        rep = (lambda f: job.__setitem__("fraction", 0.85 * f)) if job is not None else None
         if copy:  # measured from the start of the video, not of the copy (see extract_audio, time_origin)
-            data = extract_measure_and_loudness(Path(source), 0, sr, speed, LOUD_SR, loud, label, _start_time(path), rep)
+            data = extract_measure_and_loudness(Path(source), 0, sr, speed, LOUD_SR, loud, label, _start_time(path), rep,
+                                                SPEC_SR, spec)  # fmt: skip
         else:
-            data = extract_measure_and_loudness(path, track, sr, speed, LOUD_SR, loud, label, report=rep)
+            data = extract_measure_and_loudness(path, track, sr, speed, LOUD_SR, loud, label, report=rep,
+                                                spec_sr=SPEC_SR, spec_file=spec)  # fmt: skip
         try:
             save_profile(path, track, speed, loud, audio_info(Path(source) if copy else Path(path), 0 if copy else track)[1],
-                         (lambda f: job.__setitem__("fraction", 0.9 + 0.1 * f)) if job is not None else None)  # fmt: skip
+                         (lambda f: job.__setitem__("fraction", 0.85 + 0.1 * f)) if job is not None else None)  # fmt: skip
         except (OSError, ValueError, subprocess.CalledProcessError):
             pass  # (measured later, when it is needed)
+        try:
+            save_spectrum(path, track, speed, spec, (lambda f: job.__setitem__("fraction", 0.95 + 0.05 * f)) if job is not None else None)
+        except (OSError, ValueError):
+            pass
     x = np.frombuffer(data, np.float32)
     _save_audio(path, track, sr, speed, x)
     return x

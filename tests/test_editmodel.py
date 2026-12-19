@@ -161,7 +161,10 @@ def run_py(raw, steps):
             m.undo()
         if st.get("redo"):
             m.redo()
-        out.append(json.loads(m.snapshot()))
+        snap = json.loads(m.snapshot())
+        if not snap.get("gap_eq"):  # (the web editor had no equalization)
+            snap.pop("gap_eq", None)
+        out.append(snap)
     return out
 
 

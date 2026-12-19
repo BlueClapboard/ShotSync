@@ -35,7 +35,7 @@ EXPORTS = [{'d': 'mkv', 'title': 'Synced MKV', 'opts': ['mkv', 'codec_mkv', 'bit
 TABS = [('Input', ['analysis', 'audio_language']),
  ('Picture', ['framing', 'speed', 'ivtc', 'analog', 'no_unverified']),
  ('Audio sync', ['waveform_sync', 'correct_drift', 'splice_max', 'splice_search']),
- ('Audio building', ['silent_gaps', 'target_fade', 'crossfade']),
+ ('Audio building', ['silent_gaps', 'target_eq', 'target_fade', 'crossfade']),
  ('Reports', ['csv', 'snapshots']),
  ('Performance', ['hw_decode', 'gpu_compute', 'priority'])]
 ON_CARDS = ['source', 'target', 'source_track', 'target_track', 'external_subs_only', 'sub', 'target_sub', 'pitch']
@@ -59,6 +59,7 @@ LABELS = {'hw_decode': 'Hardware decoding',
  'splice_max': 'Splice unmatched ranges up to (s)',
  'splice_search': 'Search for silence to splice (s)',
  'silent_gaps': 'Silent unmatched ranges',
+ 'target_eq': 'Equalization of the target audio',
  'target_fade': 'Crossfade with the target audio (ms)',
  'crossfade': 'Crossfade between segments (ms)',
  'mkv': 'File name',
@@ -121,6 +122,7 @@ CHOICE_NAMES = {
     'gpu_compute': {'auto': 'Automatic', 'off': 'Off (processor)'},
     'priority': {'normal': 'Normal', 'low': 'Low (gives way to the other programs)'},
     'pitch': {'keep': 'With pitch correction', 'speed': 'Without pitch correction'},
+    'target_eq': {'auto': 'Automatic (like the source audio)', 'off': 'Off'},
     'project_source_video': VIDEO_MODES,
     'project_target_video': VIDEO_MODES,
     'project_source_container': CONTAINERS,
@@ -584,8 +586,8 @@ class Options:
         return [e["d"] for e in EXPORTS if e["d"] in self.opts and self.V[e["d"]]["on"]]
 
     def tab_options(self, i: int) -> list:
-        if i < len(TABS):
-            return TABS[i][1]
+        if i < len(TABS):  # (those the program has: an older one may not have them all)
+            return [d for d in TABS[i][1] if d in self.opts]
         placed = {d for t in TABS for d in t[1]} | {d for e in EXPORTS for d in e["opts"]} | set(ON_CARDS) | set(HIDDEN)
         return [d for d in self.order if d not in placed and not self.opts[d].get("positional")]
 

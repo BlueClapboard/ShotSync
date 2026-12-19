@@ -407,5 +407,10 @@
  "waiting for the audio of {0}": "esperando al audio de {0}",
  " done ({0:.0f} s)": " hecho ({0:.0f} s)",
  "measuring the loudness of the audio": "midiendo el volumen del audio",
- "continuing the offsets of the segments": "continuando los desfases de los segmentos"
+ "continuing the offsets of the segments": "continuando los desfases de los segmentos",
+ "measuring the spectrum of the audio": "midiendo el espectro del audio",
+ "measuring the spectrum of the source audio": "midiendo el espectro del audio de origen",
+ "measuring the spectrum of the target audio": "midiendo el espectro del audio de destino",
+ "  the spectrum of the audio could not be measured ({0})": "  no se ha podido medir el espectro del audio ({0})",
+ "equalization of the target audio where it covers an unmatched range: auto (it sounds like the source audio around it, default) or off": "ecualización del audio del destino donde cubre un intervalo sin correspondencia: auto (suena como el audio de origen que lo rodea, por defecto) u off (desactivada)"
 }

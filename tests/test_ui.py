@@ -313,3 +313,33 @@ def test_pitch_is_one_choice_for_the_editor_and_the_window(editor, window):
     assert window.opts.V["pitch"] == "speed" and editor.player.keep_pitch is False
     window.changed("pitch", "keep", render=True)
     assert editor.pitch_box.currentData() is True and editor.player.keep_pitch is True
+
+
+def test_learn_and_apply_the_equalization(editor, monkeypatch):
+    """Learn the equalization of a source clip and apply it, by an amount, to the target audio range between
+    the clips: kept in the model (one step to undo), shown in the line under the pictures and played."""
+    from PySide6.QtWidgets import QInputDialog, QMenu
+
+    from shotsync.ui.editmodel import Item
+
+    m = editor.model
+    a, b, _blank = next(g for g in m.d["a1gaps"] if not g[2] and g[0] > 1)
+    gap = Item("gap", track="audio", a=a, b=b)
+    menu, seen = QMenu(editor), []
+    editor._eq_menu(menu, lambda label, key, fn, ok=True: seen.append((label, bool(ok))), [gap], False)
+    assert ("Apply the learnt equalization…", False) in seen  # (nothing learnt yet)
+    editor._eq_learn(Item("clip", m.groups[0]["frags"][0]))
+    assert editor.eq_learnt is not None and len(editor.eq_learnt) == 121
+    monkeypatch.setattr(QInputDialog, "getInt", staticmethod(lambda *a, **k: (80, True)))
+    editor._eq_apply([gap])
+    e = m.gap_eq(gap)
+    assert e and e["amount"] == pytest.approx(0.8) and len(e["curve"]) == 121
+    m.sel, m.msel = gap, []
+    editor._after()
+    assert "80 %" in editor.info.text()
+    editor._edited()
+    wait_for(lambda: not editor.rebuild.isActive(), what="the player to take the edit")
+    assert editor.player_data()["gap_eq"]
+    m.undo()
+    editor._after()
+    assert m.gap_eq(gap) is None and not m.dirty
