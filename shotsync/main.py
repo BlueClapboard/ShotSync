@@ -494,6 +494,7 @@ def run() -> None:
             if ma.get("x_src") is not None and ma.get("x_ref") is not None:
                 cuts_t = [p_.start / reference.fps for p_ in getattr(reference, "shots", []) if p_.start > 0]
                 segs = place_unused_audio(segs, ma["x_src"], ma["x_ref"], ma.get("sr", 8000), reference.fps, cuts_t)
+                segs = refine_offsets(segs)  # (the clips placed there too: every clip with the one measurement)
             segs = splice_joins(segs, args, x_src8, reference.fps)
             if state.run.splices:
                 n_quiet = sum(1 for e in state.run.splices if e["silence"])

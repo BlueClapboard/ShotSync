@@ -77,11 +77,11 @@ def _noise(x_src, x_ref, k: float, key) -> float:
 
 
 def audio_match(d: dict, source: str, reference: str, start: float, end: float, A: float) -> dict:
-    """How well the source audio of a clip matches the reference audio with offset A, measured as the analysis
-    measures (audio.sync.refine_offsets): 6 s windows spread over the clip, ±0.5 s, only the windows above
-    the noise of the film; the reliability-weighted median of their deviations is the correction that best
-    fits the whole clip, and their lowest and highest show whether the clip keeps one offset."""
-    from ..audio.measure import measure_delay
+    """How well the source audio of a clip matches the reference audio with offset A: the one measurement of the
+    analysis (audio.sync.measure_clips), with its noise level, on the audio it measured. The reliability-weighted
+    median of the deviations of its windows is the correction that best fits the whole clip; their lowest and
+    highest show whether the clip keeps one offset."""
+    from ..audio.sync import AUDIO_WINDOW, measure_clips
 
     xs, xt = _measure_audio(source, reference), _measure_audio(reference, reference)
     if xs is None or xt is None:
@@ -92,43 +92,20 @@ def audio_match(d: dict, source: str, reference: str, start: float, end: float, 
     sr = 8000
     speed = float(d.get("audio_speed") or d.get("speed") or 1.0)
     k = speed / sp_src if sp_src else 1.0
-    if end - start < 6.0:
+    if end - start < AUDIO_WINDOW:
         return {"ok": False, "error": "short"}
-    L = 6 * sr
-    noise = _noise(x_src, x_ref, k, (source, reference, round(k, 9)))
-    starts = np.arange(start, end - 6.0 + 1e-6, 2.0)
-    if len(starts) > 40:
-        starts = starts[np.linspace(0, len(starts) - 1, 40).round().astype(int)]
-    found, measured = [], 0
-    for t in starts:
-        p = int(round(t * sr))
-        if p + L > len(x_ref):
-            continue
-        ref = x_ref[p : p + L]
-        seg = _source_window(x_src, p / sr, L, A, k, sr)
-        if seg is None or np.std(ref) < 1e-4 or np.std(seg) < 1e-4:
-            continue
-        measured += 1
-        lag, rel = measure_delay(ref, seg, int(0.5 * sr), sr)
-        if rel > noise:
-            found.append((lag / sr, rel))
-    if len(found) < 2:
-        return {"ok": True, "windows": len(found), "measured": measured, "noise": noise}
-    e = np.array([f[0] for f in found])
-    w = np.array([f[1] for f in found])
-    o = np.argsort(e)
-    c = np.cumsum(w[o])
-    dev = float(e[o][np.searchsorted(c, c[-1] / 2)])
-    return {
-        "ok": True,
-        "windows": len(found),
-        "measured": measured,
-        "noise": noise,
-        "deviation": dev,
-        "reliability": float(np.median(w)),
-        "low": float(np.quantile(e, 0.1)),
-        "high": float(np.quantile(e, 0.9)),
-    }
+    if abs(k - 1) > 1e-9:  # (kept at another speed: as at the analysis speed)
+        idx = np.round(np.arange(int(len(x_src) / k)) * k).astype(np.int64)
+        x_src = x_src[idx[idx < len(x_src)]]
+    noise = d.get("audio_noise")
+    if noise is None:  # (an analysis from before it was kept: estimated)
+        noise = _noise(x_src, x_ref, 1.0, (source, reference, round(k, 9)))
+    r = measure_clips(np.asarray(x_src, np.float32), np.asarray(x_ref, np.float32), sr, [(start, end, A)], float(noise),
+                      parallel=False)[0]  # fmt: skip
+    out = {"ok": True, "windows": r["windows"], "measured": r["measured"], "noise": float(noise)}
+    if "deviation" in r:
+        out.update({k_: r[k_] for k_ in ("deviation", "reliability", "low", "high")})
+    return out
 
 
 class _Frames:

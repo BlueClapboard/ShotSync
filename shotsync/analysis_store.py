@@ -211,6 +211,8 @@ def save_analysis(
         audio_found=list(state.run.audio_found),
         markers=markers,
         **({"ref_markers": ref_markers} if ref_markers else {}),
+        # the noise level of the film's audio: the editor measures the clips with it, as the analysis did
+        **({"audio_noise": float(state.run.measure_audio["noise"])} if state.run.measure_audio.get("noise") else {}),
     )
     try:
         json_path.parent.mkdir(exist_ok=True)

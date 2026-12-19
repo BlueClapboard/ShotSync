@@ -118,9 +118,11 @@ def measure_windows(*args, **kw):
         return _measure_windows(*args, **kw)
 
 
-def _measure_windows(x_src: np.ndarray, x_ref: np.ndarray, jobs, long: int, max_lag: int, sr: int, quiet=False):
+def _measure_windows(x_src: np.ndarray, x_ref: np.ndarray, jobs, long: int, max_lag: int, sr: int, quiet=False,
+                     parallel: bool = True):  # fmt: skip
     """Measures all the windows, spread over the processor cores (the audio is shared in memory, not
-    copied). If that is not possible, one at a time as before. quiet: without a progress bar."""
+    copied). If that is not possible, one at a time as before. quiet: without a progress bar. parallel=False:
+    never in other processes (from the window: the same measurement, in this process)."""
     import time
 
     begin_t = time.time()
@@ -140,7 +142,7 @@ def _measure_windows(x_src: np.ndarray, x_ref: np.ndarray, jobs, long: int, max_
             return out
         except Exception as e:  # noqa: BLE001 - out of card memory, driver...: the processor
             log.info(_t("\n  (graphics card measurement failed: {0}; using the processor)").format(e))
-    cores = (os.cpu_count() or 1) if PARALLEL else 1
+    cores = (os.cpu_count() or 1) if PARALLEL and parallel else 1
     if cores > 1 and total > 200:
         try:
             from concurrent.futures import ProcessPoolExecutor

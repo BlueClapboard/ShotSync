@@ -81,13 +81,51 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
 
 
 
+def measure_clips(x_src: np.ndarray, x_ref: np.ndarray, sr: int, clips, noise: float, parallel: bool = True) -> list:
+    """How far each clip (start, end, A) is from the waveform of the reference audio: the waveform measured
+    (sample-accurate) in windows spread over the clip (AUDIO_WINDOW, every AUDIO_STEP, ±0.5 s), only those above
+    the noise level of the film; the reliability-weighted median of their deviations is the correction that
+    best fits the whole clip (the value that minimises the sum of the deviations: no part ends up badly off in
+    exchange for leaving another perfect). The one measurement of the analysis (refine_offsets) and of the
+    editor (ui/editing.audio_match), so both give the same. Per clip: {measured, windows} and, with two
+    windows or more, {deviation, reliability, low, high, e, w}."""
+    L = int(AUDIO_WINDOW * sr)
+    jobs, owner = [], []
+    for k, (start, end, A) in enumerate(clips):
+        t = start
+        while t + AUDIO_WINDOW <= end:
+            p = int(t * sr)
+            q = p - int(round(A * sr))
+            if q >= 0 and q + L <= len(x_src) and p + L <= len(x_ref):
+                jobs.append((p, [(0, A)]))
+                owner.append(k)
+            t += AUDIO_STEP
+    results = measure_windows(x_src, x_ref, jobs, L, int(0.5 * sr), sr, quiet=True, parallel=parallel) if jobs else []
+    found = [[] for _ in clips]
+    out = [{"measured": 0, "windows": 0} for _ in clips]
+    for k, (_, cands), r in zip(owner, jobs, results):
+        out[k]["measured"] += 1
+        if r is not None and r[2] > noise:
+            lag = int(round((r[1] - cands[0][1]) * sr))  # the delay found, in samples
+            found[k].append((lag / sr, r[2]))
+    for o, f in zip(out, found):
+        o["windows"] = len(f)
+        if len(f) < 2:
+            continue
+        e = np.array([m[0] for m in f])
+        w = np.array([m[1] for m in f])
+        order = np.argsort(e)
+        c = np.cumsum(w[order])
+        o.update(deviation=float(e[order][np.searchsorted(c, c[-1] / 2)]), reliability=float(np.median(w)),
+                 low=float(np.quantile(e, 0.1)), high=float(np.quantile(e, 0.9)), e=e, w=w)  # fmt: skip
+    return out
+
+
 def refine_offsets(segs: list):
     """The offset of each audio clip (one value per range) is refined so that it gives the smallest total
-    offset error across the whole range: the waveform is measured (sample-accurate) in windows spread
-    over the range and the reliability-weighted median of each window's deviation is taken (the value
-    that minimises the sum of the deviations: no part ends up badly off in exchange for leaving another
-    perfect). The windows, the delay range and the minimum reliability are those of the audio sync
-    (AUDIO_WINDOW, ±0.5 s, the noise level of the film), so both measure in the same way."""
+    offset error across the whole range (measure_clips). Measured again after each correction until what is
+    left is under half a sample (at most 3 times): a clip refined here, measured again (also in the editor),
+    gives 0."""
     x_src, x_ref, sr = (
         state.run.measure_audio.get("x_src"),
         state.run.measure_audio.get("x_ref"),
@@ -105,44 +143,29 @@ def refine_offsets(segs: list):
             chunks.append(act)
             act = [g]
     chunks.append(act)
-    L, changed, before, after = int(AUDIO_WINDOW * sr), 0, [], []
-    # every window of every clip, measured at once on all the processor cores (see measure_windows)
-    jobs, owner = [], []
-    for k, tr in enumerate(chunks):
-        A, start, end = tr[0].A, tr[0].start, tr[-1].end
-        t = start
-        while t + AUDIO_WINDOW <= end:
-            p = int(t * sr)
-            q = p - int(round(A * sr))
-            if q >= 0 and q + L <= len(x_src) and p + L <= len(x_ref):
-                jobs.append((p, [(0, A)]))
-                owner.append(k)
-            t += AUDIO_STEP
-    results = measure_windows(x_src, x_ref, jobs, L, int(0.5 * sr), sr, quiet=True) if jobs else []
-    per_chunk = [[] for _ in chunks]
-    for k, (_, cands), r in zip(owner, jobs, results):
-        if r is not None and r[2] > noise:
-            lag = int(round((r[1] - cands[0][1]) * sr))  # the delay found, in samples
-            per_chunk[k].append((lag / sr, r[2]))
-    for tr, measurements in zip(chunks, per_chunk):
-        A = tr[0].A
-        if len(measurements) < 2:
-            continue
-        e = np.array([m[0] for m in measurements])
-        w = np.array([m[1] for m in measurements])
-        o = np.argsort(e)
-        c = np.cumsum(w[o])
-        corr = float(e[o][np.searchsorted(c, c[-1] / 2)])
-        before.append(float(np.average(np.abs(e), weights=w)))
-        after.append(float(np.average(np.abs(e - corr), weights=w)))
-        if abs(corr) >= 0.5 / sr:
-            for g in tr:
-                g.A = A + corr
-            changed += 1
+    changed, before, after = set(), {}, {}
+    todo = list(range(len(chunks)))
+    for _round in range(3):
+        res = measure_clips(x_src, x_ref, sr, [(chunks[k][0].start, chunks[k][-1].end, chunks[k][0].A) for k in todo], noise)
+        again = []
+        for k, r in zip(todo, res):
+            if "deviation" not in r:
+                continue
+            e, w, corr = r["e"], r["w"], r["deviation"]
+            before.setdefault(k, float(np.average(np.abs(e), weights=w)))
+            after[k] = float(np.average(np.abs(e - corr), weights=w))
+            if abs(corr) >= 0.5 / sr:
+                for g in chunks[k]:
+                    g.A = g.A + corr
+                changed.add(k)
+                again.append(k)
+        todo = again
+        if not todo:
+            break
     if before:
         log.info(
             _t("  audio offset refined in {0} of {1} clips: mean offset {2:.1f} ms -> {3:.1f} ms").format(
-                changed, len(chunks), np.mean(before) * 1000, np.mean(after) * 1000
+                len(changed), len(chunks), np.mean(list(before.values())) * 1000, np.mean(list(after.values())) * 1000
             )
         )
     return segs

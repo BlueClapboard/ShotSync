@@ -137,6 +137,23 @@ def run_checks(synthetic: Path) -> list:
           audio_at(P["P8"][0] + 1)["measured"] == "waveform")  # fmt: skip
     offsets = sorted({round(g["A"], 3) for _, _, g in audio})
     check(11, "offset changes between matches", len(offsets) >= 3, f"offsets {offsets}")
+    # the editor measures a clip as the analysis does (audio.sync.measure_clips): an untouched clip has nothing to
+    # fit to the waveform (Fit to the waveform is offered from 0.5 ms)
+    from shotsync.ui.editing import audio_match
+
+    groups = []
+    for a, b, g in sorted(audio, key=lambda x: x[0]):
+        if groups and abs(groups[-1][1] - a) < 1e-6 and abs(groups[-1][2] - g["A"]) < 1e-9:
+            groups[-1][1] = b
+        else:
+            groups.append([a, b, g["A"]])
+    devs = []
+    for a, b, A in groups:
+        r = audio_match(d, str(synthetic / "source.mkv"), str(synthetic / "reference.mkv"), a, b, A)
+        if r.get("deviation") is not None:
+            devs.append(r["deviation"] * 1000)
+    check(34, "the editor's waveform check finds nothing to fit in the clips of the analysis",
+          devs and all(abs(v) < 0.5 for v in devs), f"deviations (ms) {[round(v, 2) for v in devs]}")
     a_y = audio_at(P["P10"][0] + 1)["A"]
     check(13, "the previous offset stops applying (extra shot Y) and the new one is validated",
           near(a_y, audio_at(P["P9"][0] + 1)["A"] - 70 / fps, 0.02), f"{a_y * 1000:+.1f} ms")  # fmt: skip
