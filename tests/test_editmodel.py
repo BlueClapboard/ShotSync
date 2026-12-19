@@ -250,3 +250,26 @@ def test_the_level_of_a_target_range_follows_it():
     a2, b2 = next((x, y) for x, y, k in m.d["a1gaps"] if not k and x <= a + 1e-6 < y)
     assert b2 < (a + b) / 2  # (its old middle is now under the clip)
     assert m.gap_gain(Item("gap", track="audio", a=a2, b=b2)) == 4
+
+
+def test_crossfades_centred_and_moved():
+    """A crossfade is centred on its cut (as the export and the player make it), and dragged inside it moves,
+    always over its cut and within half of each piece next to it."""
+    from shotsync.audio.crossfade import split
+    from shotsync.ui.editmodel import Item
+
+    assert split(0.08, 0, 10, 10) == (0.04, 0.04)
+    assert split(0.08, 0.04, 10, 10) == (0.0, 0.08)  # (moved all after the cut, at most)
+    assert split(0.08, 0, 0.02, 10) == (0.01, 0.04)  # (never more than half of a short piece)
+    m = EditModel(analysis(), FPS, DURATION)
+    xf = next(x for x in m.d["xfades"] if x["kind"] == "x")
+    assert abs((xf["t0"] + xf["t1"]) / 2 - xf["cut"]) < 1e-9
+    sel = Item("xfade", i=xf["i"], key=xf["key"])
+    ms = xf["ms"]
+    m.xfade_place(sel, xf["t0"] + ms / 4000, xf["t1"] + ms / 4000)  # (a quarter of its length later)
+    m.derive()
+    xf2 = m.xfade_of(sel)
+    assert abs(xf2["ms"] - ms) < 1.5 and abs((xf2["t0"] + xf2["t1"]) / 2 - xf2["cut"] - ms / 4000) < 0.0015
+    m.xfade_place(sel, xf2["cut"] + 1, xf2["cut"] + 2)  # (never off its cut)
+    m.derive()
+    assert m.xfade_of(sel)["t0"] <= m.xfade_of(sel)["cut"] + 1e-9

@@ -26,9 +26,12 @@ class TimelineMouse:
         row = self.row_at(y)
         tracks = x >= LABEL and row is not None
         fh = self.fade_handle_at(x, y) if tracks and self.tool == "select" and row == "source" and not self.locked("source") else None
-        if tracks and self.tool in ("select", "ripple") and not fh:
+        wide = self._wide_xfade(x, y) if tracks and self.tool == "select" and not fh else None
+        if tracks and self.tool in ("select", "ripple") and not fh and not wide:
             e = self.edge_at(x, y)
             self.edge = e if e and not self.locked(e["row"]) else None
+        elif wide:
+            self.edge = None
         if tracks and self.tool == "track" and not self.locked(row):
             self.track_sel = (row, self.m.items_from(row, self.t(x)))
         if tracks and self.tool == "cut":
@@ -43,6 +46,8 @@ class TimelineMouse:
         hd = self.header_at(x, y)
         if hd:
             cur = Qt.PointingHandCursor
+        elif self.xf_hover and self._xfade_part(self.xf_hover, x) == "move":
+            cur = Qt.SizeAllCursor  # (inside a crossfade: it moves)
         elif fh or self.edge or self.xf_hover:
             cur = Qt.SizeHorCursor
         elif self.tool == "hand":
@@ -82,14 +87,19 @@ class TimelineMouse:
             fh = self.fade_handle_at(x, y)
             if fh:
                 return {**common, "kind": "fade", "i": fh[0], "side": fh[1]}
-        if self.tool in ("select", "ripple"):
+        if self.tool in ("select", "ripple") and not (self.tool == "select" and self._wide_xfade(x, y)):
             e = self.edge_at(x, y)
             if e:
                 return {**common, "kind": "edge", "i": e["i"], "side": e["side"], "t0": e["t"], "ripple": self.tool == "ripple"}
         it = self.item_at(x, y)
         if it and it.kind == "xfade" and self.tool == "select":
             b = self.m.xfade_of(it)
-            return {**common, "kind": "xfade", "i": it.i, "key": it.key, "t0": b["t0"], "max": b["max"]} if b else None
+            if not b:
+                return None
+            # its edges change its length (the other edge stays); inside it, it moves (always over its cut)
+            part = self._xfade_part(b, x)
+            return {**common, "kind": "xfade", "i": it.i, "key": it.key, "t0": b["t0"], "t1": b["t1"], "part": part,
+                    "tx": t}  # fmt: skip
         if not it or it.kind not in ("segment", "clip"):
             return None
         i = self.m.model["segments"].index(it.obj) if it.kind == "segment" else self.m.group_index(it.obj)
@@ -145,15 +155,35 @@ class TimelineMouse:
             d["label"] = f"{name} · {T('usual')}" if ms is None else f"{name} {ms} ms"
 
         def xfade():
-            fr = m.xfade_frag(d["i"], d["key"])
-            ms = max(0, min(d["max"], round((self.t(x) - d["t0"]) * 1000)))
-            if fr is not None:
-                fr[d["key"]] = ms
             m.sel = Item("xfade", i=d["i"], key=d["key"])
-            d["label"] = f"{T('Crossfade')} {ms} ms"
+            t0, t1, dt = d["t0"], d["t1"], self.t(x) - d["tx"]
+            if d["part"] == "left":
+                t0 = min(t1, t0 + dt)
+            elif d["part"] == "right":
+                t1 = max(t0, t1 + dt)
+            else:
+                t0, t1 = t0 + dt, t1 + dt
+            r = m.xfade_place(m.sel, t0, t1)
+            if r:
+                ms, shift = r
+                where = T("centred") if not shift else T("{0} ms after the cut", f"{shift:+d}")
+                d["label"] = f"{T('Crossfade')} {ms} ms · {where}"
 
         m.drag(d["base"], {"move": move, "edge": edge, "slip": slip, "fade": fade, "xfade": xfade}[d["kind"]])
         self.update()
+
+    def _wide_xfade(self, x: float, y: float):
+        """A crossfade under the mouse wide enough on screen to be moved or resized (it goes before the edge of
+        the clips at its cut, which lies inside it)."""
+        b = self.xfade_at(x, y)
+        return b if b and self.x(b["t1"]) - self.x(b["t0"]) >= 12 else None
+
+    def _xfade_part(self, b: dict, x: float) -> str:
+        """Which part of a crossfade is at x: its left or right edge (its length) or inside it (it moves)."""
+        x0, x1 = self.x(b["t0"]), self.x(b["t1"])
+        if x1 - x0 < 12:
+            return "right"  # (too narrow to tell: dragged, it grows, as before)
+        return "left" if x - x0 <= 4 else "right" if x1 - x <= 4 else "move"
 
     def _delta_text(self, row: str, dt: float, what: str = "") -> str:
         sign = "+" if dt > 0 else "−" if dt < 0 else "±"

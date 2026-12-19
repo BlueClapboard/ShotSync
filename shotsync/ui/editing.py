@@ -211,7 +211,8 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
             c["cut"] = True
         if g.get("gain_db"):  # level set in the editor (dB)
             c["gain_db"] = float(g["gain_db"])
-        for k in ("fade_in", "fade_out", "xfade_in", "xfade_out"):  # fades and crossfades set in the editor (ms)
+        for k in ("fade_in", "fade_out", "xfade_in", "xfade_out", "xfade_in_shift", "xfade_out_shift"):  # fades and
+            # crossfades set in the editor (ms): their lengths and where they were moved to
             if g.get(k) is not None:
                 c[k] = float(g[k])
         for k in ("start", "end", "A"):  # numbers as they came (so an untouched clip stays exactly the same)

@@ -80,31 +80,32 @@ def _escape(path: str) -> str:
 
 def _blocks(d: dict, total: float) -> list:
     """The plan of the synced audio over the whole target, like the export: [start, end, A, gain dB, fade in,
-    fade out, crossfade in, crossfade out, silent] with A the offset of the source audio (None: no source
+    fade out, crossfade in, crossfade out, silent, crossfade in moved, crossfade out moved] with A the offset of the source audio (None: no source
     audio), the level set in the editor (for a target audio range, the correction over the automatic level),
     the fades set in the editor (ms, None: none), the length of the automatic crossfades changed in the editor
     (ms, None: the usual one) and whether the range was left silent in the editor (no target audio)."""
     clips = [(g["start"], g["end"], g["A"], float(g.get("gain_db") or 0.0), g.get("fade_in"), g.get("fade_out"),
-              bool(g.get("cut")), g.get("xfade_in"), g.get("xfade_out")) for g in d.get("audio", [])]  # fmt: skip
+              bool(g.get("cut")), g.get("xfade_in"), g.get("xfade_out"), g.get("xfade_in_shift"), g.get("xfade_out_shift"))
+             for g in d.get("audio", [])]  # fmt: skip
     if not clips:  # an analysis without audio: the picture offset of each segment
-        clips = [(s["target_start"], s["target_end"], s["offset_seconds"], 0.0, None, None, False, None, None)
+        clips = [(s["target_start"], s["target_end"], s["offset_seconds"], 0.0, None, None, False, None, None, None, None)
                  for s in d.get("segments", [])]  # fmt: skip
     out, pos = [], 0.0
-    for a, b, A, g, fi, fo, cut, xi, xo in sorted(clips, key=lambda c: c[0]):
+    for a, b, A, g, fi, fo, cut, xi, xo, xis, xos in sorted(clips, key=lambda c: c[0]):
         a, b = max(a, pos), min(b, total)
         if b <= a:
             continue
         if a > pos + 1e-6:
-            out.append([pos, a, None, 0.0, None, None, None, None, False])
+            out.append([pos, a, None, 0.0, None, None, None, None, False, None, None])
         last = out[-1] if out else None
         if (last and last[2] is not None and abs(last[2] - A) < 1e-6 and abs(last[1] - a) < 1e-6 and last[3] == g
-                and not cut and last[5] is None and fi is None and xi is None):  # fmt: skip
-            last[1], last[5], last[7] = b, fo, xo
+                and not cut and last[5] is None and fi is None and xi is None and xis is None):  # fmt: skip
+            last[1], last[5], last[7], last[10] = b, fo, xo, xos
         else:
-            out.append([a, b, A, g, fi, fo, xi, xo, False])
+            out.append([a, b, A, g, fi, fo, xi, xo, False, xis, xos])
         pos = b
     if total > pos + 1e-6:
-        out.append([pos, total, None, 0.0, None, None, None, None, False])
+        out.append([pos, total, None, 0.0, None, None, None, None, False, None, None])
     # the ranges left silent in the editor: inside the ranges without source audio
     silent = sorted((float(a), float(b)) for a, b in d.get("blank_ranges", []))
     if silent:
@@ -119,11 +120,11 @@ def _blocks(d: dict, total: float) -> list:
                 if s1 - s0 <= 1e-6:
                     continue
                 if s0 - p > 1e-6:
-                    split.append([p, s0, None, 0.0, None, None, None, None, False])
-                split.append([s0, s1, None, 0.0, None, None, None, None, True])
+                    split.append([p, s0, None, 0.0, None, None, None, None, False, None, None])
+                split.append([s0, s1, None, 0.0, None, None, None, None, True, None, None])
                 p = s1
             if x[1] - p > 1e-6:
-                split.append([p, x[1], None, 0.0, None, None, None, None, False])
+                split.append([p, x[1], None, 0.0, None, None, None, None, False, None, None])
         out = split
     levels = d.get("target_levels") or []  # (the editor: the whole level of a range, as the export's)
     base = 20 * math.log10(max(float(d.get("target_gain") or 1.0), 1e-6))
@@ -159,7 +160,19 @@ def _crossfades(blocks: list) -> tuple:
             out.append(float(L[7]) / 1000)
         else:
             out.append(TARGET_FADE if L[2] is None or R[2] is None else CROSSFADE)
-    return out + [0.0], env
+    out.append(0.0)
+    # each one centred on its cut, or where it was moved to in the editor (as the export, audio/crossfade)
+    from ..audio.crossfade import split
+
+    pre = [0.0] * len(blocks)
+    for i in range(len(blocks) - 1):
+        if out[i] <= 0:
+            continue
+        L, R = blocks[i], blocks[i + 1]
+        sh = R[9] if R[2] is not None else (L[10] if L[2] is not None else None)
+        b0, b1 = split(out[i], float(sh or 0) / 1000, L[1] - L[0], R[1] - R[0])
+        pre[i], out[i] = b0, b0 + b1
+    return out, env, pre
 
 
 CLIP_CEILING = 10 ** (-1.0 / 20)  # the loudest a sample may get when a level is raised (like the export)
@@ -211,7 +224,7 @@ def raised_peaks(d: dict, source: str, target: str) -> dict:
     with editcache.HEAVY:  # (the editor's one-off jobs, one at a time)
         for a, b, A, g_db, *_rest in _blocks(d, total):
             vol = 10 ** (g_db / 20)
-            if _rest[-1]:  # silent
+            if _rest[4]:  # silent
                 continue
             if A is None and track_t >= 0 and gain * vol > 1.0:
                 job = (target, info_t["audio"][track_t][0], a, b - a)
@@ -342,9 +355,11 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
 
     blocks = _blocks(d, total)
     keys = [(x[0], x[1]) for x in blocks]  # (the peaks are kept by the ranges before the crossfades move them)
-    fades, env = _crossfades(blocks)
+    fades, env, pre = _crossfades(blocks)
     for k, (a, b, A, g_db, *_rest) in enumerate(blocks):
         fin, fout = env[k]
+        # from where its crossfade with the one before begins to where its crossfade with the next one begins
+        a, b = a - (pre[k - 1] if k > 0 else 0.0), b - pre[k]
         vol = 10 ** (g_db / 20)
         peak = (peaks or {}).get(keys[k])  # a range raised over its original level: not above -1 dBFS
         ext = fades[k]  # the crossfade with the next block: this one goes on under it
@@ -360,7 +375,7 @@ def build_graph(d: dict, source: str, target: str, t: float, keep_pitch: bool, s
             end = a
             break
         if A is None:
-            if silent_gaps or not info_t["audio"] or mute[0] or _rest[-1]:
+            if silent_gaps or not info_t["audio"] or mute[0] or _rest[4]:
                 silence(a, b, ext, xf)
             else:
                 idx_t = info_t["audio"][max(track_t, 0)][0]

@@ -631,6 +631,22 @@ def build_audio(
                 fades[i] = 0
                 env[i][1] = env[i][1] or anti
                 env[i + 1][0] = env[i + 1][0] or anti
+        # each crossfade centred on its cut, or where it was moved to in the editor (audio/crossfade): `pre`
+        # samples before the cut and `post` after it
+        from .crossfade import split
+
+        pre, post = [0] * len(blocks), [0] * len(blocks)
+        for i in range(len(blocks) - 1):
+            if not fades[i]:
+                continue
+            nxt, cur = clip_of[i + 1], clip_of[i]
+            sh = getattr(nxt, "xfade_in_shift", None) if nxt is not None else None
+            if sh is None and cur is not None and nxt is None:
+                sh = getattr(cur, "xfade_out_shift", None)
+            b0, b1 = split(fades[i] / sr, float(sh or 0) / 1000, (blocks[i][1] - blocks[i][0]) / sr,
+                           (blocks[i + 1][1] - blocks[i + 1][0]) / sr)  # fmt: skip
+            pre[i], post[i] = int(round(b0 * sr)), int(round(b1 * sr))
+            fades[i] = pre[i] + post[i]
         CHUNK = sr * 30
         slope = None
         import time
@@ -640,11 +656,13 @@ def build_audio(
             progress_bar(_t("writing the final audio"), start, total, scale_start)
             fade_in = fades[i - 1] if i > 0 else 0
             fade_out = fades[i]
-            # the block is read with fade_in samples before (for the fade-in) and fade_out after (for the
-            # fade-out of the next one)
-            for t0 in range(start, end, CHUNK):
-                t1 = min(end, t0 + CHUNK)
-                extra = fade_out if t1 == end else 0
+            # the block is written from `pre` samples before its start (where its crossfade with the one before
+            # begins) to `pre` samples before its end, and read fade_out samples further (it goes on under the
+            # crossfade with the next one, which mixes them in)
+            s_eff, e_eff = start - (pre[i - 1] if i > 0 else 0), end - pre[i]
+            for t0 in range(s_eff, e_eff, CHUNK):
+                t1 = min(e_eff, t0 + CHUNK)
+                extra = fade_out if t1 == e_eff else 0
                 if blank[i]:
                     data = np.zeros((t1 + extra - t0, channels), np.float64)
                 elif A is None:
@@ -663,14 +681,14 @@ def build_audio(
                         m = (left <= n_out) & (left > 0)
                         data[m] *= np.sin(left[m] / n_out * np.pi / 2)[:, None]
                         data[left <= 0] = 0.0
-                if slope is not None and t0 == start and fade_in:
+                if slope is not None and t0 == s_eff and fade_in:
                     n = min(fade_in, len(data), len(slope))
                     # constant power (as Premiere): the one that goes out by the cosine, the one that comes in by the
                     # sine (the sum keeps its loudness when the two are different sounds)
                     ang = np.linspace(0, np.pi / 2, n)[:, None]
                     data[:n] = slope[:n] * np.cos(ang) + data[:n] * np.sin(ang)
                 enc.stdin.write(np.clip(data[: t1 - t0], -(2**31), 2**31 - 1).astype(np.int32).tobytes())
-                if t1 == end:
+                if t1 == e_eff:
                     slope = data[t1 - t0 :]
         enc.stdin.close()
         enc.wait()

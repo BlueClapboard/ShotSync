@@ -333,7 +333,8 @@ def analysis_model(path: str, target: str, source: str = "", source_track=0, tar
             ],  # fmt: skip
             "audio": [
                 {k: g[k] for k in ("start", "end", "A", "measured", "method", "confidence", "visual", "edited", "cut",
-                                   "gain_db", "fade_in", "fade_out", "xfade_in", "xfade_out") if k in g}  # fmt: skip
+                                   "gain_db", "fade_in", "fade_out", "xfade_in", "xfade_out", "xfade_in_shift",
+                                   "xfade_out_shift") if k in g}  # fmt: skip
                 for g in d["audio"]
             ],
             "edited": d.get("edited"),

@@ -241,20 +241,31 @@ class EditModel:
         return out
 
     def _xfades(self) -> list:
+        """The fades and crossfades of A1 as the export makes them: a crossfade centred on its cut, or where it was
+        moved to (audio/crossfade), never more than half of each piece next to it."""
+        from ..audio.crossfade import split
+
         d, out, f = self.d, [], 1e-3
 
-        def room(t):
+        def gap_after(t):
             p = next((g for g in d["a1gaps"] if abs(g[0] - t) < f), None)
             return p[1] - p[0] if p else 0
 
-        def xf(t, auto, i, key, length):
+        def gap_before(t):
+            p = next((g for g in d["a1gaps"] if abs(g[1] - t) < f), None)
+            return p[1] - p[0] if p else 0
+
+        def xf(t, auto, i, key, left, right):
             frags = self.groups[i]["frags"]
             fr = frags[0] if key == "xfade_in" else frags[-1]
             user = fr.get(key) is not None
             ms = float(fr[key]) if user else auto
-            mx = max(0, min(2000, math.floor(length * 1000)))
-            return {"t0": t, "t1": t + min(ms, mx) / 1000, "kind": "x", "i": i, "key": key, "auto": auto,
-                    "ms": min(ms, mx), "user": user, "max": mx}  # fmt: skip
+            shift = float(fr.get(key + "_shift") or 0)
+            mx = max(0, min(2000, math.floor((left + right) / 2 * 1000)))
+            pre, post = split(min(ms, mx) / 1000, shift / 1000, left, right)
+            return {"t0": t - pre, "t1": t + post, "cut": t, "kind": "x", "i": i, "key": key, "auto": auto,
+                    "ms": round((pre + post) * 1000, 3), "user": user or bool(shift), "max": mx, "shift": shift,
+                    "left": left, "right": right}  # fmt: skip
 
         A_ = d["audio"]
         for i, (a, b, _m, A) in enumerate(A_):
@@ -268,12 +279,30 @@ class EditModel:
             if prev and abs(prev[1] - a) < f:
                 same = abs(prev[3] - A) < 1e-6 and d["audio_gain"][i - 1] == d["audio_gain"][i]
                 if not same and not d["audio_fades"][i - 1][1] and not fi:
-                    out.append(xf(a, CROSSFADE_MS, i, "xfade_in", b - a))
+                    out.append(xf(a, CROSSFADE_MS, i, "xfade_in", prev[1] - prev[0], b - a))
             elif a > 0.02 and not fi:
-                out.append(xf(a, TARGET_FADE_MS, i, "xfade_in", b - a))
+                out.append(xf(a, TARGET_FADE_MS, i, "xfade_in", gap_before(a), b - a))
             if not (nxt and abs(nxt[0] - b) < f) and self.duration - b > 0.02 and not fo:
-                out.append(xf(b, TARGET_FADE_MS, i, "xfade_out", room(b)))
+                out.append(xf(b, TARGET_FADE_MS, i, "xfade_out", b - a, gap_after(b)))
         return out
+
+    def xfade_place(self, sel, t0: float, t1: float):
+        """A crossfade dragged in the editor to [t0, t1]: its length and where its middle is, always containing
+        its cut and within half of each piece next to it. Returns (ms, shift ms) or None."""
+        b, fr = self.xfade_of(sel), self.xfade_frag(sel.i, sel.key) if sel else None
+        if not b or fr is None:
+            return None
+        cut = b["cut"]
+        t0 = max(cut - b["left"] / 2, min(cut, t0))
+        t1 = min(cut + b["right"] / 2, max(cut, t1))
+        ms = jround(min(b["max"], (t1 - t0) * 1000))
+        shift = jround(((t0 + t1) / 2 - cut) * 1000) if ms else 0
+        fr[sel.key] = ms
+        if shift:
+            fr[sel.key + "_shift"] = shift
+        else:
+            fr.pop(sel.key + "_shift", None)
+        return ms, shift
 
     # --- items -------------------------------------------------------------------------------------------
 
@@ -424,7 +453,9 @@ class EditModel:
                 g["end"] = t
                 g["edited"] = True
                 right.pop("xfade_in", None)
+                right.pop("xfade_in_shift", None)
                 g.pop("xfade_out", None)
+                g.pop("xfade_out_shift", None)
                 self._split_marks(g, right, "source")
                 M["audio"].append(right)
         return None
@@ -480,6 +511,7 @@ class EditModel:
             fr = self.xfade_frag(s.i, s.key)
             if fr is not None:
                 fr[s.key] = 0
+                fr.pop(s.key + "_shift", None)
             return None
         r = self.sel_range()
         track = "picture" if s.kind == "segment" else "audio"
@@ -548,6 +580,7 @@ class EditModel:
             def run():
                 if name == "xfauto":
                     fr.pop(s.key, None)
+                    fr.pop(s.key + "_shift", None)
                 else:
                     fr[s.key] = max(0, min(b["max"], jround(args[0])))
 
