@@ -664,5 +664,8 @@
  "This analysis has only one sync (made without waveform sync, or before both were kept): analyse it again to choose.": "Este análisis tiene una sola sincronía (hecho sin sincronía por forma de onda, o de antes de guardar las dos): vuelve a analizar para poder elegir.",
  "Original sync": "Sincronía original",
  "Waveform sync": "Sincronía por forma de onda",
- "empty = <reference>.synced.a<track>.mkv": "vacío = <referencia>.synced.a<pista>.mkv"
+ "empty = <reference>.synced.a<track>.mkv": "vacío = <referencia>.synced.a<pista>.mkv",
+ "Audio effects (levels, fades and crossfades)": "Efectos de audio (niveles, fundidos y fundidos cruzados)",
+ "with the audio effects": "con los efectos de audio",
+ "With the audio effects: levels, fades and crossfades (not the equalization)": "Con los efectos de audio: niveles, fundidos y fundidos cruzados (no la ecualización)"
 }

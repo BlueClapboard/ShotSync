@@ -629,11 +629,6 @@ def build_audio(
                 return eq.apply(shifted, t0, t1, curves[i], sr) * settings.get(i, 1.0)
             return shifted(t0, t1) * settings.get(i, 1.0)
 
-        # writing with crossfades
-        if out is None:
-            x = ref_audio = None  # release the memory-mapped files before the folder is deleted
-            return _unmatched_report(report_rows, mix, args)
-
         # no clipping: a range whose level would take its loudest sample over -1 dBFS (the reference audio
         # raised to match the source, or a level set in the editor) gets its level lowered just enough, the
         # whole range at once (its sound is not changed, only its level); it is never lowered below its
@@ -666,14 +661,6 @@ def build_audio(
                 log.info(_t("    {0} -> {1}  {2:+.1f} dB -> {3:+.1f} dB").format(timecode(a), timecode(b), g0, g1))
             if len(lowered) > 30:
                 log.info(_t("    ... and {0} more").format(len(lowered) - 30))
-        enc = subprocess.Popen(
-            ["ffmpeg", "-v", "error", "-y", "-f", "s32le", "-ar", str(sr), "-ac", str(channels), "-i", "-"]
-            + (["-channel_layout", layout] if layout else [])
-            + (["-af", DITHER_16] if state.run.bits == 16 else [])
-            + output_codec_args(out)
-            + [str(out)],
-            stdin=subprocess.PIPE,
-        )
         f_short = int(args.crossfade / 1000 * sr)
         f_ref = int(args.reference_fade / 1000 * sr)
         fades = [
@@ -735,6 +722,31 @@ def build_audio(
                            (blocks[i + 1][1] - blocks[i + 1][0]) / sr)  # fmt: skip
             pre[i], post[i] = int(round(b0 * sr)), int(round(b1 * sr))
             fades[i] = pre[i] + post[i]
+        # how the audio is put together, for the project with its effects (--project-effects): each range with its
+        # level, its fades and the crossfade at each cut, in seconds
+        state.run.mix_plan = dict(
+            blocks=[dict(start=start / sr, end=end / sr, A=A, blank=bool(blank[i]), D=offs[i] / sr,
+                         gain_db=None if blank[i] else float(20 * np.log10(max(gains[i] if A is not None else
+                                                                                settings.get(i, 1.0), 1e-9))),
+                         fade_in=env[i][0] / sr, fade_out=env[i][1] / sr, fade_in_curve=env_curve[i][0],
+                         fade_out_curve=env_curve[i][1])
+                    for i, (start, end, A) in enumerate(blocks)],
+            cuts=[dict(t=blocks[i][1] / sr, pre=pre[i] / sr, post=post[i] / sr, curve=xcurve[i])
+                  for i in range(len(blocks) - 1)],
+            silent_gaps=not cover_gaps,
+        )  # fmt: skip
+        # writing with crossfades (out None: only the plan and the levels, nothing is written)
+        if out is None:
+            x = ref_audio = None  # release the memory-mapped files before the folder is deleted
+            return _unmatched_report(report_rows, mix, args)
+        enc = subprocess.Popen(
+            ["ffmpeg", "-v", "error", "-y", "-f", "s32le", "-ar", str(sr), "-ac", str(channels), "-i", "-"]
+            + (["-channel_layout", layout] if layout else [])
+            + (["-af", DITHER_16] if state.run.bits == 16 else [])
+            + output_codec_args(out)
+            + [str(out)],
+            stdin=subprocess.PIPE,
+        )
         CHUNK = sr * 30
         slope = None
         import time

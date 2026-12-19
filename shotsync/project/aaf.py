@@ -44,7 +44,8 @@ def _ffprobe_metadata(medium: dict) -> dict:
 def write_aaf(path: Path, m: dict) -> Path:
     """AAF project (Avid Media Composer, Pro Tools, Premiere Pro, DaVinci Resolve) with linked media (not
     embedded). Tracks: V1 the reference, V2 the source; the audio, one mono track per channel: the full
-    reference, the source by segments (sample-accurate) and the reference in the gaps (at its original level: no effects). Markers
+    reference, the source by segments (sample-accurate) and the reference in the gaps (at its original level, or with
+    its level, fades and crossfades with --project-effects). Markers
     on V1. Requires the pyaaf2 library."""
     try:
         try:
@@ -107,10 +108,10 @@ def _write_aaf(aaf2, AUID, path: Path, m, fps: float, hz, total, video_rate, sam
                 r = f.create.Filler(kind, n)
                 seq.components.append(r)
 
-        # optional: level (Mono Audio Gain, Amplitude parameter)
+        # optional: level (Mono Audio Gain, Amplitude parameter), only with the effects of the project
         gain_def = None
-        g_db = m["gap_gain"]
-        if m["reference_gap_clips"] and g_db is not None and abs(g_db) > 0.05:
+        clips_fx = [c.get("fx") for c in m["source_audio_clips"] + m["reference_gap_clips"]]
+        if any(fx and abs(fx["gain_db"]) > 0.05 for fx in clips_fx):
             try:
                 p_amp = f.create.ParameterDef(
                     AUID("e4962321-2267-11d3-8a4c-0050040ef7d2"),
@@ -127,9 +128,19 @@ def _write_aaf(aaf2, AUID, path: Path, m, fps: float, hz, total, video_rate, sam
                 op["IsTimeWarp"].value = False
                 op["NumberInputs"].value = 1
                 op["ParametersDefined"].append(p_amp)
-                gain_def = (op, p_amp, 10 ** (g_db / 20))
+                gain_def = (op, p_amp)
             except Exception:
                 gain_def = None
+        dissolve = None  # the crossfades between two clips of a track (Mono Audio Dissolve)
+        if any(fx and fx.get("x_in") for fx in clips_fx):
+            try:
+                dissolve = f.create.OperationDef(AUID("0c3bea41-fc05-11d2-8a29-0050040ef7d2"), "Mono Audio Dissolve", "dissolve")
+                dissolve.media_kind = "Sound"
+                f.dictionary.register_def(dissolve)
+                dissolve["IsTimeWarp"].value = False
+                dissolve["NumberInputs"].value = 2
+            except Exception:
+                dissolve = None
 
         # V1: the whole reference, with the markers
         s1 = new_track("Picture", video_rate)
@@ -149,21 +160,55 @@ def _write_aaf(aaf2, AUID, path: Path, m, fps: float, hz, total, video_rate, sam
             pos = c["n1"]
         filler(s2.segment, "Picture", total - pos)
 
-        def audio_tracks(mob, clips, with_gain=False) -> None:
+        def placed(clips):
+            """Each clip in samples (sample-accurate): (start, end, in point, effects), extended under the other track
+            and, for a crossfade with the previous clip of the track, both under the transition (a Transition of the
+            sequence overlaps the end of the one before and the start of the next one)."""
+            out = []
+            for c in sorted(clips, key=lambda c: c["n0"]):
+                fx = c.get("fx") or {}
+                a, b = sample(c["n0"]), sample(c["n1"])
+                src = max(int(round(c["t_in"] * hz)), 0)
+                e_in = min(int(round(fx.get("ext_in", 0) * hz)), src, a - (out[-1][1] if out else 0))
+                e_in = max(e_in, 0)
+                e_out = int(round(fx.get("ext_out", 0) * hz))
+                x = fx.get("x_in") if dissolve else None
+                if x and out and abs(out[-1][1] - a) <= 1:
+                    pre, post = int(round(x[0] * hz)), int(round(x[1] * hz))
+                    pre = min(pre, src)
+                    if pre + post > 0:
+                        out[-1][1] += post
+                        out.append([a - pre, b + e_out, src - pre, fx, (pre, post)])
+                        continue
+                out.append([a - e_in, b + e_out, src - e_in, fx, None])
+            return out
+
+        def audio_tracks(mob, clips) -> None:
             for channel in sound_slots(mob):
                 s = new_track("Sound", f"{hz}/1")
                 pos = 0
-                for c in sorted(clips, key=lambda c: c["n0"]):
-                    a, b = sample(c["n0"]), sample(c["n1"])
-                    filler(s.segment, "Sound", a - pos)
-                    clip = mob.create_source_clip(
-                        slot_id=channel, start=max(int(round(c["t_in"] * hz)), 0), length=b - a
-                    )
-                    if with_gain and gain_def:
+                for a, b, src, fx, x in placed(clips):
+                    if x:  # (the crossfade with the one before: a transition over the cut)
+                        tr = f.create.Transition("Sound", x[0] + x[1])
+                        tr["CutPoint"].value = x[0]
+                        og = f.create.OperationGroup(dissolve, x[0] + x[1])
+                        og.media_kind = "Sound"
+                        tr["OperationGroup"].value = og
+                        s.segment.components.append(tr)
+                        pos -= x[0] + x[1]
+                    else:
+                        filler(s.segment, "Sound", a - pos)
+                    clip = mob.create_source_clip(slot_id=channel, start=src, length=b - a)
+                    for key, prop in (("fade_in", "FadeIn"), ("fade_out", "FadeOut")):  # (its fades)
+                        n = min(int(round((fx or {}).get(key, 0) * hz)), b - a)
+                        if n > 0:
+                            clip[prop + "Length"].value = n
+                            clip[prop + "Type"].value = "FadeLinearAmp" if fx[key + "_curve"] == "gain" else "FadeLinearPower"
+                    if fx and gain_def and abs(fx["gain_db"]) > 0.05:  # (its level)
                         og = f.create.OperationGroup(gain_def[0], b - a)
                         og.media_kind = "Sound"
                         og.segments.append(clip)
-                        og.parameters.append(f.create.ConstantValue(gain_def[1], gain_def[2]))
+                        og.parameters.append(f.create.ConstantValue(gain_def[1], 10 ** (fx["gain_db"] / 20)))
                         clip = og
                     s.segment.components.append(clip)
                     pos = b
@@ -172,7 +217,7 @@ def _write_aaf(aaf2, AUID, path: Path, m, fps: float, hz, total, video_rate, sam
         audio_tracks(mm_ad, [dict(n0=0, n1=total, t_in=0.0)])
         audio_tracks(mm_ao, m["source_audio_clips"])
         if m["reference_gap_clips"]:
-            audio_tracks(mm_ad, m["reference_gap_clips"], with_gain=True)
+            audio_tracks(mm_ad, m["reference_gap_clips"])
 
         # markers (on V1)
         if m["marks"]:

@@ -4,7 +4,11 @@ import math
 from pathlib import Path
 
 from ..i18n import _t
+from .effects import overlapped
 from .media import _editor_par, _fit_size, _rate, _uri
+
+# the fade shapes of the format for each curve (audio/fadecurve); constant power: its default (+3 dB)
+FADE_TYPES = {"gain": "linear", "exp": "easeIn", "log": "easeOut"}
 
 
 def write_fcpxml(path: Path, m: dict) -> Path:
@@ -88,19 +92,46 @@ def write_fcpxml(path: Path, m: dict) -> Path:
         f'<asset-clip ref="{r_ad}" lane="-1" offset="0s" name={qa(_t("Full reference audio"))} start="0s" '
         f'duration="{T(m["total"])}" audioRole="dialogue"/>'
     )
-    for c in m["source_audio_clips"]:
+    fps = m["fps"]
+
+    def placed(c):
+        """(first frame, last frame, in point s) of an audio clip, extended under the other track by its effects."""
+        fx = c.get("fx")
+        e_in = min(int(round(fx["ext_in"] * fps)), int(c["n0"])) if fx else 0
+        e_out = int(round(fx["ext_out"] * fps)) if fx else 0
+        return c["n0"] - e_in, c["n1"] + e_out, max(c["t_in"] - e_in / fps, 0.0)
+
+    def volume(fx, frames):
+        """Its level and fades (the effects of the project), or nothing."""
+        if not fx:
+            return ""
+        fades = ""
+        for key, tag in (("fade_in", "fadeIn"), ("fade_out", "fadeOut")):
+            if fx[key] > 0:
+                k = FADE_TYPES.get(fx[key + "_curve"])
+                fades += f'<{tag}{f" type={qa(k)}" if k else ""} duration="{T(min(frames, max(1, int(round(fx[key] * fps)))))}"/>'
+        g = fx["gain_db"]
+        if not fades and abs(g) <= 0.05:
+            return ""
+        return f'<adjust-volume amount="{g:.2f}dB">' + (f'<param name="amount">{fades}</param>' if fades else "") + "</adjust-volume>"
+
+    def inside(x):
+        return f">{x}</asset-clip>" if x else "/>"
+
+    # (with the effects, the crossfade between two clips of a lane: overlapping, the second on another lane)
+    for c in overlapped(m["source_audio_clips"]):
+        a, b, t_in = placed(c)
         children.append(
-            f'<asset-clip ref="{r_ao}" lane="-2" offset="{T(c["n0"])}" name={qa(c["name"])} '
-            f'start="{S(max(c["t_in"], 0.0))}" duration="{T(c["n1"] - c["n0"])}" audioRole="dialogue"/>'
+            f'<asset-clip ref="{r_ao}" lane="{-4 if c["alt"] else -2}" offset="{T(a)}" name={qa(c["name"])} '
+            f'start="{S(t_in)}" duration="{T(b - a)}" audioRole="dialogue"{inside(volume(c.get("fx"), b - a))}'
         )
-    g = m["gap_gain"]
-    volume = f'<adjust-volume amount="{g:.2f}dB"/>' if g is not None and abs(g) > 0.05 else ""
-    for c in m["reference_gap_clips"]:
+    for c in overlapped(m["reference_gap_clips"]):
+        a, b, t_in = placed(c)
+        src = c["src"] - (c["n0"] - a)
         children.append(
-            f'<asset-clip ref="{r_ad}" lane="-3" offset="{T(c["n0"])}" name={qa(c["name"])} '
-            f'start="{T(c["src"])}" duration="{T(c["n1"] - c["n0"])}" audioRole="dialogue">'
-            f"{volume}</asset-clip>"
-        )
+            f'<asset-clip ref="{r_ad}" lane="{-5 if c["alt"] else -3}" offset="{T(a)}" name={qa(c["name"])} '
+            f'start="{T(max(src, 0))}" duration="{T(b - a)}" audioRole="dialogue">{volume(c.get("fx"), b - a)}</asset-clip>'
+        )  # (as before: the reference audio clips always closed apart)
     marks = "".join(
         f'<marker start="{T(f)}" duration="{T(1)}" value={qa(n)} note={qa(c)}/>' for f, n, c in m["marks"]
     )

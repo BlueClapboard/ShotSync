@@ -13,6 +13,7 @@ from ..i18n import _t
 from ..log import log
 from ..utils import diff_label, duration
 from ..video.reader import Video
+from . import effects as fxmod
 from .aaf import write_aaf
 from .fcpxml import write_fcpxml
 from .media import (
@@ -25,6 +26,11 @@ from .media import (
     _xml_escape,
 )
 from .otio import write_otio
+
+LEVEL_MAX = 6.0  # dB: the most some editors accept as clip level when importing an XML
+# the crossfade of each curve (audio/fadecurve) among the editors' audio transitions (the others: constant power)
+TRANSITIONS = {"power": ("Cross Fade (+3dB)", "KGAudioTransCrossFade3dB"),
+               "gain": ("Cross Fade (0dB)", "KGAudioTransCrossFade0dB")}  # fmt: skip
 
 
 def export_project(
@@ -135,9 +141,14 @@ def export_project(
             f"<fielddominance>{inf['field_order']}</fielddominance></samplecharacteristics></video>"
         )
 
+    capped = []  # (the levels over +6 dB: some editors do not accept more as clip level when importing an XML)
+
     def level(g_db):
         if g_db is None or abs(g_db) <= 0.05:
             return ""
+        if g_db > LEVEL_MAX:
+            capped.append(g_db)
+            g_db = LEVEL_MAX
         return (
             "<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid>"
             "<effectcategory>audiolevels</effectcategory><effecttype>audiolevels</effecttype>"
@@ -207,12 +218,14 @@ def export_project(
         max_channels=None,
         ids=None,
         extra=None,
-        transitions=None,
+        fxs=None,
     ):
         """Tracks of an audio file. A stereo file goes on two tracks joined as 'Stereo' (left and right
         channels linked); with more channels, one mono track per channel, also linked. ranges: (start,
         end, in point, name, gain dB). ids/extra: identifiers already reserved and extra links (with its
-        video) for each range. Returns, per range, the list of (id, track, clip number in the track)."""
+        video) for each range. fxs: the effects of each range (project/effects: level, fades, the crossfade
+        with the previous one of the track, extended under the other track). Returns, per range, the list of
+        (id, track, clip number in the track)."""
         if not chunks:
             return []
         used = channels if max_channels is None else min(channels, max_channels)
@@ -222,25 +235,39 @@ def export_project(
             OUTPUTS_51[0] = True
         first_track = len(audio_tracks) + 1
         bodies = [[] for _ in range(used)]
+
+        def fade(a, b, align, curve="power"):
+            name, effect = TRANSITIONS.get(curve, TRANSITIONS["power"])
+            for k in range(used):
+                bodies[k].append(
+                    f"<transitionitem>{rate}<start>{a}</start><end>{b}</end>"
+                    f"<alignment>{align}</alignment><effect><name>{name}</name>"
+                    f"<effectid>{effect}</effectid><effectcategory>audiotransition</effectcategory>"
+                    "<effecttype>transition</effecttype><mediatype>audio</mediatype></effect></transitionitem>"
+                )
+
         result = []
+        last_end = 0
         for j, (start, end, src, nm, g, *exact) in enumerate(chunks, 1):
+            fx = fxs[j - 1] if fxs else None
             fade_in = fade_out = 0
-            if transitions and transitions[j - 1]:  # the fades set in the editor: to / from silence
-                fi_ms, fo_ms = transitions[j - 1]
-                fade_in = min(int(round((fi_ms or 0) / 1000 * fps)), end - start)
-                fade_out = min(int(round((fo_ms or 0) / 1000 * fps)), end - start)
-
-            def fade(a, b, align):
-                for k in range(used):
-                    bodies[k].append(
-                        f"<transitionitem>{rate}<start>{a}</start><end>{b}</end>"
-                        f"<alignment>{align}</alignment><effect><name>Cross Fade (+3dB)</name>"
-                        "<effectid>KGAudioTransCrossFade3dB</effectid><effectcategory>audiotransition</effectcategory>"
-                        "<effecttype>transition</effecttype><mediatype>audio</mediatype></effect></transitionitem>"
-                    )
-
+            if fx:  # (the effects: level, fades, the crossfade with the other track and with the previous clip)
+                g = fx["gain_db"]
+                e_in = min(int(round(fx["ext_in"] * fps)), src, max(start - last_end, 0))
+                e_out = min(int(round(fx["ext_out"] * fps)), max(dur_frames - (src + end - start), 0))
+                start, src, end = start - e_in, src - e_in, end + e_out
+                if exact:
+                    exact = [exact[0] - e_in / fps]
+                frames = lambda s: max(1, int(round(s * fps))) if s > 0 else 0  # noqa: E731
+                fade_in, fade_out = min(frames(fx["fade_in"]), end - start), min(frames(fx["fade_out"]), end - start)
+                if fx["x_in"]:  # (a transition with the previous clip of this track, over the cut)
+                    pre, post = int(round(fx["x_in"][0] * fps)), int(round(fx["x_in"][1] * fps))
+                    if pre + post == 0:
+                        post = 1
+                    fade(start - pre, start + post, "center" if pre and post else ("end" if pre else "start"),
+                         fx["x_in"][2])  # fmt: skip
             if fade_in:
-                fade(start, start + fade_in, "start-black")
+                fade(start, start + fade_in, "start-black", fx["fade_in_curve"])
             idc = ids[j - 1] if ids else [new_id() for _ in range(used)]
             members = [(idc[k], first_track + k, j) for k in range(used)]
             result.append(members)
@@ -259,7 +286,8 @@ def export_project(
                     f"{clip_marks('audio', start, end, src) if fid == 'f_ant' and k == 0 else ''}</clipitem>"
                 )
             if fade_out:
-                fade(end - fade_out, end, "end-black")
+                fade(end - fade_out, end, "end-black", fx["fade_out_curve"])
+            last_end = end
         for k in range(used):
             if is_51:
                 attrs = (
@@ -285,15 +313,26 @@ def export_project(
             )
         return result
 
+    # the audio effects (--project-effects): the levels, fades and crossfades of the final audio (project/effects);
+    # without it, none: the project is for a professional editor, where they are made there
+    fx = None
+    if getattr(args, "project_effects", False) and state.run.mix_plan:
+        fx = fxmod.Effects(state.run.mix_plan, 0.5 / fps)
+        log.info(_t("  audio effects in the project: levels, fades and crossfades (not the equalization)"))
     # contiguous source audio clips with the same offset (±2 ms): a single clip (e.g. credits covered by audio
-    # continuity, which play continuously). No effects in the project (levels, fades, crossfades, equalization):
-    # it is for a professional editor, where they are made there; only the cuts and the offsets
+    # continuity, which play continuously); with the effects, not if their levels differ or a fade is between them
     merged = []
     for sg in sorted(segs, key=lambda g: g.start):
-        if merged and abs(sg.start - merged[-1].end) < 1e-6 and abs(sg.A - merged[-1].A) <= 1e-6:
-            merged[-1] = AudioSegment(merged[-1].start, sg.end, merged[-1].A)
+        same = merged and abs(sg.start - merged[-1].end) < 1e-6 and abs(sg.A - merged[-1].A) <= 1e-6
+        if same and fx is not None:
+            same = (float(getattr(sg, "gain_db", 0) or 0) == float(getattr(merged[-1], "gain_db", 0) or 0)
+                    and not getattr(sg, "fade_in", None) and not getattr(merged[-1], "fade_out", None))  # fmt: skip
+        if same:
+            merged[-1] = AudioSegment(merged[-1].start, sg.end, merged[-1].A, gain_db=merged[-1].gain_db,
+                                      fade_out=getattr(sg, "fade_out", None), fade_in=merged[-1].fade_in)  # fmt: skip
         else:
-            merged.append(AudioSegment(sg.start, sg.end, sg.A))
+            merged.append(AudioSegment(sg.start, sg.end, sg.A, gain_db=float(getattr(sg, "gain_db", 0) or 0),
+                                       fade_in=getattr(sg, "fade_in", None), fade_out=getattr(sg, "fade_out", None)))  # fmt: skip
 
     # plan blocks in frames
     blocks, pos = [], 0
@@ -488,33 +527,30 @@ def export_project(
         [(0, total, 0, _t("Full reference audio"), None)],
         REFERENCE,
     )
+    # the effects of each clip (none without --project-effects)
+    src_fx = [fx.clip(i0 / fps, i1 / fps, "source") if fx else None for i0, i1, *_r in chunks]
+    gap_items = [
+        (ref_in(i0, D)[0], i1, ref_in(i0, D)[1], _t("Reference · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps), None)
+        for n, (i0, i1, D) in enumerate(reference_ranges, 1)
+        if ref_in(i0, D)[0] < i1
+    ]  # fmt: skip
+    gap_fx = [fx.clip(a / fps, b / fps, "reference") if fx else None for a, b, *_r in gap_items]
     # A2: the source audio by segments, linked to its video
     src_members = add_audio(
         "f_ant", source_audio_file, source_audio_frames, c_src, chunks, SOURCE, ids=src_ids, extra=src_links,
+        fxs=src_fx if fx else None,
     )  # fmt: skip
     for j, k in pairing.items():
         for c in shots_of.get(k, []):
             c["audio"] = src_members[j]
-    # A3: the reference audio only in the gaps, at its original level (no effects in the project)
+    # A3: the reference audio only in the gaps (at its original level, or with its effects)
     if not args.silent_gaps:
-        add_audio(
-            "f_audio_destino",
-            reference_audio_file,
-            total,
-            c_ref,
-            [
-                (
-                    ref_in(i0, D)[0],
-                    i1,
-                    ref_in(i0, D)[1],
-                    _t("Reference · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps),
-                    None,  # (its original level: no effects in the project)
-                )
-                for n, (i0, i1, D) in enumerate(reference_ranges, 1)
-                if ref_in(i0, D)[0] < i1
-            ],
-            REFERENCE,
-        )
+        add_audio("f_audio_destino", reference_audio_file, total, c_ref, gap_items, REFERENCE, fxs=gap_fx if fx else None)
+    if capped:
+        log.warning(
+            _t("  WARNING: {0} audio clips need more than +{1:.0f} dB (up to +{2:.1f} dB), but some editors only accept +{1:.0f} dB as "
+               "clip level: they are set to +{1:.0f} dB; raise the rest in the editor").format(len(capped) // max(1, c_src), LEVEL_MAX, max(capped))
+        )  # fmt: skip
 
     # video: V1 the whole reference; V2 the source, one clip per segment.
     # Picture-in-picture: the source, opaque and small, in a corner over the reference. The editor applies the
@@ -786,13 +822,14 @@ def export_project(
             for c in source_clips
         ],
         source_audio_clips=[
-            dict(n0=i0, n1=i1, src=src, t_in=t_in, name=nm, seg=pairing.get(j), gain=g or 0.0)
+            dict(n0=i0, n1=i1, src=src, t_in=t_in, name=nm, seg=pairing.get(j), gain=g or 0.0, fx=src_fx[j])
             for j, (i0, i1, src, nm, g, t_in) in enumerate(chunks)
         ],
         reference_gap_clips=[dict(n0=ref_in(i0, D)[0], n1=i1, src=ref_in(i0, D)[1],
-                                  t_in=max(0.0, ref_in(i0, D)[0] / fps - D), name=nm)
+                                  t_in=max(0.0, ref_in(i0, D)[0] / fps - D), name=nm,
+                                  fx=fx.clip(ref_in(i0, D)[0] / fps, i1 / fps, "reference") if fx else None)
                              for i0, i1, nm, D in gaps if ref_in(i0, D)[0] < i1],  # fmt: skip
-        gap_gain=None,  # (no effects in the project: the reference audio at its original level)
+        gap_gain=None,  # (the levels, if any, are those of each clip: fx)
         pip=dict(
             width=pip_width,
             height=pip_height,

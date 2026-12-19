@@ -950,6 +950,10 @@ def run() -> None:
                             "  reference audio level in the unmatched ranges: {0:+.1f} dB (so that its overall loudness matches the source audio)"
                         ).format(state.run.reference_gain_db)
                     )
+            if getattr(args, "project_effects", False) and state.run.mix_plan is None:
+                # the effects of the final audio (its levels, fades and crossfades), worked out as for building it
+                log.info(_t("  working out the audio effects for the project..."))
+                build_audio(segs, reference, args, audio_speed, reference_gain, None)
             try:
                 xml = export_project(
                     args.project,

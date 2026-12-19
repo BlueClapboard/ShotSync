@@ -75,6 +75,17 @@ def write_otio(path: Path, m: dict) -> Path:
         },
     }
 
+    def fx_extra(c):
+        """The level and the fades of a clip (the effects of the project), as its metadata: OpenTimelineIO has no
+        standard way of describing them (the editors that read it may take them; the crossfades with the previous
+        clip of the track are transitions)."""
+        fx = c.get("fx")
+        if not fx:
+            return None
+        out = {k: round(float(fx[k]), 4) for k in ("gain_db", "fade_in", "fade_out") if fx[k]}
+        out.update({k: fx[k] for k in ("fade_in_curve", "fade_out_curve") if fx[k.replace("_curve", "")]})
+        return out or None
+
     def clip(medium, rate, c, audio=False, link_entry=None, effects=(), extra=None):
         meta = {"OriginalChannelGroupIndex": 0, "SourceClipIndex": 0}
         if audio:
@@ -108,12 +119,20 @@ def write_otio(path: Path, m: dict) -> Path:
             "enabled": True,
         }
 
+    def transition(x):
+        """The crossfade with the previous clip of the track (the effects of the project): before / after the cut."""
+        pre, post = int(round(x[0] * fps)), int(round(x[1] * fps))
+        return {"OTIO_SCHEMA": "Transition.1", "metadata": {"shotsync": {"curve": x[2]}}, "name": "",
+                "transition_type": "SMPTE_Dissolve", "in_offset": RT(pre), "out_offset": RT(post or (0 if pre else 1))}  # fmt: skip
+
     def track(name_, kind: str, clips_, meta=None):
-        """clips_: (n0, n1, objeto Clip) ordenados; entre ellos, huecos."""
+        """clips_: (n0, n1, Clip object[, crossfade with the previous one]) in order; gaps between them."""
         children, pos = [], 0
-        for n0, n1, obj in sorted(clips_, key=lambda x: x[0]):
+        for n0, n1, obj, *x in sorted(clips_, key=lambda x: x[0]):
             if n0 > pos:
                 children.append(gap(n0 - pos))
+            elif x and x[0] and children:
+                children.append(transition(x[0]))
             children.append(obj)
             pos = n1
         return {
@@ -170,20 +189,20 @@ def write_otio(path: Path, m: dict) -> Path:
             _t("A2 source"),
             "Audio",
             [
-                (c["n0"], c["n1"], clip(ao, m["hz"], c, audio=True, link_entry=segment_link.get(c["seg"])))
+                (c["n0"], c["n1"], clip(ao, m["hz"], c, audio=True, link_entry=segment_link.get(c["seg"]), extra=fx_extra(c)),
+                 (c.get("fx") or {}).get("x_in"))
                 for c in m["source_audio_clips"]
             ],
             track_channels,
         ),
     ]
     if m["reference_gap_clips"]:
-        g = round(m["gap_gain"] or 0.0, 2)
         list_tracks.append(
             track(
                 _t("A3 reference in the gaps"),
                 "Audio",
                 [
-                    (c["n0"], c["n1"], clip(ad, m["hz"], c, audio=True, extra={"gain_db": g} if g else None))
+                    (c["n0"], c["n1"], clip(ad, m["hz"], c, audio=True, extra=fx_extra(c)), (c.get("fx") or {}).get("x_in"))
                     for c in m["reference_gap_clips"]
                 ],
                 track_channels,

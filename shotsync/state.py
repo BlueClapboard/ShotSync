@@ -31,6 +31,8 @@ class RunState:
     gap_offsets: list = field(default_factory=list)  # reference audio clips moved in the editor: {a, b, D} (audio/refpieces)
     ref_cuts: list = field(default_factory=list)  # where the editor cut the reference audio into clips (s)
     gap_eq: list = field(default_factory=list)  # equalization set in the editor for a reference audio range: {t, a, b, curve, amount} or {t, a, b, off}
+    mix_plan: dict | None = None  # how the final audio is put together (audio/mixing.build_audio): the levels, fades
+    # and crossfades of each range, for the project with its effects (--project-effects)
     # (audio/reference_level): {gain_db, ceiling}; None for an analysis from before it
     soft_pulldown: set = field(default_factory=set)  # 29.97 videos that are 23.976 with flag-based telecine
     confirmed_gaps: dict = field(

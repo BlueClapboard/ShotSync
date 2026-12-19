@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 FORMATS = [("fcp7xml", "FCP7 XML", "Premiere Pro, DaVinci Resolve"), ("fcpxml", "FCPXML", "Final Cut Pro, DaVinci Resolve"),
            ("otio", "OTIO", "OpenTimelineIO"), ("aaf", "AAF", "Avid, Pro Tools, Premiere Pro")]  # fmt: skip
 SOURCE_COLOR, REFERENCE_COLOR = theme.SOURCE, "#5aa2ff"
-OPTIONS = {"project_format", "project_no_media", "project_source_video", "project_source_container",
+OPTIONS = {"project_format", "project_no_media", "project_effects", "project_source_video", "project_source_container",
            "project_reference_video", "project_reference_container", "project_gpu", "project_gpu_quality",
            "project_audio_format", "project_hz", "project_bits", "project_bitrate", "project_pip_size",
            "project_pip_corner"}  # fmt: skip
@@ -77,6 +77,12 @@ class ProjectBody(QWidget):
             line.addWidget(self._numbers("project_pip_size", range(15, 55, 5), "% of the width", suffix=" %"))
             line.addWidget(self._choice("project_pip_corner"))
             line.addStretch(1)
+        if "project_effects" in opts:  # (the levels, fades and crossfades of the final audio, or none)
+            fx = QCheckBox(T("With the audio effects: levels, fades and crossfades (not the equalization)"))
+            fx.setChecked(bool(V.get("project_effects")))
+            fx.setToolTip(opts["project_effects"].get("help") or "")
+            fx.toggled.connect(lambda c: self.view.changed("project_effects", c, render=True))
+            self.lay.addWidget(fx)
         only = QCheckBox(T("Project only, without generating the media (it uses the ones already in the folder)"))
         only.setChecked(bool(V.get("project_no_media")))
         only.setToolTip(opts["project_no_media"].get("help") or "")

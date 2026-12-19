@@ -20,6 +20,7 @@ EXPORTS = [{'d': 'mkv', 'title': 'Synced MKV', 'opts': ['mkv', 'codec_mkv', 'bit
   'opts': ['project',
            'project_format',
            'project_no_media',
+           'project_effects',
            'project_source_video',
            'project_source_container',
            'project_reference_video',
@@ -83,6 +84,7 @@ LABELS = {'hw_decode': 'Hardware decoding',
  'project_format': 'Project format',
  'project': 'Folder',
  'project_no_media': 'Do not generate the media (project only)',
+ 'project_effects': 'Audio effects (levels, fades and crossfades)',
  'project_source_video': 'Source video',
  'project_source_container': 'Source container',
  'project_reference_video': 'Reference video',
@@ -581,7 +583,8 @@ class Options:
             return "SRT" + (" · " + c if c else "")
         if d == "project":
             name = (PROJECT_FORMATS.get(V.get("project_format")) or V.get("project_format") or "").split(" (")[0]
-            return T(name) + " · " + T("project only" if V.get("project_no_media") else "with its media")
+            return (T(name) + " · " + T("project only" if V.get("project_no_media") else "with its media")
+                    + (" · " + T("with the audio effects") if V.get("project_effects") else ""))  # fmt: skip
         return ""
 
     def selected_exports(self) -> list:

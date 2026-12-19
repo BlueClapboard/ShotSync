@@ -238,6 +238,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--project-effects",
+        action="store_true",
+        help=_t(
+            "the project with the audio effects of the final audio: the level of each clip (the reference audio matched to the source audio, the gains set in the editor), the fades and the crossfades. Not the equalization: no project format has a common way of describing it. Without it, the project carries no effects (they are made in the editor)"
+        ),
+    )
+    p.add_argument(
         "--project-no-media",
         action="store_true",
         help=_t(
