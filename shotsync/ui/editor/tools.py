@@ -31,7 +31,9 @@ class EditorTools:
             a.setEnabled(bool(ok))
             a.triggered.connect(lambda _c=False: (fn(), self._after()))
 
-        if it is None or it.kind == "marker":
+        if it is not None and it.kind == "ref":  # (V1, A2: only markers of their clip)
+            add("Add marker", "M", lambda: (setattr(m, "pos", t), m.mark(t)))
+        elif it is None or it.kind == "marker":
             if it is not None:
                 add("Delete marker", "Supr", lambda: self._op("remove"))
                 menu.addSeparator()
@@ -245,6 +247,10 @@ class EditorTools:
             b = m.fade_of(s)
             text = (f"{T('Fade in' if s.key == 'in' else 'Fade out')} · {tc(b['t0'], fps)} · "
                     f"{round((b['t1'] - b['t0']) * 1000)} ms · {T(fadecurve.NAMES[b['curve']])}") if b else ""  # fmt: skip
+        elif s.kind == "ref":
+            name = self.target.replace("\\", "/").split("/")[-1]
+            text = (f"{T('Target picture' if s.track == 'frames' else 'Target audio')} · {name} · {tc(0, fps)} – "
+                    f"{tc(m.duration, fps)} · {T('reference: it cannot be changed (M: a marker of the clip)')}")
         elif s.kind == "marker":
             text = f"{T('Clip marker' if s.clip else 'Marker')} · {tc(m.marker_t(s), fps)}" + (f" · {s.obj['text']}" if s.obj.get("text") else "")
         else:

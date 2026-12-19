@@ -67,10 +67,24 @@ class Item:
             return self.track == other.track and abs(self.a - other.a) < 1e-6 and abs(self.b - other.b) < 1e-6
         if self.kind in ("xfade", "fade"):  # (by its clip and its side)
             return self.i == other.i and self.key == other.key
+        if self.kind == "ref":  # (the clip of V1 or A2: by its track)
+            return self.track == other.track
         return self.obj is other.obj
 
     def __repr__(self) -> str:
         return f"Item({self.kind}, {self.track or ''} {self.a if self.a is not None else ''})"
+
+
+REFS = ("frames", "target")  # V1 and A2: the target's picture and audio, one clip each for the whole film
+
+
+def refs_of(saved) -> dict:
+    """The clips of V1 and A2 (they cannot change: only their markers, at a time of the film)."""
+    out = {k: {"markers": []} for k in REFS}
+    for m in saved or []:
+        if m.get("row") in out:
+            out[m["row"]]["markers"].append({k: m[k] for k in ("t", "text", "color") if k in m})
+    return out
 
 
 class EditModel:
@@ -88,6 +102,7 @@ class EditModel:
                                     "markers": raw.get("markers") or [], "gap_gains": raw.get("gap_gains") or [],
                                     "gap_eq": raw.get("gap_eq") or [],
                                     "blanks": raw.get("blanks") or []})  # fmt: skip
+        self.model["refs"] = refs_of(raw.get("ref_markers"))
         self.groups: list = []
         self.d: dict = {}
         self.sel: Item | None = None
@@ -157,6 +172,7 @@ class EditModel:
         M["markers"].sort(key=lambda m: m["t"])
         M["gap_gains"] = M.get("gap_gains") or []
         M["gap_eq"] = M.get("gap_eq") or []
+        M["refs"] = M.get("refs") or refs_of(None)
         d["segments"] = [[self.n(s, s["a0"]) / fps, (self.n(s, s["a1"]) + 1) / fps, s["offset_frames"] / fps]
                          for s in M["segments"]]  # fmt: skip
         d["segments_edited"] = [bool(s.get("edited")) for s in M["segments"]]
@@ -599,6 +615,8 @@ class EditModel:
         if len(self.sel_list()) > 1:
             return self._multi_op(name, *args)
         s = self.sel
+        if s.kind == "ref":
+            return "This track is only a reference: its clip cannot be changed."
         if name in ("slip", "shift"):
             return self.do(getattr(self, "op_" + name), *args)
         if name == "remove" and s.kind == "gap" and (s.track != "audio" or s.blank):
@@ -1417,6 +1435,8 @@ class EditModel:
     MARKER_COLOR = "#f2c94c"
 
     def clip_marker_t(self, row: str, obj: dict, m: dict) -> float:
+        if row in REFS:
+            return m["t"]
         return self.n(obj, m["a"]) / self.fps if row == "picture" else m["s"] + obj["A"]
 
     def marker_t(self, sel: Item) -> float:
@@ -1434,6 +1454,8 @@ class EditModel:
             G = self.group(sel.obj)
             x = next((x for x in G["frags"] if x["start"] - f <= t < x["end"]), None) if G else None
             return ("source", x) if x else None
+        if sel.kind == "ref":  # (V1, A2: the whole film; found again by its track, also after an undo)
+            return (sel.track, self.model["refs"][sel.track]) if 0 <= t < self.duration else None
         return None
 
     def clip_marks(self) -> list:
@@ -1448,6 +1470,9 @@ class EditModel:
                 t = self.clip_marker_t("source", x, m)
                 if x["start"] - 1e-9 <= t < x["end"]:
                     out.append((t, m, "source", x))
+        for row in REFS:
+            x = self.model["refs"][row]
+            out += [(m["t"], m, row, x) for m in x["markers"]]
         return out
 
     def all_markers(self) -> list:
@@ -1466,7 +1491,7 @@ class EditModel:
             m = next((x for x in obj.get("markers") or [] if abs(self.clip_marker_t(row, obj, x) - t) < f), None)
             if m is None:
                 m = ({"a": jround((jround(t * self.fps) - obj["offset_frames"]) / self.ratio)} if row == "picture"
-                     else {"s": jround((t - obj["A"]) * 1e6) / 1e6})  # fmt: skip
+                     else {"t": t} if row in REFS else {"s": jround((t - obj["A"]) * 1e6) / 1e6})  # fmt: skip
                 m.update(text="", color=self.MARKER_COLOR)
                 self.do(lambda: obj.setdefault("markers", []).append(m))
             self.sel = Item("marker", m, clip=(row, obj))
@@ -1479,7 +1504,9 @@ class EditModel:
         return self.sel
 
     def move_clip_marker(self, row: str, obj: dict, m: dict, t: float) -> None:
-        if row == "picture":
+        if row in REFS:
+            m["t"] = max(0.0, min(self.duration - 1 / self.fps, t))
+        elif row == "picture":
             a = jround((jround(t * self.fps) - obj["offset_frames"]) / self.ratio)
             m["a"] = max(obj["a0"], min(obj["a1"], a))
         else:
@@ -1501,4 +1528,5 @@ class EditModel:
         """What ui/editing.save_edits takes."""
         M = self.model
         return {"segments": M["segments"], "audio": M["audio"], "markers": M["markers"],
-                "gap_gains": M["gap_gains"], "blanks": M["blanks"], "gap_eq": M["gap_eq"]}  # fmt: skip
+                "gap_gains": M["gap_gains"], "blanks": M["blanks"], "gap_eq": M["gap_eq"],
+                "ref_markers": [{"row": row, **m} for row in REFS for m in M["refs"][row]["markers"]]}  # fmt: skip

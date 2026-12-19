@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from .. import theme
-from ..editmodel import Item
+from ..editmodel import REFS, Item
 from ..i18n import T
 from .common import GAP, LABEL, RULER, SR, STRIP
 from .draw import TimelineDrawing
@@ -248,6 +248,11 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
 
     def item_at(self, x: float, y: float):
         row = self.row_at(y)
+        if x >= LABEL and not row:  # (V1, A2: their one clip, selected for its markers; it cannot change)
+            rows = self.rows()
+            ref = next((k for k in REFS if rows[k]["y"] <= y < rows[k]["y"] + rows[k]["h"]), None)
+            if ref and 0 <= self.t(x) < self.m.duration:
+                return Item("ref", self.m.model["refs"][ref], track=ref)
         if not row or x < LABEL:
             return None
         if row == "source":

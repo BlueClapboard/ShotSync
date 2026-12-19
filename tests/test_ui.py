@@ -584,3 +584,31 @@ def test_the_razor_tool_shows_a_razor(editor):
     tl._hover((tl.x((tl.a + tl.b) / 2), r["y"] + r["h"] / 2))
     assert tl.cursor().shape() == Qt.BitmapCursor and not tl.cursor().pixmap().isNull()
     tl.set_tool("select")
+
+
+def test_the_clips_of_v1_and_a2_are_selected_for_markers(editor):
+    """A click on V1 or A2 selects its clip (it says what it is); dragging it only says it cannot move; M puts a
+    marker of that clip, which can be dragged."""
+    tl, m = editor.timeline, editor.model
+    said = []
+    tl.message.connect(said.append)
+    for row in ("frames", "target"):
+        r = tl.rows()[row]
+        x, y = int(tl.x((tl.a + tl.b) / 2)), int(r["y"] + r["h"] / 2)
+        QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        assert m.sel is not None and m.sel.kind == "ref" and m.sel.track == row
+        assert editor.info.text()
+        QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        QTest.mouseMove(tl, QPoint(x + 40, y))
+        QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x + 40, y))
+        assert said and "reference" in said[-1].lower() or "referencia" in said[-1].lower()
+        QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        QTest.keyClick(tl, Qt.Key_M)
+        assert m.sel.kind == "marker" and m.sel.clip[0] == row
+        t0 = m.marker_t(m.sel)
+        mx, my = int(tl.x(t0)), int(r["y"] + 5)
+        QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(mx, my))
+        QTest.mouseMove(tl, QPoint(mx + 30, my))
+        QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(mx + 30, my))
+        assert m.marker_t(m.sel) > t0
+    assert len(m.save_payload()["ref_markers"]) == 2

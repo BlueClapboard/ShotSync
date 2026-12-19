@@ -155,9 +155,10 @@ def save_analysis(
     json_path = analysis_path(args)
     try:  # the markers put in the editor stay when the films are analysed again
         previous = find_saved(args.source, args.target, args.source_track, args.target_track)
-        markers = json.loads(Path(previous).read_text(encoding="utf-8")).get("markers", []) if previous else []
+        old = json.loads(Path(previous).read_text(encoding="utf-8")) if previous else {}
+        markers, ref_markers = old.get("markers", []), old.get("ref_markers", [])  # (V1, A2: the target's own)
     except (OSError, ValueError, AttributeError):
-        markers = []
+        markers, ref_markers = [], []
     data = dict(
         format="shotsync.analysis",
         version=ANALYSIS_VERSION,
@@ -208,6 +209,7 @@ def save_analysis(
         splices=list(state.run.splices),
         audio_found=list(state.run.audio_found),
         markers=markers,
+        **({"ref_markers": ref_markers} if ref_markers else {}),
     )
     try:
         json_path.parent.mkdir(exist_ok=True)

@@ -164,6 +164,8 @@ def run_py(raw, steps):
         snap = json.loads(m.snapshot())
         if not snap.get("gap_eq"):  # (the web editor had no equalization)
             snap.pop("gap_eq", None)
+        if not any(r["markers"] for r in (snap.get("refs") or {}).values()):  # (nor markers on V1 / A2)
+            snap.pop("refs", None)
         out.append(snap)
     return out
 
@@ -307,3 +309,35 @@ def test_moving_a_crossfade_keeps_its_length():
     assert abs(x["t0"] - x["cut"]) < 1e-3  # (as far as it goes: its left edge on the cut)
     m.drag(base, lambda: m.xfade_move(sel, b["t0"], b["t1"], -5.0))
     assert abs(m.xfade_of(sel)["t1"] - x["cut"]) < 1e-3
+
+
+def test_the_clips_of_v1_and_a2_take_markers_only():
+    """V1 and A2 (the target): their one clip is selected for its markers (M), which move and are deleted as the
+    others, and are kept; the clip itself cannot change."""
+    from shotsync.ui.editmodel import Item
+
+    m = EditModel(analysis(), FPS, DURATION)
+    m.derive()
+    m.sel = Item("ref", m.model["refs"]["target"], track="target")
+    assert m.op("remove") == "This track is only a reference: its clip cannot be changed."
+    m.pos = 3.0
+    mk = m.mark(3.0)
+    assert mk.kind == "marker" and mk.clip[0] == "target" and m.marker_t(mk) == 3.0
+    assert any(c[2] == "target" for c in m.clip_marks())
+    m.move_clip_marker("target", mk.clip[1], mk.obj, 5.0)
+    assert m.marker_t(mk) == 5.0
+    m.move_clip_marker("target", mk.clip[1], mk.obj, DURATION + 9)
+    assert m.marker_t(mk) < DURATION
+    m.move_clip_marker("target", mk.clip[1], mk.obj, 5.0)
+    saved = m.save_payload()["ref_markers"]
+    assert saved == [{"row": "target", "t": 5.0, "text": "", "color": m.MARKER_COLOR}]
+    again = EditModel({**analysis(), "ref_markers": saved}, FPS, DURATION)
+    again.derive()
+    assert again.model["refs"]["target"]["markers"][0]["t"] == 5.0 and not again.model["refs"]["frames"]["markers"]
+    m.sel = mk
+    m.op("remove")
+    assert not m.model["refs"]["target"]["markers"]
+    m.undo()  # (back after an undo; M on the clip found again by its track)
+    assert m.model["refs"]["target"]["markers"]
+    m.sel = Item("ref", None, track="frames")
+    assert m.mark(1.0).clip[0] == "frames" and m.model["refs"]["frames"]["markers"]

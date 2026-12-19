@@ -8,7 +8,7 @@ import time
 from PySide6.QtCore import Qt, QTimer
 
 from ...audio import fadecurve
-from ..editmodel import Item
+from ..editmodel import REFS, Item
 from ..i18n import T
 from .common import HEAD, LABEL, RULER, SR, tc
 
@@ -255,7 +255,8 @@ class TimelineMouse:
         if x < LABEL:
             return
         cm = self.clip_marker_at(x, y) if self.tool == "select" else None
-        if cm is not None and not self.locked(cm[2]):  # a marker of a clip: selected; dragging it moves it in its clip
+        if cm is not None and (not self.locked(cm[2]) or cm[2] in REFS):  # a marker of a clip: selected; dragging it
+            # moves it in its clip (V1, A2: always locked, but their markers can move)
             t, mk, row, obj = cm
             self.m.sel, self.m.msel = Item("marker", mk, clip=(row, obj)), []
             self.drag = {"x": x, "a": self.a, "moved": False, "cmark": cm, "base": self.m.snapshot()}
@@ -290,6 +291,9 @@ class TimelineMouse:
         under = self.item_at(x, y)
         if self.tool == "select" and mod and under and self._selectable(under):
             self.drag = {"x": x, "a": self.a, "moved": False, "toggle": True}
+            return
+        if under and under.kind == "ref":  # (selected when the mouse lets go; dragged, it says it cannot move)
+            self.drag = {"x": x, "a": self.a, "moved": False, "ref": True}
             return
         d = self._start_drag(x, y)
         if d:
@@ -366,6 +370,11 @@ class TimelineMouse:
         if d and d.get("theight"):  # (the height of a track follows the mouse)
             d["moved"] = True
             self.set_heights({d["theight"]: d["h0"] + y - d["y"]})
+            return
+        if d and d.get("ref"):
+            if abs(x - d["x"]) > 3 and not d["moved"]:
+                d["moved"] = True
+                self.message.emit(T("This track is only a reference: its clip cannot be changed."))
             return
         if d:
             if abs(x - d["x"]) > 3:

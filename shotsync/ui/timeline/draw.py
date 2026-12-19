@@ -84,6 +84,12 @@ class TimelineDrawing:
                 g.setBrush(Qt.NoBrush)
                 g.drawPath(p)
             return
+        if m.sel and m.sel.kind == "ref":  # (the clip of V1 or A2: the whole film)
+            r = rows[m.sel.track]
+            x0, x1 = max(self.x(0), LABEL - 2), min(self.x(m.duration), self.width() + 2)
+            g.setPen(pen)
+            g.setBrush(Qt.NoBrush)
+            g.drawPath(self.round_rect(g, x0 + 1, r["y"] + 1, max(x1 - x0 - 2, 2), r["h"] - 2, 4))
         rng = m.sel_range()
         if rng and m.sel:
             r = rows["picture" if self.sel_row() == "picture" else "source"]
