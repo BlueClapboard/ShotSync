@@ -980,3 +980,37 @@ def test_the_review_list_in_the_editor(editor, pair):
         assert not p.isVisible()
     finally:
         pair["analysis"].write_text(before, encoding="utf-8")
+
+
+def test_a_dragged_clip_snaps_its_markers(editor):
+    """With snap on, a clip dragged near the playhead puts its clip marker right on it (not only its edges)."""
+    from shotsync.ui.editmodel import Item
+
+    m, tl = editor.model, editor.timeline
+    a, b, *_r = m.d["segments"][1]
+    t = tl.frame(a + (b - a) / 2)
+    m.pos = t
+    m.sel, m.msel = Item("segment", m.model["segments"][1]), []
+    m.mark(t)
+    ph = tl.frame(t + 0.2)
+    m.pos = ph
+    snap, tl.snap = tl.snap, True
+    tl.set_tool("select")
+    tl.a, tl.b = t - 1.0, t + 1.0
+    tl.update()
+    r = tl.rows()["picture"]
+    y, x = int(r["y"] + r["h"] / 2), int(tl.x(t)) + 40
+    dx = int(tl.x(ph) - tl.x(t)) - 4  # (4 px short of the playhead)
+    try:
+        QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        QTest.mouseMove(tl, QPoint(x + dx // 2, y))
+        QTest.mouseMove(tl, QPoint(x + dx, y))
+        QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x + dx, y))
+        marks = [mt for mt, _mk, row, s in m.clip_marks() if row == "picture" and s is m.model["segments"][1]]
+        assert marks and abs(marks[0] - ph) < 1e-6
+    finally:
+        m.undo()
+        m.undo()
+        tl.snap = snap
+        editor._after()
+        editor._edited()

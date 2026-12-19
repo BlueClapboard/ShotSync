@@ -1216,8 +1216,10 @@ class EditModel:
         self.sel = moved[-1] if moved else None
         return moved
 
-    def snap_move(self, dt: float, spans: list, excl: dict, snap: bool, px_per_s: float, near_px: float = 8.0) -> float:
-        """A move snaps one of the edges of what moves to the cuts, the playhead or the markers."""
+    def snap_move(self, dt: float, spans: list, excl: dict, snap: bool, px_per_s: float, near_px: float = 8.0,
+                  points: tuple = ()) -> float:  # fmt: skip
+        """A move snaps one of the edges of what moves (or one of its clip markers, ``points``) to the cuts, the
+        playhead or the markers."""
         if not snap:
             return dt
         cands = [self.pos] + [m["t"] for m in self.model["markers"]]
@@ -1228,12 +1230,11 @@ class EditModel:
             if i not in excl.get("source", []):
                 cands += [a, b]
         best = None
-        for a, b in spans:
-            for e in (a, b):
-                for c in cands:
-                    dd = abs((e + dt - c) * px_per_s)
-                    if dd <= near_px and (best is None or dd < best[0]):
-                        best = (dd, c - e)
+        for e in [e for a, b in spans for e in (a, b)] + list(points):
+            for c in cands:
+                dd = abs((e + dt - c) * px_per_s)
+                if dd <= near_px and (best is None or dd < best[0]):
+                    best = (dd, c - e)
         return best[1] if best else dt
 
     def slip(self, row: str, i: int, dt: float) -> float:
@@ -1572,6 +1573,11 @@ class EditModel:
         if sel.kind == "ref":  # (V1, A2: the whole film; found again by its track, also after an undo)
             return (sel.track, self.model["refs"][sel.track]) if 0 <= t < self.duration else None
         return None
+
+    def moving_marks(self, idx: dict) -> list:
+        """The times of the clip markers of what a move takes (idx: rows and their items)."""
+        objs = [o for r in ("picture", "source") for o in self.objs(r, idx.get(r) or [])]
+        return [t for t, _m, _r, x in self.clip_marks() if _has(objs, x)]
 
     def clip_marks(self) -> list:
         """Every marker of a clip that can be seen (inside its clip): (t, marker, row, piece)."""

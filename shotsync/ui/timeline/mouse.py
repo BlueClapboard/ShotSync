@@ -174,7 +174,8 @@ class TimelineMouse:
             def clamp(v):
                 return max(-s0, min(m.duration - s1, v))
 
-            dt = clamp(m.snap_move(clamp(self.t(x) - d["tx"]), spans, idx, self.snap, self.px_per_s()))
+            pts = m.moving_marks(idx) if self.snap else []  # (its clip markers snap too)
+            dt = clamp(m.snap_move(clamp(self.t(x) - d["tx"]), spans, idx, self.snap, self.px_per_s(), points=pts))
             m.move(idx, dt)
             moved = (m.span(rows[0], idx[rows[0]][0])[0] - spans[0][0]) if rows else 0
             d["label"] = self._delta_text("picture" if "picture" in rows else "source", moved)
