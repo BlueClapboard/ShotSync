@@ -183,7 +183,7 @@ def write_otio(path: Path, m: dict) -> Path:
                 _t("A3 reference in the gaps"),
                 "Audio",
                 [
-                    (c["n0"], c["n1"], clip(ad, m["hz"], c, audio=True, extra={"gain_db": g}))
+                    (c["n0"], c["n1"], clip(ad, m["hz"], c, audio=True, extra={"gain_db": g} if g else None))
                     for c in m["reference_gap_clips"]
                 ],
                 track_channels,

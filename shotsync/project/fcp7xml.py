@@ -6,8 +6,6 @@ import argparse
 import math
 from pathlib import Path
 
-import numpy as np
-
 from .. import state
 from ..audio.extraction import audio_info
 from ..audio.sync import AudioSegment
@@ -288,23 +286,14 @@ def export_project(
         return result
 
     # contiguous source audio clips with the same offset (±2 ms): a single clip (e.g. credits covered by audio
-    # continuity, which play continuously)
+    # continuity, which play continuously). No effects in the project (levels, fades, crossfades, equalization):
+    # it is for a professional editor, where they are made there; only the cuts and the offsets
     merged = []
     for sg in sorted(segs, key=lambda g: g.start):
-        g_db = float(getattr(sg, "gain_db", 0.0) or 0.0)  # the level set in the editor
-        if (
-            merged
-            and abs(sg.start - merged[-1].end) < 1e-6
-            and abs(sg.A - merged[-1].A) <= 1e-6
-            and merged[-1].gain_db == g_db
-        ):
-            merged[-1] = AudioSegment(
-                merged[-1].start, sg.end, merged[-1].A, gain_db=g_db, fade_in=merged[-1].fade_in, fade_out=sg.fade_out
-            )
+        if merged and abs(sg.start - merged[-1].end) < 1e-6 and abs(sg.A - merged[-1].A) <= 1e-6:
+            merged[-1] = AudioSegment(merged[-1].start, sg.end, merged[-1].A)
         else:
-            merged.append(AudioSegment(sg.start, sg.end, sg.A, gain_db=g_db, fade_in=sg.fade_in, fade_out=sg.fade_out))
-    clip_gain = {}  # sequence frame where each source clip starts -> its level (dB)
-    clip_fades = {}  # sequence frame where each source clip starts -> its fades set in the editor (ms)
+            merged.append(AudioSegment(sg.start, sg.end, sg.A))
 
     # plan blocks in frames
     blocks, pos = [], 0
@@ -318,8 +307,6 @@ def export_project(
         if i0 > pos:
             blocks.append((pos, i0, None))
         blocks.append((i0, i1, sg.A))
-        clip_gain[i0] = sg.gain_db
-        clip_fades[i0] = (sg.fade_in, sg.fade_out)
         pos = i1
     if pos < total:
         blocks.append((pos, total, None))
@@ -423,11 +410,10 @@ def export_project(
         segment_span[c["segment"]] = (min(a_, c["n0"]), max(b_, c["n1"]))
 
     # source audio, each range with its delay
-    chunks, chunk_fades = [], []
+    chunks = []
     for i0, i1, A in blocks:
         if A is None:
             continue
-        i0_block = i0
         src = i0 - F(A)
         if i0 / fps - A < 0:
             # the source audio has not started yet: the clip starts on the first frame where it is already
@@ -436,9 +422,7 @@ def export_project(
             src = 0
         if i1 > i0:
             # exact in point in the source audio (to the ms, not rounded to frames): t_source = t_reference - A
-            g_clip = clip_gain.get(i0_block, 0.0)
-            chunk_fades.append(clip_fades.get(i0_block, (None, None)))
-            chunks.append((i0, i1, src, A, g_clip if g_clip else None, i0 / fps - A))
+            chunks.append((i0, i1, src, A, None, i0 / fps - A))
     # each source audio range with the video segment it overlaps most (and each segment with only one)
     pairing = {}
     for j, (i0, i1, *_r) in enumerate(chunks):
@@ -485,28 +469,6 @@ def export_project(
             else ""
         )
 
-    # the reference audio of the unmatched ranges (track 3) has a single level for all of them: the one that
-    # matches the overall loudness of the reference audio to that of the source audio. The full reference audio
-    # (track 1) keeps its original level
-    g_reference = (
-        state.run.reference_gain_db
-        if state.run.reference_gain_db is not None
-        else 20 * np.log10(max(reference_gain, 1e-6))
-    )
-    if g_reference > 6.0:
-        # Some editors do not accept more than +6 dB as clip level when importing an XML (they clip it with a
-        # warning): it is left at +6 and the remainder is reported
-        log.warning(
-            _t(
-                "  WARNING: the reference audio needs +{0:.1f} dB to match the loudness of the source audio, but some editors only accept +6 dB as clip level: it is set to +6 dB. For the remaining {1:.1f} dB, raise the gain of the reference audio clips in the editor (+{2:.1f} dB)"
-            ).format(g_reference, g_reference - 6, g_reference - 6)
-        )
-        g_reference = 6.0
-
-    def gap_db(i0, i1):
-        """Level over the automatic one set in the editor for the reference audio range [i0, i1) (frames)."""
-        return sum(float(e["gain_db"]) for e in state.run.gap_gains if i0 <= float(e["t"]) * fps < i1)
-
     def audio_kind(n):
         return {1: _t("mono (1 track)"), 2: _t("stereo (2 tracks)"), 6: _t("5.1 (6 tracks)")}.get(
             n, _t("{0} channels (one mono track per channel)").format(n)
@@ -527,16 +489,13 @@ def export_project(
         REFERENCE,
     )
     # A2: the source audio by segments, linked to its video
-    # the fades set in the editor: each one inside its own clip, to or from silence (fade in, fade out)
-    transitions = [(fi, fo) if (fi or fo) else None for fi, fo in chunk_fades]
     src_members = add_audio(
         "f_ant", source_audio_file, source_audio_frames, c_src, chunks, SOURCE, ids=src_ids, extra=src_links,
-        transitions=transitions,
     )  # fmt: skip
     for j, k in pairing.items():
         for c in shots_of.get(k, []):
             c["audio"] = src_members[j]
-    # A3: the reference audio only in the gaps, with the same overall level
+    # A3: the reference audio only in the gaps, at its original level (no effects in the project)
     if not args.silent_gaps:
         add_audio(
             "f_audio_destino",
@@ -549,7 +508,7 @@ def export_project(
                     i1,
                     ref_in(i0, D)[1],
                     _t("Reference · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps),
-                    min(6.0, g_reference + gap_db(i0, i1)),
+                    None,  # (its original level: no effects in the project)
                 )
                 for n, (i0, i1, D) in enumerate(reference_ranges, 1)
                 if ref_in(i0, D)[0] < i1
@@ -833,7 +792,7 @@ def export_project(
         reference_gap_clips=[dict(n0=ref_in(i0, D)[0], n1=i1, src=ref_in(i0, D)[1],
                                   t_in=max(0.0, ref_in(i0, D)[0] / fps - D), name=nm)
                              for i0, i1, nm, D in gaps if ref_in(i0, D)[0] < i1],  # fmt: skip
-        gap_gain=g_reference,
+        gap_gain=None,  # (no effects in the project: the reference audio at its original level)
         pip=dict(
             width=pip_width,
             height=pip_height,

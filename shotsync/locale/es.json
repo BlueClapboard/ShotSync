@@ -30,7 +30,6 @@
  "  ({0} dropped: they fell in material that is not in the reference)": "  ({0} descartados: caían en material que no está en la referencia)",
  "  <- NOT in the folder: the project links it anyway; generate it or the editor will ask for it": "  <- NO ESTÁ en la carpeta: el proyecto lo enlaza igualmente; genéralo o el editor lo pedirá",
  "  ERROR: {0}\n  The project is not created.": "  ERROR: {0}\n  No se crea el proyecto.",
- "  WARNING: the reference audio needs +{0:.1f} dB to match the loudness of the source audio, but some editors only accept +6 dB as clip level: it is set to +6 dB. For the remaining {1:.1f} dB, raise the gain of the reference audio clips in the editor (+{2:.1f} dB)": "  AVISO: el audio de la referencia necesita +{0:.1f} dB para igualar el volumen del audio de la fuente, pero algunos editores solo admiten +6 dB en el nivel del clip: va a +6 dB. Para los {1:.1f} dB que faltan, sube la ganancia de los clips de audio de la referencia en el editor (+{2:.1f} dB)",
  "  WARNING: the {0} video ({1}) is not the one that was analysed ({2}): the result may not match": "  AVISO: el vídeo {0} ({1}) no es el mismo que se analizó ({2}): el resultado puede no coincidir",
  "  WARNING: these options differ from the ones used for the analysis and are not applied (analyse again for them to count): ": "  AVISO: estas opciones son distintas de las del análisis y no se aplican (para que cuenten hay que volver a analizar): ",
  "  WARNING: {0}\n  continuing with the frames read": "  AVISO: {0}\n  se sigue con los fotogramas leídos",

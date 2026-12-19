@@ -44,7 +44,7 @@ def _ffprobe_metadata(medium: dict) -> dict:
 def write_aaf(path: Path, m: dict) -> Path:
     """AAF project (Avid Media Composer, Pro Tools, Premiere Pro, DaVinci Resolve) with linked media (not
     embedded). Tracks: V1 the reference, V2 the source; the audio, one mono track per channel: the full
-    reference, the source by segments (sample-accurate) and the reference in the gaps (with its level). Markers
+    reference, the source by segments (sample-accurate) and the reference in the gaps (at its original level: no effects). Markers
     on V1. Requires the pyaaf2 library."""
     try:
         try:
