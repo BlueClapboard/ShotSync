@@ -120,6 +120,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
             except Exception:  # noqa: BLE001
                 pass
         self.update_subtitle()
+        self.render("source_polarity")  # (its automatic choice says what this analysis detected)
         if self.job is None:  # the saved analysis on the bar
             from ..data import analysis_model
 

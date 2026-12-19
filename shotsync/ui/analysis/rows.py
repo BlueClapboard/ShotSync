@@ -150,10 +150,21 @@ class OptionRow(QWidget):
         box = combo(full=True)
         names = CHOICE_NAMES.get(d, {})
         for x in o["choices"]:
-            box.addItem(T(names.get(x, x)), x)
+            box.addItem(self._choice_text(d, x, names), x)
         box.setCurrentIndex(max(0, box.findData(str(val))))
         box.activated.connect(lambda _i: self.view.changed(d, box.currentData(), render=True))
         return box
+
+    def _choice_text(self, d: str, x: str, names: dict) -> str:
+        """The name of a choice; the automatic polarity of the source audio says what the analysis detected."""
+        if d == "source_polarity" and x == "auto":
+            a = getattr(self.view, "analysis_info", None) or {}
+            if a.get("ok"):
+                pol = a.get("source_polarity")
+                if pol is None:
+                    return T("Automatic (not detected: analyse again)")
+                return T("Automatic (detected: inverted)" if int(pol) < 0 else "Automatic (detected: normal)")
+        return T(names.get(x, x))
 
     def _bitrate(self, val) -> QComboBox:
         v, d = self.view, self.d

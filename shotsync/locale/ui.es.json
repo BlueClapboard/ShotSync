@@ -537,5 +537,8 @@
  "equalization: learnt ({0} %)": "ecualización: aprendida ({0} %)",
  "Polarity of the source audio": "Polaridad del audio de origen",
  "Automatic (as the analysis detects it)": "Automática (según detecte el análisis)",
- "Inverted": "Invertida"
+ "Inverted": "Invertida",
+ "Automatic (not detected: analyse again)": "Automática (sin detectar: vuelve a analizar)",
+ "Automatic (detected: inverted)": "Automática (detectada: invertida)",
+ "Automatic (detected: normal)": "Automática (detectada: normal)"
 }

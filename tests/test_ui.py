@@ -361,3 +361,29 @@ def test_the_source_wave_follows_the_polarity(editor):
     w.set_sign(1)
     assert (w.mm == before).all()
     assert editor.player_data()["polarity_option"] == "auto"
+
+
+def test_the_automatic_polarity_says_what_was_detected(window):
+    """The automatic polarity of the source audio (Advanced) says what the open analysis detected."""
+    from PySide6.QtWidgets import QComboBox
+
+    from shotsync.ui.analysis.rows import OptionRow
+
+    def first_text():
+        row = OptionRow(window, "source_polarity")
+        text = row.findChild(QComboBox).itemText(0)
+        row.deleteLater()
+        return text
+
+    saved = window.analysis_info
+    try:
+        window.analysis_info = {**(saved or {}), "ok": True, "source_polarity": -1}
+        assert first_text() == "Automática (detectada: invertida)"
+        window.analysis_info["source_polarity"] = 1
+        assert first_text() == "Automática (detectada: normal)"
+        window.analysis_info["source_polarity"] = None
+        assert first_text() == "Automática (sin detectar: vuelve a analizar)"
+        window.analysis_info = {"ok": False}
+        assert first_text() == "Automática (según detecte el análisis)"
+    finally:
+        window.analysis_info = saved

@@ -155,14 +155,16 @@ def find_analysis(path: str, target: str, source: str = "", source_track=0, targ
     if not p.is_file():
         return {"ok": False, "path": path}
     try:
-        src = json.loads(p.read_text(encoding="utf-8")).get("source", {}).get("name", "")
+        d = json.loads(p.read_text(encoding="utf-8"))
+        src, polarity = d.get("source", {}).get("name", ""), d.get("source_polarity")
     except (OSError, ValueError, AttributeError):
-        src = ""
+        src, polarity = "", None
     return {
         "ok": True,
         "path": str(p),
         "name": p.name,
         "source": src,
+        "source_polarity": polarity,  # (detected by the analysis, audio/polarity; None: before it)
         "date": time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime)),
     }
 
