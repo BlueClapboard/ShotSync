@@ -338,7 +338,6 @@ class EditorTools:
                 add(sw)
             group()
             btn(T("Delete"), lambda: self._op("remove"), "Removes the marker (Delete)")
-        self._match_controls()
         self.tools_box.updateGeometry()
 
     def _measure(self) -> None:
@@ -364,25 +363,6 @@ class EditorTools:
             self._match_ready.emit()
 
         threading.Thread(target=run, daemon=True).start()
-
-    def _match_controls(self) -> None:
-        """The waveform check of the selected clip, next to the pitch list (empty when there is none)."""
-        mt, s, lab = self.match, self.model.sel, self.match_label
-        if not mt or not s or mt["obj"] is not s.obj or len(self.model.sel_list()) > 1:
-            lab.setText("")
-            lab.hide()
-            return
-        res = mt["res"] or {}
-        if mt["pending"]:
-            text = T("Measuring the waveform…")
-        elif not res.get("ok"):
-            text = T("Too short to measure the waveform" if res.get("error") == "short" else "The waveform cannot be measured (analyse again to keep the audio)")
-        elif res.get("deviation") is None:
-            text = T("The waveform does not match clearly here")
-        else:
-            text = T("Waveform: deviation {0} ms · reliability {1}", f"{res['deviation'] * 1000:+.1f}", f"{res['reliability']:.1f}")
-        lab.setText(text)
-        lab.show()
 
     def _focus(self, key: str) -> None:
         box = self.inputs.get(key)
