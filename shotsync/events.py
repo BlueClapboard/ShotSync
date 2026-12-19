@@ -64,7 +64,7 @@ def segments_payload(segments: list, ratio: float, fps: float) -> list:
 def differences_payload(diffs: list, fps: float) -> list:
     """Differences as reference times: [start, end, kind]."""
     return [
-        [round(d["n0"] / fps, 3), round((d["n0"] + max(d["frames_dst"], 0)) / fps, 3), d["kind"]]
+        [round(d["n0"] / fps, 3), round((d["n0"] + max(d["frames_ref"], 0)) / fps, 3), d["kind"]]
         for d in diffs
     ]
 

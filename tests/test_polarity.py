@@ -10,11 +10,11 @@ SR = 8000
 def pair(n_windows=20, invert=False, offset=0.3, seed=2):
     rng = np.random.default_rng(seed)
     n = SR * 8 * n_windows
-    x_dst = rng.standard_normal(n).astype(np.float32)
+    x_ref = rng.standard_normal(n).astype(np.float32)
     k = int(offset * SR)
-    x_src = np.concatenate([x_dst[k:], np.zeros(k, np.float32)])  # reference time t plays source time t - offset
+    x_src = np.concatenate([x_ref[k:], np.zeros(k, np.float32)])  # reference time t plays source time t - offset
     x_src = x_src + 0.3 * rng.standard_normal(n).astype(np.float32)
-    return (-x_src if invert else x_src), x_dst
+    return (-x_src if invert else x_src), x_ref
 
 
 def windows(n_windows=20, offset=0.3):
@@ -22,19 +22,19 @@ def windows(n_windows=20, offset=0.3):
 
 
 def test_a_window_votes_by_the_sign_of_its_peak():
-    x_src, x_dst = pair()
+    x_src, x_ref = pair()
     p, A = windows()[3]
     q = p - int(round(A * SR))
     L = 6 * SR
-    assert polarity.window_vote(x_dst[p : p + L], x_src[q : q + L], SR // 2) == 1
-    assert polarity.window_vote(x_dst[p : p + L], -x_src[q : q + L], SR // 2) == -1
-    assert polarity.window_vote(x_dst[p : p + L], np.zeros(L, np.float32), SR // 2) == 0
+    assert polarity.window_vote(x_ref[p : p + L], x_src[q : q + L], SR // 2) == 1
+    assert polarity.window_vote(x_ref[p : p + L], -x_src[q : q + L], SR // 2) == -1
+    assert polarity.window_vote(x_ref[p : p + L], np.zeros(L, np.float32), SR // 2) == 0
 
 
 def test_detect_the_whole_film():
     for invert in (False, True):
-        x_src, x_dst = pair(invert=invert)
-        r = polarity.detect(x_src, x_dst, windows(), 6 * SR, SR // 2, SR)
+        x_src, x_ref = pair(invert=invert)
+        r = polarity.detect(x_src, x_ref, windows(), 6 * SR, SR // 2, SR)
         assert r["sign"] == (-1 if invert else 1) and r["inverted"] + r["same"] >= polarity.MIN_VOTES
     rng = np.random.default_rng(9)  # nothing in common: normal (it is never inverted by chance)
     r = polarity.detect(rng.standard_normal(SR * 160).astype(np.float32), pair()[1], windows(), 6 * SR, SR // 2, SR)

@@ -76,14 +76,14 @@ def export_project(
     # the project reference audio ALWAYS has the same channels and the same layout as the source audio (it is
     # exported that way); so does the sequence. Reference audio from another export with other channels cannot be
     # used.
-    c_dst = c_src
+    c_ref = c_src
     if exists(reference_audio_file) and audio_info(reference_audio_file, 0)[1] != c_src:
         raise RuntimeError(
             _t(
                 "the reference audio in the folder ({0}) has {1} channels and the source audio {2}: export the media again (without --project-no-media)"
             ).format(Path(reference_audio_file).name, audio_info(reference_audio_file, 0)[1], c_src)
         )
-    dst_info = _video_info(reference_video_file if exists(reference_video_file) else reference.path)
+    ref_info = _video_info(reference_video_file if exists(reference_video_file) else reference.path)
     src_info = _video_info(source_video_file if exists(source_video_file) else source.path)
     source_audio_frames = F(
         duration(source_audio_file) if exists(source_audio_file) else duration(source.path) * speed_factor
@@ -342,7 +342,7 @@ def export_project(
             reference_ranges.append((p, i1))
 
     # source video clips (V2): one per segment; computed first to link them with their audio
-    W, H = dst_info["display_width"] or dst_info["width"], dst_info["height"]
+    W, H = ref_info["display_width"] or ref_info["width"], ref_info["height"]
     wa, ha = src_info["display_width"] or src_info["width"], src_info["height"]
     source_clips = []
 
@@ -498,7 +498,7 @@ def export_project(
 
     log.info(
         _t("  audio in the project: reference audio {0} · source audio {1}").format(
-            audio_kind(c_dst), audio_kind(c_src)
+            audio_kind(c_ref), audio_kind(c_src)
         )
     )
     # A1: the full reference audio (to compare the waveform)
@@ -506,7 +506,7 @@ def export_project(
         "f_audio_destino",
         reference_audio_file,
         total,
-        c_dst,
+        c_ref,
         [(0, total, 0, _t("Full reference audio"), None)],
         REFERENCE,
     )
@@ -526,7 +526,7 @@ def export_project(
             "f_audio_destino",
             reference_audio_file,
             total,
-            c_dst,
+            c_ref,
             [
                 (
                     i0,
@@ -649,7 +649,7 @@ def export_project(
             new_id(),
             "f_video",
             reference_video_file,
-            dst_info,
+            ref_info,
             rate,
             total,
             total,
@@ -683,7 +683,7 @@ def export_project(
                 d["n0"],
                 f"{k}. {diff_label(d['kind'])}",
                 _t("source {0} ({1} frames) / reference {2} frames").format(
-                    source.tc(d["a0"]), max(d["frames_src"], 0), max(d["frames_dst"], 0)
+                    source.tc(d["a0"]), max(d["frames_src"], 0), max(d["frames_ref"], 0)
                 ),
             )
         )
@@ -788,8 +788,8 @@ def export_project(
         bits=bits_xml,
         reference_video=dict(
             path=Path(reference_video_file),
-            inf=dst_info,
-            fps=dst_info.get("fps") or fps,
+            inf=ref_info,
+            fps=ref_info.get("fps") or fps,
             dur=duration(reference_video_file) if exists(reference_video_file) else total / fps,
             original=Path(reference.path),
         ),

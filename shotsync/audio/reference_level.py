@@ -178,7 +178,7 @@ def measure_baseline(segs: list, args, speed: float) -> dict | None:
     except (subprocess.CalledProcessError, OSError) as e:
         log.info(_t("  the loudness of the audio could not be measured ({0})").format(e))
         return None
-    l_src, l_dst, short = [], [], []
+    l_src, l_ref, short = [], [], []
     for a, b, A in common:
         i = np.arange(int(np.ceil(a / FRAME)), int(b / FRAME))
         j = i - int(round(A / FRAME))
@@ -186,10 +186,10 @@ def measure_baseline(segs: list, args, speed: float) -> dict | None:
         if ok.sum() == 0:
             continue
         l_src.append(ls[j[ok]])
-        l_dst.append(lt[i[ok]])
+        l_ref.append(lt[i[ok]])
         short.append(_short_term(l_src[-1]))
     empty = np.array([])
-    g = _integrated_difference(np.concatenate(l_src) if l_src else empty, np.concatenate(l_dst) if l_dst else empty)
+    g = _integrated_difference(np.concatenate(l_src) if l_src else empty, np.concatenate(l_ref) if l_ref else empty)
     st = np.concatenate(short) if short else empty
     st = st[st > -70]
     ceiling = float(np.percentile(st, 95)) if len(st) >= 10 else None
@@ -198,7 +198,7 @@ def measure_baseline(segs: list, args, speed: float) -> dict | None:
     return {"gain_db": round(float(np.clip(g, -30, 30)), 3), "ceiling": None if ceiling is None else round(ceiling, 3)}
 
 
-def range_level(reader: Reader, a: float, b: float, left, right, ref: dict, user_db: float = 0.0,
+def range_level(reader: Reader, a: float, b: float, left, right, base: dict, user_db: float = 0.0,
                 edge: bool = False) -> dict:  # fmt: skip
     """The level of the reference audio in the range [a, b) (s) without source audio. left / right: the source
     clip right before and right after it, (start, end, A, gain dB), or None. edge: the range at the start or the
@@ -206,8 +206,8 @@ def range_level(reader: Reader, a: float, b: float, left, right, ref: dict, user
     Returns its parts in dB: overall, local, ceiling (what is taken off, <= 0), user, clip (what is taken off so
     that it does not clip, <= 0) and total."""
     k = _k_weighting(SR)
-    overall = float(ref["gain_db"])
-    src, dst = [], []
+    overall = float(base["gain_db"])
+    src, ref = [], []
     for clip, side in ((left, "left"), (right, "right")):
         if clip is None:
             continue
@@ -216,20 +216,20 @@ def range_level(reader: Reader, a: float, b: float, left, right, ref: dict, user
         if c1 - c0 < MIN_CONTEXT:
             continue
         src.append(_multichannel_loudness(reader.source_audio(c0, c1, A) * 10 ** (float(g_db or 0) / 20), SR, k))
-        dst.append(_multichannel_loudness(reader.reference_audio(c0, c1), SR, k))
+        ref.append(_multichannel_loudness(reader.reference_audio(c0, c1), SR, k))
     local = 0.0
     if src and not edge:
-        d = _integrated_difference(np.concatenate(src), np.concatenate(dst), minimum=8)
+        d = _integrated_difference(np.concatenate(src), np.concatenate(ref), minimum=8)
         if d is not None:
             local = float(np.clip(d - overall, -LOCAL_MAX, LOCAL_MAX))
     level = overall + local
     x = reader.reference_audio(a, b)
     cut = 0.0
-    if ref.get("ceiling") is not None:
+    if base.get("ceiling") is not None:
         st = _short_term(_multichannel_loudness(x, SR, k))
         st = st[st > -70]
         if len(st):
-            cut = min(0.0, float(ref["ceiling"]) - (float(st.max()) + level))
+            cut = min(0.0, float(base["ceiling"]) - (float(st.max()) + level))
     level += cut + float(user_db or 0)
     clip = 0.0
     peak = float(np.abs(x).max()) if x.size else 0.0

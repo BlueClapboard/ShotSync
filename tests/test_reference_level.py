@@ -17,14 +17,14 @@ def tone(seconds: float, amp: float, ch: int = 2) -> np.ndarray:
 class Fake:
     """Source and reference audio of constant level (a 440 Hz tone)."""
 
-    def __init__(self, src_amp, dst_amp):
-        self.src_amp, self.dst_amp = src_amp, dst_amp
+    def __init__(self, src_amp, ref_amp):
+        self.src_amp, self.ref_amp = src_amp, ref_amp
 
     def source_audio(self, t0, t1, A):
         return tone(t1 - t0, self.src_amp)
 
     def reference_audio(self, t0, t1):
-        return tone(t1 - t0, self.dst_amp)
+        return tone(t1 - t0, self.ref_amp)
 
 
 def db(x):

@@ -38,7 +38,7 @@ def window_vote(ref: np.ndarray, seg: np.ndarray, max_lag: int):
     return 0
 
 
-def detect(x_src: np.ndarray, x_dst: np.ndarray, windows, long: int, max_lag: int, sr: int) -> dict:
+def detect(x_src: np.ndarray, x_ref: np.ndarray, windows, long: int, max_lag: int, sr: int) -> dict:
     """The polarity of the source audio: windows: (reference sample p, offset A in s). Returns {"sign": ±1,
     "inverted": votes, "same": votes}."""
     windows = list(windows)
@@ -47,9 +47,9 @@ def detect(x_src: np.ndarray, x_dst: np.ndarray, windows, long: int, max_lag: in
     votes = {1: 0, -1: 0}
     for p, A in windows:
         q = p - int(round(A * sr))
-        if q < 0 or q + long > len(x_src) or p + long > len(x_dst):
+        if q < 0 or q + long > len(x_src) or p + long > len(x_ref):
             continue
-        v = window_vote(x_dst[p : p + long], x_src[q : q + long], max_lag)
+        v = window_vote(x_ref[p : p + long], x_src[q : q + long], max_lag)
         if v:
             votes[v] += 1
     n = votes[1] + votes[-1]

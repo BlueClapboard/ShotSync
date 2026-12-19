@@ -53,7 +53,7 @@ def _source_window(x: np.ndarray, t0: float, n: int, A: float, k: float, sr: int
 NOISE = {}  # reliability that a window reaches by chance in each film (pair of videos)
 
 
-def _noise(x_src, x_dst, k: float, key) -> float:
+def _noise(x_src, x_ref, k: float, key) -> float:
     """As the analysis does (audio.sync._noise_level): windows spread over the film measured with the source
     a third of the film away from where it is; the highest reliability they reach (99th percentile) is what
     chance gives in this film. Measured once per pair of videos."""
@@ -62,13 +62,13 @@ def _noise(x_src, x_dst, k: float, key) -> float:
     if key in NOISE:
         return NOISE[key]
     sr, L = 8000, 6 * 8000
-    total = len(x_dst) / sr
+    total = len(x_ref) / sr
     rel = []
     for t in np.linspace(10, max(10.0, total - 16), 100):
         p = int(round(t * sr))
         shift = total / 3 if t > total / 2 else -total / 3  # towards the side where the source exists
         seg = _source_window(x_src, p / sr, L, shift, k, sr)
-        ref = x_dst[p : p + L]
+        ref = x_ref[p : p + L]
         if seg is None or len(ref) < L or np.std(ref) < 1e-4 or np.std(seg) < 1e-4:
             continue
         rel.append(measure_delay(ref, seg, int(0.5 * sr), sr)[1])
@@ -86,7 +86,7 @@ def audio_match(d: dict, source: str, reference: str, start: float, end: float, 
     xs, xt = _measure_audio(source, reference), _measure_audio(reference, reference)
     if xs is None or xt is None:
         return {"ok": False, "error": "no_audio"}
-    (x_src, sp_src), (x_dst, _) = xs, xt
+    (x_src, sp_src), (x_ref, _) = xs, xt
     if int(d.get("source_polarity") or 1) < 0:  # (measured as the analysis measured it: audio/polarity)
         x_src = -x_src
     sr = 8000
@@ -95,16 +95,16 @@ def audio_match(d: dict, source: str, reference: str, start: float, end: float, 
     if end - start < 6.0:
         return {"ok": False, "error": "short"}
     L = 6 * sr
-    noise = _noise(x_src, x_dst, k, (source, reference, round(k, 9)))
+    noise = _noise(x_src, x_ref, k, (source, reference, round(k, 9)))
     starts = np.arange(start, end - 6.0 + 1e-6, 2.0)
     if len(starts) > 40:
         starts = starts[np.linspace(0, len(starts) - 1, 40).round().astype(int)]
     found, measured = [], 0
     for t in starts:
         p = int(round(t * sr))
-        if p + L > len(x_dst):
+        if p + L > len(x_ref):
             continue
-        ref = x_dst[p : p + L]
+        ref = x_ref[p : p + L]
         seg = _source_window(x_src, p / sr, L, A, k, sr)
         if seg is None or np.std(ref) < 1e-4 or np.std(seg) < 1e-4:
             continue

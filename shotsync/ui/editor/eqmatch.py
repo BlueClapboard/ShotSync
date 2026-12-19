@@ -18,7 +18,7 @@ from ..i18n import T
 from ..timeline import tc
 from ..widgets import Segmented
 
-REF, TGT, CURVE = "#e0b85a", "#3d8fd6", "#f2f2f2"
+PROF, SEL, CURVE = "#e0b85a", "#3d8fd6", "#f2f2f2"
 
 
 def _mean(spectra):
@@ -42,11 +42,11 @@ class Spectrum(QWidget):
     def __init__(self):
         super().__init__()
         self.setMinimumHeight(190)
-        self.ref = self.tgt = self.curve = self.applied = None
+        self.prof = self.sel = self.curve = self.applied = None
 
-    def set_data(self, ref, tgt, curve, applied=None) -> None:
+    def set_data(self, prof, sel, curve, applied=None) -> None:
         """applied: the curve the ranges have now (dashed); curve: the one the settings would give (solid)."""
-        self.ref, self.tgt, self.curve = _level(ref), _level(tgt), None if curve is None else np.asarray(curve)
+        self.prof, self.sel, self.curve = _level(prof), _level(sel), None if curve is None else np.asarray(curve)
         self.applied = None if applied is None else np.asarray(applied)
         self.update()
 
@@ -82,7 +82,7 @@ class Spectrum(QWidget):
         def fy(d):  # (the spectra: 30 dB above to 30 dB below their middle)
             return Tp + (30 - d) / 60 * (H - Tp - B)
 
-        for arr, col, wdt, scale, style in ((self.ref, REF, 1.4, fy, Qt.SolidLine), (self.tgt, TGT, 1.4, fy, Qt.SolidLine),
+        for arr, col, wdt, scale, style in ((self.prof, PROF, 1.4, fy, Qt.SolidLine), (self.sel, SEL, 1.4, fy, Qt.SolidLine),
                                             (self.applied, CURVE, 1.6, fy_db, Qt.DashLine),
                                             (self.curve, CURVE, 2.2, fy_db, Qt.SolidLine)):  # fmt: skip
             if arr is None:
@@ -119,7 +119,7 @@ class EQMatchDialog(QDialog):
         self.spectrum = Spectrum()
         lay.addWidget(self.spectrum, 1)
         leg = QHBoxLayout()
-        for col, txt in ((REF, T("Profile")), (TGT, T("Selected ranges")), (CURVE, T("EQ curve"))):
+        for col, txt in ((PROF, T("Profile")), (SEL, T("Selected ranges")), (CURVE, T("EQ curve"))):
             d = QLabel(f"<span style='color:{col}'>●</span> {txt}")
             d.setStyleSheet("font-size:12px; color:#c9ced6;")
             leg.addWidget(d)
@@ -265,7 +265,7 @@ class EQMatchDialog(QDialog):
             c0, c1 = (max(s0, s1 - eq.CONTEXT), s1) if side == "left" else (s0, min(s1, s0 + eq.CONTEXT))
             if c1 - c0 >= 1.0:
                 near.append((c0, c1, A))
-        src, _dst = eq._shared(near, *prof)
+        src, _ref = eq._shared(near, *prof)
         return None if src is None else eq.heard(src, self._speed(), self.ed.keep_pitch)
 
     def _describe(self, g) -> str:
@@ -313,26 +313,26 @@ class EQMatchDialog(QDialog):
         self.smooth.setEnabled(self.mode == "learn")
         self.learnt.setText(self.learnt_what if self.mode == "learn" else
                             ("" if self.ed.analysis.get("eq") else T("analyse again for the automatic one")))  # fmt: skip
-        tgt = _mean([self.spectra.get((g.a, g.b)) for g in ranges])
+        sel = _mean([self.spectra.get((g.a, g.b)) for g in ranges])
         amount = self.amount.value() / 100
-        ref = curve = None
+        prof = curve = None
         if self.mode == "learn" and self.ed.eq_learnt is not None:
-            ref = self.ed.eq_learnt
-            curve = eq.curve(ref, tgt, amount, self._width()) if tgt is not None else None
+            prof = self.ed.eq_learnt
+            curve = eq.curve(prof, sel, amount, self._width()) if sel is not None else None
         elif self.mode == "auto" and ranges and self.ed.analysis.get("eq"):
             curves = [self._auto_curve(g, {"amount": amount}) for g in ranges]
             curves = [c for c in curves if c is not None]
             curve = np.mean(curves, axis=0) if curves else None
-            ref = _mean([self._around(g) for g in ranges])
+            prof = _mean([self._around(g) for g in ranges])
         applied = [self._applied(g) for g in ranges]
         has_eq = [c for c in applied if c is not None and np.abs(c).max() >= 0.05]
-        self.spectrum.set_data(ref, tgt, curve, np.mean(has_eq, axis=0) if has_eq else None)
+        self.spectrum.set_data(prof, sel, curve, np.mean(has_eq, axis=0) if has_eq else None)
         kinds = {self._describe(g) for g in ranges}
         if ranges:
             text = T("EQ of this range: {0}", next(iter(kinds))) if len(kinds) == 1 and n == 1 else \
                 T("EQ of these ranges: {0}", next(iter(kinds))) if len(kinds) == 1 else T("EQ of these ranges: different ones")
             self.status.setText(text + ("   ·   " + T("dashed: the one it has; solid: with these settings") if has_eq else ""))
-            self.status.setStyleSheet(f"font-size:12px; color:{REF if has_eq else '#9aa1ad'};")
+            self.status.setStyleSheet(f"font-size:12px; color:{PROF if has_eq else '#9aa1ad'};")
         else:
             self.status.setText("")
         self.remove_btn.setEnabled(bool(has_eq))

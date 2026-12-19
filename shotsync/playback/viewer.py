@@ -186,7 +186,7 @@ class CompareView(QWidget):
         self.reference = self.source = None
         self.src_rect = None
         self.mode, self.alpha, self.wipe = "side", 0.5, 0.5
-        self.show_src = self.show_dst = True  # the eye of the source (V2) and reference (V1) tracks
+        self.show_src = self.show_ref = True  # the eye of the source (V2) and reference (V1) tracks
         self.src_off = False  # the reference time is outside every segment: no source picture there
         self.pip_w, self.pip_dx, self.pip_dy = 0.32, 16.0, 16.0  # width (part of the picture), from the corner
         self.drag = None
@@ -245,14 +245,14 @@ class CompareView(QWidget):
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#0c0e12"))
-        src_label, dst_label, loading, no_source = self.labels
+        src_label, ref_label, loading, no_source = self.labels
         source = None if self.src_off else self.source  # outside the segments: no source picture
         if self.reference is None:
             p.setPen(QColor("#9aa1ad"))
             p.drawText(self.rect(), Qt.AlignCenter, loading)
             return
-        if not (self.show_src and self.show_dst):  # one of the two hidden: the other one alone, whole
-            img, label = (source, src_label) if self.show_src else (self.reference, dst_label) if self.show_dst else (None, "")
+        if not (self.show_src and self.show_ref):  # one of the two hidden: the other one alone, whole
+            img, label = (source, src_label) if self.show_src else (self.reference, ref_label) if self.show_ref else (None, "")
             if img is not None:
                 r = self._fit(img.width(), img.height(), QRectF(self.rect()))
                 p.drawImage(r, img)
@@ -274,7 +274,7 @@ class CompareView(QWidget):
                 p.drawText(left, Qt.AlignCenter, no_source)
             r = self._fit(self.reference.width(), self.reference.height(), right)
             p.drawImage(r, self.reference)
-            self._chip(p, dst_label, r.x() + 8, r.y() + 8)
+            self._chip(p, ref_label, r.x() + 8, r.y() + 8)
             return
         r = self._reference_rect()
         p.drawImage(r, self.reference)
@@ -290,7 +290,7 @@ class CompareView(QWidget):
             p.setBrush(QColor("#e6e8ec"))
             p.drawPolygon([q.topLeft(), q.topLeft() + QPointF(14, 0), q.topLeft() + QPointF(0, 14)])
             self._chip(p, src_label, q.x() + 8, q.bottom() - 28)
-            self._chip(p, dst_label, r.x() + 8, r.y() + 8)
+            self._chip(p, ref_label, r.x() + 8, r.y() + 8)
         elif self.mode == "wipe" and source is not None:
             x = r.x() + r.width() * self.wipe
             p.save()
@@ -303,17 +303,17 @@ class CompareView(QWidget):
             p.setBrush(QColor("#ffffff"))
             p.drawEllipse(QPointF(x, r.center().y()), 7, 7)
             self._chip(p, src_label, r.x() + 8, r.y() + 8)
-            self._chip(p, dst_label, r.right() - 8, r.y() + 8, right=True)
+            self._chip(p, ref_label, r.right() - 8, r.y() + 8, right=True)
         elif self.mode == "overlay" and source is not None:
             p.setOpacity(self.alpha)
             p.drawImage(s, source)
             p.setOpacity(1)
-            self._chip(p, f"{src_label} {round(self.alpha * 100)} % · {dst_label}", r.x() + 8, r.y() + 8)
+            self._chip(p, f"{src_label} {round(self.alpha * 100)} % · {ref_label}", r.x() + 8, r.y() + 8)
         elif self.mode == "diff" and source is not None:
             p.setCompositionMode(QPainter.CompositionMode_Difference)
             p.drawImage(s, source)
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-            self._chip(p, f"{src_label} − {dst_label}", r.x() + 8, r.y() + 8)
+            self._chip(p, f"{src_label} − {ref_label}", r.x() + 8, r.y() + 8)
 
     # --- mouse: the picture in picture moves and resizes; the wipe line moves
 
@@ -615,16 +615,16 @@ class EditorPlayer(Player):
         key frame near t is decoded (one picture instead of all those from the key frame on)."""
         w, h = self._frame_size()
         n = int(t * self.fps + 1e-6)  # the frame that starts at or before t (half a frame earlier: see compare_frames)
-        tgt_t = max(0.0, (n - 0.5) / self.fps)
+        ref_t = max(0.0, (n - 0.5) / self.fps)
         src_t = None
         if self.src_filter is not None:
             a = int(round(source_frame(self.d, n / self.fps)[0]))
             src_t = max(0.0, (a - 0.5) / self.src_fps) if a >= 0 else None
-        tgt = self._still_reference(tgt_t, w, h, fast)
+        ref = self._still_reference(ref_t, w, h, fast)
         src = self._still_source(src_t, fast) if src_t is not None else None
         self._still_inside = (req, source_frame(self.d, n / self.fps)[1])
         try:
-            self._still.emit(req, tgt, src)
+            self._still.emit(req, ref, src)
         except RuntimeError:  # the viewer was replaced meanwhile (the editor's changes): nothing to show
             pass
 
@@ -701,12 +701,12 @@ class EditorPlayer(Player):
                            capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         return QImage(r.stdout[: fw * fh * 3], fw, fh, fw * 3, QImage.Format_RGB888).copy() if len(r.stdout) >= fw * fh * 3 else None
 
-    def _show_still(self, req: int, tgt, src) -> None:
+    def _show_still(self, req: int, ref, src) -> None:
         if req <= self.still_shown or not self.paused:  # (an older frame, or playing again meanwhile)
             return
         self.still_shown = req
-        if tgt is not None:
-            self.picture.show_frame(tgt)
+        if ref is not None:
+            self.picture.show_frame(ref)
         r, inside = getattr(self, "_still_inside", (None, True))
         if r == req:
             self._source_here(inside)
@@ -717,9 +717,9 @@ class EditorPlayer(Player):
     def set_tracks(self, t: dict) -> None:
         """The eye and the mute of the tracks: which pictures are shown, which audio is heard (a change of the
         audio plays again from where it is)."""
-        self.picture.show_src, self.picture.show_dst = bool(t.get("show_src", True)), bool(t.get("show_dst", True))
+        self.picture.show_src, self.picture.show_ref = bool(t.get("show_src", True)), bool(t.get("show_ref", True))
         self.picture.update()
-        mute = (bool(t.get("mute_src")), bool(t.get("mute_tgt")))
+        mute = (bool(t.get("mute_src")), bool(t.get("mute_ref")))
         if mute != self.mute:
             self.mute = mute
             if not self.paused:

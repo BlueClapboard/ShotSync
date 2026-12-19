@@ -79,13 +79,13 @@ def _mw_init(names, shapes, long: int, max_lag: int, sr: int) -> None:
 
     _MW["shm"] = [shared_memory.SharedMemory(name=n) for n in names]
     _MW["x_src"] = np.ndarray(shapes[0], dtype=np.float32, buffer=_MW["shm"][0].buf)
-    _MW["x_dst"] = np.ndarray(shapes[1], dtype=np.float32, buffer=_MW["shm"][1].buf)
+    _MW["x_ref"] = np.ndarray(shapes[1], dtype=np.float32, buffer=_MW["shm"][1].buf)
     _MW.update(long=long, max_lag=max_lag, sr=sr)
 
 
-def _measure_one(x_src: np.ndarray, x_dst: np.ndarray, p, cands, long: int, max_lag: int, sr: int):
+def _measure_one(x_src: np.ndarray, x_ref: np.ndarray, p, cands, long: int, max_lag: int, sr: int):
     """One 6 s window: the best of the candidate segments (j, A, reliability, gain)."""
-    ref = x_dst[p : p + long]
+    ref = x_ref[p : p + long]
     if np.std(ref) < 1e-4:
         return None
     best = None
@@ -105,7 +105,7 @@ def _measure_one(x_src: np.ndarray, x_dst: np.ndarray, p, cands, long: int, max_
 def _mw_batch(batch):
     """Worker process: measures a batch of windows."""
     return [
-        _measure_one(_MW["x_src"], _MW["x_dst"], p, cands, _MW["long"], _MW["max_lag"], _MW["sr"])
+        _measure_one(_MW["x_src"], _MW["x_ref"], p, cands, _MW["long"], _MW["max_lag"], _MW["sr"])
         for p, cands in batch
     ]
 
@@ -118,7 +118,7 @@ def measure_windows(*args, **kw):
         return _measure_windows(*args, **kw)
 
 
-def _measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_lag: int, sr: int, quiet=False):
+def _measure_windows(x_src: np.ndarray, x_ref: np.ndarray, jobs, long: int, max_lag: int, sr: int, quiet=False):
     """Measures all the windows, spread over the processor cores (the audio is shared in memory, not
     copied). If that is not possible, one at a time as before. quiet: without a progress bar."""
     import time
@@ -133,7 +133,7 @@ def _measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_
     if xp is not None and total:
         try:
             out = measure_windows_batched(
-                x_src, x_dst, jobs, long, max_lag, sr, xp,
+                x_src, x_ref, jobs, long, max_lag, sr, xp,
                 show=lambda d, n: show(_t("measuring the audio offset (graphics card)"), d, n, begin_t),
             )
             end()
@@ -146,9 +146,9 @@ def _measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_
             from concurrent.futures import ProcessPoolExecutor
             from multiprocessing import shared_memory
 
-            shm = [shared_memory.SharedMemory(create=True, size=max(1, x.nbytes)) for x in (x_src, x_dst)]
+            shm = [shared_memory.SharedMemory(create=True, size=max(1, x.nbytes)) for x in (x_src, x_ref)]
             try:
-                for m, x in zip(shm, (x_src, x_dst)):
+                for m, x in zip(shm, (x_src, x_ref)):
                     np.ndarray(x.shape, dtype=np.float32, buffer=m.buf)[:] = x
                 size = 40
                 batches = [jobs[i : i + size] for i in range(0, total, size)]
@@ -159,7 +159,7 @@ def _measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_
                     cores,
                     mp_context=multiprocessing.get_context("spawn"),
                     initializer=_mw_init,
-                    initargs=([m.name for m in shm], [x_src.shape, x_dst.shape], long, max_lag, sr),
+                    initargs=([m.name for m in shm], [x_src.shape, x_ref.shape], long, max_lag, sr),
                 ) as ex:
                     futures = {ex.submit(_mw_batch, batch_): i for i, batch_ in enumerate(batches)}
                     done_list = 0
@@ -186,7 +186,7 @@ def _measure_windows(x_src: np.ndarray, x_dst: np.ndarray, jobs, long: int, max_
     for num, (p, cands) in enumerate(jobs, 1):
         if num % 20 == 0 or num == total:
             show(_t("measuring the audio offset"), num, total, begin_t)
-        out.append(_measure_one(x_src, x_dst, p, cands, long, max_lag, sr))
+        out.append(_measure_one(x_src, x_ref, p, cands, long, max_lag, sr))
     end()
     return out
 

@@ -327,8 +327,8 @@ def stereo_matrix(names: list):
 def _eq_curves(d: dict, blocks: list, source: str, reference: str, speed: float, keep_pitch: bool) -> dict:
     """The equalization of each reference audio range (audio/eq: the same calculation as the export's), by the
     index of its block."""
-    ref, manual_all = d.get("eq"), d.get("gap_eq") or []
-    if not ref and not manual_all:
+    base, manual_all = d.get("eq"), d.get("gap_eq") or []
+    if not base and not manual_all:
         return {}
     options = d.get("options", {})
     ps = eq.load_profile(source, int(options.get("source_track") or 0), speed, reference)
@@ -345,7 +345,7 @@ def _eq_curves(d: dict, blocks: list, source: str, reference: str, speed: float,
         if x[2] is not None or x[8]:
             continue
         manual = next((e for e in manual_all if x[0] <= float(e["t"]) < x[1]), None)
-        c = eq.range_curve(x[0], x[1], side(k - 1), side(k + 1), k == 0 or k == len(blocks) - 1, ref, prof, speed,
+        c = eq.range_curve(x[0], x[1], side(k - 1), side(k + 1), k == 0 or k == len(blocks) - 1, base, prof, speed,
                            keep_pitch, manual, d.get("eq_auto", True))  # fmt: skip
         if c is not None and np.abs(c).max() >= 0.05:
             out[k] = c
@@ -366,7 +366,7 @@ def build_graph(d: dict, source: str, reference: str, t: float, keep_pitch: bool
     if track_s < 0 or not info_t["video"]:
         raise RuntimeError("the source has no audio or the reference has no picture")
     idx_s, sr_s = info_s["audio"][track_s]
-    src, tgt = _escape(source), _escape(reference)
+    src, ref = _escape(source), _escape(reference)
     gain = float(d.get("reference_gain") or 1.0)
     fmt = f"aresample={SR},aformat=sample_fmts=fltp:sample_rates={SR}:channel_layouts={layout}"
     if abs(speed - 1) < 1e-6:
@@ -446,7 +446,7 @@ def build_graph(d: dict, source: str, reference: str, t: float, keep_pitch: bool
             else:
                 idx_t = info_t["audio"][max(track_t, 0)][0]
                 c = curves.get(k)  # (its equalization: before the trim, so that it has the audio around it)
-                piece(a, b, f"amovie={tgt}:s={idx_t}:sp={max(a - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
+                piece(a, b, f"amovie={ref}:s={idx_t}:sp={max(a - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
                             + (f"{eq.ffmpeg_filter(c)}," if c is not None else "")
                             + f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + ext + 0.5:.6f},"
                             f"asetpts=PTS-{info_t['start'] + a:.6f}/TB,{TIMING},"
@@ -481,14 +481,14 @@ def build_graph(d: dict, source: str, reference: str, t: float, keep_pitch: bool
         idx_t = info_t["audio"][max(track_t, 0)][0]
         stop = end if end is not None else total
         n = int(round(stop * SR)) - int(round(t * SR))
-        lines.append(f"amovie={tgt}:s={idx_t}:sp={max(t - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
+        lines.append(f"amovie={ref}:s={idx_t}:sp={max(t - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
                      f"atrim=start={info_t['start'] + t:.6f}:duration={stop - t + 0.5:.6f},"
                      f"asetpts=PTS-{info_t['start'] + t:.6f}/TB,{TIMING},{fmt},apad,atrim=end_sample={n},"
                      f"asetpts=PTS-STARTPTS[a2]")  # fmt: skip
         lines.append(f"{cur}[a2]amix=inputs=2:duration=first:normalize=0[out1]")
     else:
         lines.append(f"{cur}anull[out1]")
-    video = (f"movie={tgt}:s={info_t['video'][0]}:sp={max(t - 3, 0):.3f}:format_opts=analyzeduration=5000000,"
+    video = (f"movie={ref}:s={info_t['video'][0]}:sp={max(t - 3, 0):.3f}:format_opts=analyzeduration=5000000,"
              f"trim=start={info_t['start'] + t:.6f}" + (f":end={info_t['start'] + end:.6f}" if end else "")
              + ",setpts=PTS-STARTPTS[out0]")  # fmt: skip
     lines.append(video)

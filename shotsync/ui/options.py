@@ -486,9 +486,9 @@ class Options:
         """The tracks of the MKV in their order, each {id, kind, source, codec, name, lang, default, forced, on}.
         By default: reference video, synced audio, synced subtitles, reference audio, reference subtitles; the order and
         values changed by hand (V.mkv_layout) on top. The synced subtitles are ticked with subs_off['mkv']."""
-        src, dst = self.info.get("source") or {}, self.info.get("reference") or {}
+        src, ref = self.info.get("source") or {}, self.info.get("reference") or {}
         items = []
-        v = dst.get("video")
+        v = ref.get("video")
         if v:
             items.append({"id": "tv0", "kind": "Video", "source": False, "codec": codec_name(v.get("codec")),
                           "name": v.get("title") or "", "lang": v.get("language") or "und", "default": True, "forced": False})
@@ -517,11 +517,11 @@ class Options:
                 lang = lang or "und"
             items.append({"id": it["id"], "kind": "Subtitles", "source": True, "codec": codec, "name": name, "lang": lang,
                           "default": False, "forced": forced, "on": it["key"] not in off, "sub_key": it["key"]})
-        for i, t in enumerate(dst.get("audio") or []):
+        for i, t in enumerate(ref.get("audio") or []):
             items.append({"id": f"ta{i}", "kind": "Audio", "source": False,
                           "codec": f"{codec_name(t.get('codec'))} {t.get('channels') or ''}ch".strip(),
                           "name": t.get("title") or "", "lang": t.get("language") or "und", "default": False, "forced": False})
-        for i, t in enumerate(dst.get("sub_tracks") or []):
+        for i, t in enumerate(ref.get("sub_tracks") or []):
             items.append({"id": f"ts{i}", "kind": "Subtitles", "source": False, "codec": codec_name(t.get("codec")),
                           "name": t.get("title") or "", "lang": t.get("language") or "und",
                           "default": bool(t.get("default")), "forced": bool(t.get("forced"))})

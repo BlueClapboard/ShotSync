@@ -224,51 +224,51 @@ def _k_weight() -> np.ndarray:
 _KW = None
 
 
-def curve(ref, dst, amount: float = 1.0, smoothing: int = SMOOTHING):
-    """The curve (dB per band) that makes a spectrum dst sound like ref: smoothed (smoothing: bands, see
+def curve(want, have, amount: float = 1.0, smoothing: int = SMOOTHING):
+    """The curve (dB per band) that makes a spectrum have sound like want: smoothed (smoothing: bands, see
     SMOOTHINGS), at most ±LIMIT and as loud as without it. None if either is missing."""
     global _KW
-    if ref is None or dst is None:
+    if want is None or have is None:
         return None
-    ref, dst = np.asarray(ref, np.float64), np.asarray(dst, np.float64)
-    c = ref - dst
-    weak = (ref < ref.max() - WEAK) | (dst < dst.max() - WEAK)
+    want, have = np.asarray(want, np.float64), np.asarray(have, np.float64)
+    c = want - have
+    weak = (want < want.max() - WEAK) | (have < have.max() - WEAK)
     c[weak] = 0.0
     c = np.clip(_smooth(c, smoothing), -LIMIT, LIMIT) * float(amount)
-    return _loudness_neutral(c, dst)
+    return _loudness_neutral(c, have)
 
 
-def _loudness_neutral(c: np.ndarray, dst: np.ndarray) -> np.ndarray:
+def _loudness_neutral(c: np.ndarray, have: np.ndarray) -> np.ndarray:
     global _KW
     if _KW is None:
         _KW = _k_weight()
-    w = 10 ** (dst / 10) * _KW
+    w = 10 ** (have / 10) * _KW
     if w.sum() > 0:
         c = c - 10 * np.log10((w * 10 ** (c / 10)).sum() / w.sum())
     return np.round(np.clip(c, -LIMIT, LIMIT), 2)
 
 
-def baseline(segs, src_frames, dst_frames) -> dict | None:
+def baseline(segs, src_frames, ref_frames) -> dict | None:
     """The overall baseline: the mean spectrum of the source audio (as measured) and of the reference audio over
     all the material both share, from their profiles. segs: (start, end, A) on the reference's timeline."""
-    if src_frames is None or dst_frames is None:
+    if src_frames is None or ref_frames is None:
         return None
-    s, d = _shared(segs, src_frames, dst_frames)
+    s, d = _shared(segs, src_frames, ref_frames)
     if s is None:
         return None
     return {"source": np.round(s, 2).tolist(), "reference": np.round(d, 2).tolist(), "version": PROFILE_VERSION}
 
 
-def _shared(segs, src_frames, dst_frames, minimum: int = 3):
+def _shared(segs, src_frames, ref_frames, minimum: int = 3):
     """The mean spectra of the seconds where both audios play the same thing (neither silent)."""
     S, D = [], []
     for a, b, A in segs:
         i = np.arange(int(math.ceil(a / FRAME)), int(b / FRAME))
         j = i - int(round(A / FRAME))
-        ok = (i >= 0) & (i < len(dst_frames)) & (j >= 0) & (j < len(src_frames))
+        ok = (i >= 0) & (i < len(ref_frames)) & (j >= 0) & (j < len(src_frames))
         if ok.any():
             S.append(src_frames[j[ok]])
-            D.append(dst_frames[i[ok]])
+            D.append(ref_frames[i[ok]])
     if not S:
         return None, None
     S, D = np.concatenate(S), np.concatenate(D)
@@ -279,7 +279,7 @@ def _shared(segs, src_frames, dst_frames, minimum: int = 3):
     return p(S), p(D)
 
 
-def range_curve(a: float, b: float, left, right, edge: bool, ref: dict | None, profiles, speed: float,
+def range_curve(a: float, b: float, left, right, edge: bool, base: dict | None, profiles, speed: float,
                 keep_pitch: bool, manual: dict | None = None, auto: bool = True):  # fmt: skip
     """The curve of the reference audio in the range [a, b) (s) without source audio, or None (no equalization).
     left / right: the source clip right before and right after it, (start, end, A), or None. edge: at the start
@@ -296,11 +296,11 @@ def range_curve(a: float, b: float, left, right, edge: bool, ref: dict | None, p
             return np.round(np.clip(c, -LIMIT, LIMIT), 2)
         scale = float(manual.get("amount", 1.0))
         auto = True  # (the automatic one chosen in EQ Match: even with the option off)
-    if not auto or not ref or len(ref.get("source") or []) != len(BANDS):
+    if not auto or not base or len(base.get("source") or []) != len(BANDS):
         return None
-    src = heard(np.asarray(ref["source"]), speed, keep_pitch)
-    dst = np.asarray(ref["reference"], np.float64)
-    c = curve(src, dst)
+    src = heard(np.asarray(base["source"]), speed, keep_pitch)
+    ref = np.asarray(base["reference"], np.float64)
+    c = curve(src, ref)
     if profiles is None or edge or c is None:
         return c if c is None or scale == 1.0 else np.round(c * scale, 2)
     sf, df = profiles
@@ -315,7 +315,7 @@ def range_curve(a: float, b: float, left, right, edge: bool, ref: dict | None, p
     s, d = _shared(near, sf, df)
     if s is not None:
         local = curve(heard(s, speed, keep_pitch), d)
-        c = _loudness_neutral(c + np.clip(local - c, -LOCAL_MAX, LOCAL_MAX), dst)
+        c = _loudness_neutral(c + np.clip(local - c, -LOCAL_MAX, LOCAL_MAX), ref)
     return c if scale == 1.0 else np.round(c * scale, 2)
 
 

@@ -34,7 +34,7 @@ class TimelineDrawing:
         g.save()
         g.setClipRect(QRectF(LABEL, 0, W - LABEL - 8, self.height()))
         self.draw_sync(g, rows["sync"])
-        self.draw_clip(g, 0, self.m.duration, rows["frames"], theme.CLIP_COLORS["dst"], self.reference.replace("\\", "/").split("/")[-1])
+        self.draw_clip(g, 0, self.m.duration, rows["frames"], theme.CLIP_COLORS["ref"], self.reference.replace("\\", "/").split("/")[-1])
         self.draw_picture(g, rows["picture"])
         self.draw_source_audio(g, rows["source"])
         self.draw_reference_audio(g, rows["reference"])

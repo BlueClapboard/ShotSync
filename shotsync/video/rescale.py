@@ -148,15 +148,15 @@ def _warp(img: np.ndarray, scale: float, dx: float, dy: float) -> np.ndarray:
     return cv2.warpAffine(img, m, (w, h))
 
 
-def _fit(src: np.ndarray, tgt: np.ndarray) -> tuple:
+def _fit(src: np.ndarray, ref: np.ndarray) -> tuple:
     """Size and position of the source picture that fit the reference best: (similarity, scale, dx, dy)."""
     import cv2
 
-    window = cv2.createHanningWindow(tgt.shape[::-1], cv2.CV_32F)
+    window = cv2.createHanningWindow(ref.shape[::-1], cv2.CV_32F)
 
     def score(s):
-        (dx, dy), _ = cv2.phaseCorrelate(_warp(src, s, 0, 0), tgt, window)
-        return _ncc(_warp(src, s, dx, dy), tgt, _shown(tgt.shape, s, dx, dy)), s, dx, dy
+        (dx, dy), _ = cv2.phaseCorrelate(_warp(src, s, 0, 0), ref, window)
+        return _ncc(_warp(src, s, dx, dy), ref, _shown(ref.shape, s, dx, dy)), s, dx, dy
 
     best, s = (-2.0, 1.0, 0.0, 0.0), MIN_SCALE
     while s <= MAX_SCALE:

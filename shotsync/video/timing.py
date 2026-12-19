@@ -98,8 +98,8 @@ def increasing_chain(anchors):
 FILM_RATES = (24000 / 1001, 24.0, 25.0)
 
 
-def time_scale(coarse, fps_src: float, fps_dst: float):
-    """Speed of the source relative to the reference ACCORDING TO THE METADATA (fps_src / fps_dst), for the
+def time_scale(coarse, fps_src: float, fps_ref: float):
+    """Speed of the source relative to the reference ACCORDING TO THE METADATA (fps_src / fps_ref), for the
     video and for the audio. A measured speed is never used.
 
     Only exception: if the frame rates differ only by the 0.1 % of NTSC (23.976 vs 24, 29.97 vs 30), the
@@ -107,15 +107,15 @@ def time_scale(coarse, fps_src: float, fps_dst: float):
     video then chooses between those two possibilities, both taken from the metadata.
 
     Returns (scale, description): t_reference = scale * t_source + offset."""
-    meta = fps_src / fps_dst
+    meta = fps_src / fps_ref
     if abs(meta - 1) < 1e-6:
         return 1.0, _t("same speed (metadata)")
     ntsc = abs(abs(meta - 1) - 0.001) <= 0.0002
     if ntsc:
-        dup = _t("the reference") if fps_dst > fps_src else _t("the source")
+        dup = _t("the reference") if fps_ref > fps_src else _t("the source")
         candidates = {
             _t("same speed: {0} has 1 duplicated frame every 1000 to go from {1:.3f} to {2:.3f} fps").format(
-                dup, min(fps_src, fps_dst), max(fps_src, fps_dst)
+                dup, min(fps_src, fps_ref), max(fps_src, fps_ref)
             ): 1.0,
             _t("according to the metadata x{0:.5f}").format(meta): meta,
         }
@@ -123,15 +123,15 @@ def time_scale(coarse, fps_src: float, fps_dst: float):
         # PAL (25 vs 23.976/24) or another large difference: normally it is sped up, but there is PAL video at
         # real speed (converted by repeating or blending fields, like NTSC telecine). The video decides
         # between those two possibilities.
-        faster = _t("the source") if fps_src > fps_dst else _t("the reference")
+        faster = _t("the source") if fps_src > fps_ref else _t("the reference")
         candidates = {
             _t("according to the metadata x{0:.5f} (e.g. PAL speed-up)").format(meta): meta,
             _t(
                 "same speed: {0} runs at {1:.3f} fps without speed-up (repeated fields or frames, like a telecine)"
-            ).format(faster, max(fps_src, fps_dst)): 1.0,
+            ).format(faster, max(fps_src, fps_ref)): 1.0,
         }
     a = np.array([x for x, _ in coarse], float) / fps_src
-    n = np.array([y for _, y in coarse], float) / fps_dst
+    n = np.array([y for _, y in coarse], float) / fps_ref
     da_l, dn_l = [], []
     for jump in (1, 2, 4, 8, 16, 32, 64, 128, 256, 512):
         if jump >= len(a):
@@ -143,7 +143,7 @@ def time_scale(coarse, fps_src: float, fps_dst: float):
     if not da_l or sum(len(x) for x in da_l) < 10:
         return meta, _t("according to the metadata x{0:.5f}").format(meta)
     da, dn = np.concatenate(da_l), np.concatenate(dn_l)
-    tol = 1.5 / fps_dst
+    tol = 1.5 / fps_ref
     votes = {k: int(np.sum(np.abs(dn - c * da) < tol)) for k, c in candidates.items()}
     for k, v in votes.items():
         log.info(
@@ -157,13 +157,13 @@ def time_scale(coarse, fps_src: float, fps_dst: float):
     return candidates[name_], name_
 
 
-def forced_speed(param_value: str, fps_src: float, fps_dst: float):
+def forced_speed(param_value: str, fps_src: float, fps_ref: float):
     """--speed: 'same', 'fps' (from the metadata, e.g. PAL 25/23.976) or a number."""
     if param_value == "same":
         return 1.0, _t("same speed (forced with --speed)")
     if param_value == "fps":
-        return fps_src / fps_dst, _t("according to the frame rates x{0:.5f} (forced with --speed)").format(
-            fps_src / fps_dst
+        return fps_src / fps_ref, _t("according to the frame rates x{0:.5f} (forced with --speed)").format(
+            fps_src / fps_ref
         )
     try:
         if "/" in param_value:

@@ -55,8 +55,8 @@ def snapshots(folder: Path, diffs: list, source: Video, reference: Video) -> Non
         progress_bar(_t("generating snapshots"), k - 1, len(diffs))
         # last common frame before, first and last frame of the difference, first common frame after
         ia = [d["a0"] - 1, d["a0"], d["a1"], d["a1"] + 1] if d["frames_src"] > 0 else [d["a0"] - 1, d["a0"]]
-        in_ = [d["n0"] - 1, d["n0"], d["n1"], d["n1"] + 1] if d["frames_dst"] > 0 else [d["n0"] - 1, d["n0"]]
-        fa, fn = row(source, ia, _t("SRC")), row(reference, in_, _t("TGT"))
+        in_ = [d["n0"] - 1, d["n0"], d["n1"], d["n1"] + 1] if d["frames_ref"] > 0 else [d["n0"] - 1, d["n0"]]
+        fa, fn = row(source, ia, _t("SRC")), row(reference, in_, _t("REF"))
         width = max(fa.shape[1], fn.shape[1])
         fa = cv2.copyMakeBorder(fa, 0, 4, 0, width - fa.shape[1], cv2.BORDER_CONSTANT)
         fn = cv2.copyMakeBorder(fn, 0, 0, 0, width - fn.shape[1], cv2.BORDER_CONSTANT)

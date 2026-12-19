@@ -112,7 +112,7 @@ def sync_lanes(d: dict, T) -> tuple:
     fps = float(d["reference"]["fps"])
     D = d["reference"]["frames"] / fps
     segs = [(t["reference_start"], t["reference_end"], t["offset_seconds"]) for t in d["segments"]]
-    diffs = [(x["n0"] / fps, (x["n0"] + max(x["frames_dst"], 0)) / fps, x["kind"]) for x in d["differences"]]
+    diffs = [(x["n0"] / fps, (x["n0"] + max(x["frames_ref"], 0)) / fps, x["kind"]) for x in d["differences"]]
     audio = sorted((g["start"], g["end"], g["measured"], g["A"]) for g in d.get("audio", []))
     pic = [(a, b, "ok", f"{tc(a)} – {tc(b)} · {T('offset')} {off:.3f} s") for a, b, off in segs]
     for a, b, k in diffs:

@@ -203,11 +203,11 @@ def _shot_framing(source: Video, reference: Video, pn, d: float, a_de, samples_)
     if chosen:
         imgs = [(_active(source, int(round(a_de(i)))), _active(reference, i)) for i in chosen]
         fixed_src = [_image_signature(A, source.mode)[0] for A, _ in imgs]
-        fixed_dst = [_image_signature(B, reference.mode)[0] for _, B in imgs]
-        base = np.mean([fa @ fn for fa, fn in zip(fixed_src, fixed_dst)])
+        fixed_ref = [_image_signature(B, reference.mode)[0] for _, B in imgs]
+        base = np.mean([fa @ fn for fa, fn in zip(fixed_src, fixed_ref)])
         best = (base, None)
         det_src = [_detail_signature(A) for A, _ in imgs]
-        det_dst = [_detail_signature(B) for _, B in imgs]
+        det_ref = [_detail_signature(B) for _, B in imgs]
         # every framing (which version is zoomed in, zoom, position) compared with the normal signature and
         # with the detail only (without the large light differences: very dark images where the lighting of
         # each version differs); each window is cut once and used for both. The best is then chosen in the
@@ -227,8 +227,8 @@ def _shot_framing(source: Video, reference: Video, pn, d: float, a_de, samples_)
                             det.append(det_src[k] @ _detail_signature(w))
                         else:
                             w = _window(A, z, fx, fy)
-                            img.append(_image_signature(w, source.mode)[0] @ fixed_dst[k])
-                            det.append(_detail_signature(w) @ det_dst[k])
+                            img.append(_image_signature(w, source.mode)[0] @ fixed_ref[k])
+                            det.append(_detail_signature(w) @ det_ref[k])
                     out.append((float(fx), float(fy), np.mean(img), np.mean(det)))
             return out
 
@@ -237,7 +237,7 @@ def _shot_framing(source: Video, reference: Video, pn, d: float, a_de, samples_)
             for fx, fy, s, _ in out:
                 if s > best[0]:
                     best = (s, (which, z, fx, fy))
-        s = np.mean([fa @ fn for fa, fn in zip(det_src, det_dst)])
+        s = np.mean([fa @ fn for fa, fn in zip(det_src, det_ref)])
         if s > best[0]:
             best = (s, ("a", 1.0, 0.5, 0.5, True))
         for (which, z), out in zip(grid, found):
@@ -364,7 +364,7 @@ def verify_shot(
 
 
 def different_length_shots(
-    segments: list, source: Video, reference: Video, ratio: float, shots_src: list, shots_dst: list, rules=None
+    segments: list, source: Video, reference: Video, ratio: float, shots_src: list, shots_ref: list, rules=None
 ):
     """Shots of different length: a reference shot between two segments that are already synced (with different
     offsets: if it is the same, it is an unverified range) that is clearly the same picture as a part of
@@ -376,7 +376,7 @@ def different_length_shots(
     the common frames one by one, and the one with the most matches is kept, if it matches with the same
     picture criterion as the first shot of a segment. The extra frames are left out. Whatever the
     neighbouring segments had extended into the shot is removed from them."""
-    if abs(ratio - 1) > 1e-6 or not shots_src or not shots_dst:
+    if abs(ratio - 1) > 1e-6 or not shots_src or not shots_ref:
         return segments
     T = sorted(segments, key=lambda t: t.n(t.a0, ratio))
     covered = np.zeros(len(reference), bool)
@@ -384,7 +384,7 @@ def different_length_shots(
         covered[max(0, t.n(t.a0, ratio)) : t.n(t.a1, ratio) + 1] = True
     matched = set().union(*[getattr(t, "matched_shots", set()) for t in T]) if T else set()
     new_items, used = [], set()
-    for pn in shots_dst:
+    for pn in shots_ref:
         # already matched as a whole shot by a segment, or fully covered: not a shot of different length
         if (pn.start, pn.end) in matched or covered[pn.start : pn.end + 1].all():
             continue
@@ -560,14 +560,14 @@ def different_length_shots(
     return sorted(segments + new_items, key=lambda t: t.n(t.a0, ratio))
 
 
-def trim_segment_starts(segments: list, source: Video, reference: Video, ratio: float, shots_dst: list):
+def trim_segment_starts(segments: list, source: Video, reference: Video, ratio: float, shots_ref: list):
     """The start of each segment is checked frame by frame, with the normal comparison and, if it does not
     match, with the corrected framing or only the detail (as in very dark images). If the first frames do
     not match and there is an abrupt picture change in the source (a cut, seen with the normal or the
     detail comparison), whatever comes before that cut is removed."""
     if abs(ratio - 1) > 1e-6:
         return segments
-    starts_list = np.array([p.start for p in shots_dst], int)
+    starts_list = np.array([p.start for p in shots_ref], int)
     threshold = state.run.match_threshold - 0.10
 
     def matches(f, d):
@@ -576,7 +576,7 @@ def trim_segment_starts(segments: list, source: Video, reference: Video, ratio: 
             return False
         if source.sim(fa, reference, f) >= threshold:
             return True
-        pn = shots_dst[max(0, int(np.searchsorted(starts_list, f, side="right")) - 1)]
+        pn = shots_ref[max(0, int(np.searchsorted(starts_list, f, side="right")) - 1)]
         mu = [i for i in _dense_samples(pn) if reference.valid[i] and 0 <= i - int(d) < len(source)]
         enc = _shot_framing(source, reference, pn, d, lambda i: i - d, mu) if mu else None
         return enc is not None and _framing_similarity(source, fa, reference, f, enc) >= threshold

@@ -308,7 +308,7 @@ def analysis_model(path: str, reference: str, source: str = "", source_track=0, 
         "duration": d["reference"]["frames"] / fps,
         "segments": [[t["reference_start"], t["reference_end"], t["offset_seconds"]] for t in d["segments"]],
         "differences": [
-            [x["n0"] / fps, (x["n0"] + max(x["frames_dst"], 0)) / fps, x["kind"], max(x["frames_src"], 0)]
+            [x["n0"] / fps, (x["n0"] + max(x["frames_ref"], 0)) / fps, x["kind"], max(x["frames_src"], 0)]
             for x in d["differences"]
         ],
         "splices": [[e["t"], e["D"], bool(e["silence"])] for e in d.get("splices", [])],

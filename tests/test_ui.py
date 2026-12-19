@@ -57,7 +57,7 @@ def analysis_json(source: Path, reference: Path) -> dict:
             "speed": 1.0, "audio_speed": 1.0, "ratio": 1.0, "reference_gain": 1.0, "audio_analysed": True,
             "segments": segs, "audio": audio,
             "differences": [{"kind": "missing_from_source", "a0": 120, "a1": 119, "n0": 120, "n1": 132,
-                             "frames_src": 0, "frames_dst": 13}],
+                             "frames_src": 0, "frames_ref": 13}],
             "splices": [], "audio_found": [], "markers": [], "gap_gains": []}  # fmt: skip
 
 

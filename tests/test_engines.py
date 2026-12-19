@@ -200,16 +200,16 @@ def run_checks(synthetic: Path) -> list:
     def prepare(folder: Path, source_filter: str | None = None, reference_filter: str | None = None) -> Path:
         folder.mkdir(exist_ok=True)
         for name, flt in (("source", source_filter), ("reference", reference_filter)):
-            dst = folder / f"{name}.mkv"
+            out = folder / f"{name}.mkv"
             if flt is None:
-                if not dst.exists():
-                    dst.symlink_to(synthetic / f"{name}.mkv")
+                if not out.exists():
+                    out.symlink_to(synthetic / f"{name}.mkv")
             else:
                 language = "spa" if name == "source" else "eng"
                 subprocess.run(
                     ["ffmpeg", "-v", "error", "-y", "-i", str(synthetic / f"{name}.mkv"), "-filter_complex",
                      f"[0:a]{flt}[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "flac",
-                     "-metadata:s:a:0", f"language={language}", str(dst)],
+                     "-metadata:s:a:0", f"language={language}", str(out)],
                     check=True,
                 )  # fmt: skip
             cache = synthetic / "reference.shotsync" / f"{name}.mkv.signatures.npz"
@@ -233,10 +233,10 @@ def run_checks(synthetic: Path) -> list:
         run_program(folder, "--audio", str(out), "--no-unverified")
         info = audio_info(out, 0)
         mix_src = _analyse_mix(folder / "source.mkv", 0)
-        mix_dst = _analyse_mix(folder / "reference.mkv", 0)
+        mix_ref = _analyse_mix(folder / "reference.mkv", 0)
         check(n, f"{name}: the whole final track with a single layout (the source one)",
               info[1] == wanted_channels,
-              f"{info[1]} channels; source: {mix_src.description}; reference: {mix_dst.description}")  # fmt: skip
+              f"{info[1]} channels; source: {mix_src.description}; reference: {mix_ref.description}")  # fmt: skip
         raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-f", "f32le", "-ar", "48000", "-"],
                              capture_output=True, check=True).stdout  # fmt: skip
         x = np.frombuffer(raw, np.float32).reshape(-1, info[1]).astype(np.float64)

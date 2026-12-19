@@ -21,23 +21,23 @@ def pink(tilt_db_per_octave=0.0, level=-20.0):
 
 
 def test_curve_matches_a_tilt_and_keeps_the_loudness():
-    ref, dst = pink(0), pink(-2)  # the reference 2 dB per octave duller
-    c = eq.curve(ref, dst)
+    want, have = pink(0), pink(-2)  # the reference 2 dB per octave duller
+    c = eq.curve(want, have)
     mid = (eq.BANDS > 200) & (eq.BANDS < 8000)
     slope = np.polyfit(np.log2(eq.BANDS[mid]), c[mid], 1)[0]
     assert abs(slope - 2) < 0.2  # brighter by 2 dB per octave
     assert np.abs(c).max() <= eq.LIMIT
-    w = 10 ** (dst / 10) * eq._KW  # as loud (K-weighted) as without it
+    w = 10 ** (have / 10) * eq._KW  # as loud (K-weighted) as without it
     assert abs(10 * np.log10((w * 10 ** (c / 10)).sum() / w.sum())) < 0.05
-    assert np.allclose(eq.curve(dst, dst), 0, atol=0.01)
-    assert eq.curve(None, dst) is None
+    assert np.allclose(eq.curve(have, have), 0, atol=0.01)
+    assert eq.curve(None, have) is None
 
 
 def test_the_limit_and_the_amount():
-    ref, dst = pink(), pink()
-    ref = ref.copy()
-    ref[60:70] += 30  # a big bump: at most LIMIT
-    c = eq.curve(ref, dst)
+    want, have = pink(), pink()
+    want = want.copy()
+    want[60:70] += 30  # a big bump: at most LIMIT
+    c = eq.curve(want, have)
     assert np.abs(c).max() <= eq.LIMIT + 1e-9
     half = eq.curve(pink(0), pink(-1), 0.5)
     full = eq.curve(pink(0), pink(-1))
@@ -55,25 +55,25 @@ def test_the_pitch_correction_moves_the_source_spectrum():
 
 
 def test_range_curve_manual_off_and_auto():
-    ref = {"source": pink(0).tolist(), "reference": pink(-2).tolist()}
-    auto = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False)
+    base = {"source": pink(0).tolist(), "reference": pink(-2).tolist()}
+    auto = eq.range_curve(10, 20, None, None, False, base, None, 1.0, False)
     assert auto is not None and auto[-20] > auto[20]
-    assert eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False, auto=False) is None
-    assert eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False, {"off": True}) is None
-    learnt = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False, {"curve": [4.0] * N, "amount": 0.5})
+    assert eq.range_curve(10, 20, None, None, False, base, None, 1.0, False, auto=False) is None
+    assert eq.range_curve(10, 20, None, None, False, base, None, 1.0, False, {"off": True}) is None
+    learnt = eq.range_curve(10, 20, None, None, False, base, None, 1.0, False, {"curve": [4.0] * N, "amount": 0.5})
     assert np.allclose(learnt, 2.0)
     assert eq.range_curve(10, 20, None, None, False, None, None, 1.0, False) is None  # an analysis from before
 
 
 def test_local_correction_listens_to_the_source_around():
-    ref = {"source": pink(0).tolist(), "reference": pink(0).tolist()}  # overall: nothing to correct
+    base = {"source": pink(0).tolist(), "reference": pink(0).tolist()}  # overall: nothing to correct
     frames = 60
     sf = np.tile(pink(0), (frames, 1)).astype(np.float32)
     df = np.tile(pink(0), (frames, 1)).astype(np.float32)
     df[20:40] = pink(-2)  # around the range the reference audio is duller than the source
-    c = eq.range_curve(30, 32, (20, 30, 0.0), (32, 40, 0.0), False, ref, (sf, df), 1.0, False)
+    c = eq.range_curve(30, 32, (20, 30, 0.0), (32, 40, 0.0), False, base, (sf, df), 1.0, False)
     assert c[-20] > c[20] and np.ptp(c) <= 2 * eq.LOCAL_MAX + 0.1  # (at most ±4 dB per band over the overall one)
-    edge = eq.range_curve(30, 32, (20, 30, 0.0), (32, 40, 0.0), True, ref, (sf, df), 1.0, False)
+    edge = eq.range_curve(30, 32, (20, 30, 0.0), (32, 40, 0.0), True, base, (sf, df), 1.0, False)
     assert np.allclose(edge, 0, atol=0.01)  # at the start or the end of the film: only the overall baseline
 
 
@@ -185,11 +185,11 @@ def test_saved_equalization(tmp_path):
 def test_eq_match_amount_and_smoothing():
     """EQ Match: the automatic curve by an amount (even with the automatic one off), and the smoothing (1/3 octave
     is the usual one)."""
-    ref = {"source": pink(0).tolist(), "reference": pink(-1).tolist()}
-    full = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False)
-    half = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False, {"amount": 0.5})
+    base = {"source": pink(0).tolist(), "reference": pink(-1).tolist()}
+    full = eq.range_curve(10, 20, None, None, False, base, None, 1.0, False)
+    half = eq.range_curve(10, 20, None, None, False, base, None, 1.0, False, {"amount": 0.5})
     assert np.allclose(half, np.round(full * 0.5, 2))
-    forced = eq.range_curve(10, 20, None, None, False, ref, None, 1.0, False, {"amount": 1.0}, auto=False)
+    forced = eq.range_curve(10, 20, None, None, False, base, None, 1.0, False, {"amount": 1.0}, auto=False)
     assert np.allclose(forced, full)
     bumpy = pink(0).copy()
     bumpy[60:62] += 8
@@ -208,20 +208,20 @@ def test_the_profiles_are_found_outside_the_analysis(tmp_path):
     from shotsync import state
     from shotsync.video.reader import cache_write, track_suffix
 
-    src, tgt = tmp_path / "source.mkv", tmp_path / "reference.mkv"
+    src, ref = tmp_path / "source.mkv", tmp_path / "reference.mkv"
     src.write_bytes(b"x")
-    tgt.write_bytes(b"x")
+    ref.write_bytes(b"x")
     import os
 
-    for f in (src, tgt):  # (the videos older than what was computed from them, as always)
+    for f in (src, ref):  # (the videos older than what was computed from them, as always)
         os.utime(f, (1_000_000_000, 1_000_000_000))
     s = np.zeros((5, N), np.float16)
-    np.savez(cache_write(src, track_suffix(".spectrum.npz", 0), tgt), s=s, track=0, speed=1.04, sr=eq.SR,
+    np.savez(cache_write(src, track_suffix(".spectrum.npz", 0), ref), s=s, track=0, speed=1.04, sr=eq.SR,
              version=eq.PROFILE_VERSION)  # fmt: skip
     before = state.run.reference
     state.run.reference = None
     try:
         assert eq.load_profile(src, 0, 1.04) is None  # (as before: not found)
-        assert eq.load_profile(src, 0, 1.04, tgt).shape == (5, N)
+        assert eq.load_profile(src, 0, 1.04, ref).shape == (5, N)
     finally:
         state.run.reference = before

@@ -44,7 +44,7 @@ EDITOR = {
 }
 SYNC_COLORS = {"ok": OK, "srcaudio": SOURCE_AUDIO, "referenceaudio": REFERENCE_AUDIO, "unverified": UNVERIFIED,
                "diff": DIFF, "segA": "#5d6fa8", "segB": "#4a5a8c"}  # fmt: skip
-CLIP_COLORS = {"src": ("#7f77c6", "#5f57a8"), "dst": ("#56569a", "#42427e"), "audio": ("#3f8a4e", "#2f6e3c"),
+CLIP_COLORS = {"src": ("#7f77c6", "#5f57a8"), "ref": ("#56569a", "#42427e"), "audio": ("#3f8a4e", "#2f6e3c"),
                "audioDim": ("#2f6a3c", "#2f6e3c"), "reference": ("#4c7fb5", "#3a6798")}  # fmt: skip
 MARKER_COLORS = ("#f2c94c", "#e46a6a", "#5fc48a", "#5aa2ff", "#c084fc", "#f0f0f0")
 

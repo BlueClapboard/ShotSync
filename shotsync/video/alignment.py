@@ -627,7 +627,7 @@ def global_alignment(segments: list, source: Video, reference: Video, ratio: flo
     U = state.run.match_threshold - 0.10
     start_t = np.array([t.n(t.a0, ratio) for t in T])
     end_t = np.array([t.n(t.a1, ratio) for t in T])
-    dst_t = [int(round(t.offset_frames)) for t in T]
+    ref_t = [int(round(t.offset_frames)) for t in T]
     NO_OFFSET = None
     chance = _chance_level(T, segs, source, reference, ratio, U)
     log.info(
@@ -643,7 +643,7 @@ def global_alignment(segments: list, source: Video, reference: Video, ratio: flo
         the same way."""
         k0 = int(np.searchsorted(end_t, s))
         k1 = int(np.searchsorted(start_t, e, side="right"))
-        return sorted({dst_t[k] for k in range(max(0, k0 - 1), min(len(T), k1 + 1))})
+        return sorted({ref_t[k] for k in range(max(0, k0 - 1), min(len(T), k1 + 1))})
 
     def searched(s, e, f):
         """Offsets at which frames f of the block find their own picture in the source (at least the match
@@ -670,7 +670,7 @@ def global_alignment(segments: list, source: Video, reference: Video, ratio: flo
                 ok[k] = det >= state.run.match_threshold - 0.10 - TRANSITION_CLEAR_MISMATCH
         return {int(fn - (lo + a)) for fn, a, k in zip(f, best, ok) if k}
 
-    brightness_dst = reference.frames.reshape(N, -1).mean(axis=1).astype(np.float32)
+    brightness_ref = reference.frames.reshape(N, -1).mean(axis=1).astype(np.float32)
     brightness_src = source.frames.reshape(NA, -1).mean(axis=1).astype(np.float32)
 
     def sims(f, d, enc=None, Fn=None):
@@ -747,9 +747,9 @@ def global_alignment(segments: list, source: Video, reference: Video, ratio: flo
                     media[d] = np.nanmean(S[d][0]) if np.isfinite(S[d][0]).any() else -1
                 best = max(ds, key=lambda d: media[d])
         G = {}
-        bn = brightness_dst[s : e + 1]
+        bn = brightness_ref[s : e + 1]
         dbn = np.full(len(f), np.nan, np.float32)
-        dbn[f >= 1] = bn[f >= 1] - brightness_dst[f[f >= 1] - 1]
+        dbn[f >= 1] = bn[f >= 1] - brightness_ref[f[f >= 1] - 1]
         for d in ds:
             sim, neg, inside = S[d]
             g = np.where(np.isfinite(sim), sim - U, 0.0).astype(np.float32)
@@ -813,7 +813,7 @@ def global_alignment(segments: list, source: Video, reference: Video, ratio: flo
             )
         return G
 
-    cuts_dst_set = {f for f, kind in lim.items() if kind == "cut"}
+    cuts_ref_set = {f for f, kind in lim.items() if kind == "cut"}
 
     def _fades(valid, brightness, cut_set, x):
         """Is frame x (with picture) part of a fade in its own video? Darkening from the previous frame
@@ -852,14 +852,14 @@ def global_alignment(segments: list, source: Video, reference: Video, ratio: flo
     def _one_black_fades(fn, fa):
         """For frames black in only one version: is the other one black too (no brighter than this black, or than
         the black next to it in its own video: only grain) or fading (see above)?"""
-        res = brightness_dst[fn] - brightness_src[fa]
+        res = brightness_ref[fn] - brightness_src[fa]
         res = np.where(~reference.valid[fn], res >= -FADE_STEP, res <= FADE_STEP)
         t_black = ~reference.valid[fn]
         # each version has its own black level: also compared with the black right next to it in its own video
         if t_black.any():
             res[t_black] |= _own_black(source.valid, brightness_src, fa[t_black])
         if (~t_black).any():
-            res[~t_black] |= _own_black(reference.valid, brightness_dst, fn[~t_black])
+            res[~t_black] |= _own_black(reference.valid, brightness_ref, fn[~t_black])
         # only a frame right next to the black of its own video is a hard black/picture edge (the 40:15 case);
         # a flat picture in the middle of a scene (low contrast in one version) stays neutral
         if t_black.any():
@@ -869,7 +869,7 @@ def global_alignment(segments: list, source: Video, reference: Video, ratio: flo
         if t_black.any():  # the source has the picture
             res[t_black] |= _fades(source.valid, brightness_src, src_limits, fa[t_black])
         if (~t_black).any():  # the reference has the picture
-            res[~t_black] |= _fades(reference.valid, brightness_dst, cuts_dst_set | set(lim), fn[~t_black])
+            res[~t_black] |= _fades(reference.valid, brightness_ref, cuts_ref_set | set(lim), fn[~t_black])
         return res
 
     def proof(sim, i0, i1):

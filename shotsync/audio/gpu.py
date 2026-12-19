@@ -81,21 +81,21 @@ def _host(a, xp):
     return a.get() if hasattr(a, "get") else np.asarray(a)
 
 
-def measure_windows_batched(x_src, x_dst, jobs, long: int, max_lag: int, sr: int, xp=None, batch: int = 256, show=None):
+def measure_windows_batched(x_src, x_ref, jobs, long: int, max_lag: int, sr: int, xp=None, batch: int = 256, show=None):
     """measure._measure_one of every job (p, candidates), in batches of window pairs on `xp`."""
     xp = xp or np
     pairs = []  # (job number, j, d, reference start, source start)
     for num, (p, cands) in enumerate(jobs):
         for j, d in cands:
             q = p - int(round(d * sr))
-            if q < 0 or q + long > len(x_src) or p + long > len(x_dst):
+            if q < 0 or q + long > len(x_src) or p + long > len(x_ref):
                 continue
             pairs.append((num, j, d, p, q))
     best = [None] * len(jobs)
     std_ref = {}
     for i in range(0, len(pairs), batch):
         part = pairs[i : i + batch]
-        R = np.stack([x_dst[p : p + long] for _, _, _, p, _ in part]).astype(DTYPE)
+        R = np.stack([x_ref[p : p + long] for _, _, _, p, _ in part]).astype(DTYPE)
         S = np.stack([x_src[q : q + long] for _, _, _, _, q in part]).astype(DTYPE)
         sr_, ss_ = R.std(axis=1), S.std(axis=1)
         keep = (sr_ >= 1e-4) & (ss_ >= 1e-4)

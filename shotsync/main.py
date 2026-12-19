@@ -247,7 +247,7 @@ def run() -> None:
         film_rate = any(abs(other - c) < 0.02 for c in FILM_RATES)
         return args.ivtc == "yes" and is_ntsc or (args.ivtc == "auto" and is_ntsc and film_rate)
 
-    ivtc_src, ivtc_dst = needs_ivtc(fa, fn), needs_ivtc(fn, fa)
+    ivtc_src, ivtc_ref = needs_ivtc(fa, fn), needs_ivtc(fn, fa)
     for r in (args.source, args.reference):
         if r in state.run.soft_pulldown:
             log.info(
@@ -255,7 +255,7 @@ def run() -> None:
                     "  {0}: the metadata says 29.97, but it is 23.976 with flag-based telecine (soft pulldown): using 23.976 without IVTC"
                 ).format(r.name)
             )
-    for r, iv in ((args.source, ivtc_src), (args.reference, ivtc_dst)):
+    for r, iv in ((args.source, ivtc_src), (args.reference, ivtc_ref)):
         if iv:
             log.info(
                 _t("  {0}: 29.97 NTSC with telecine -> recovering the film frames (IVTC)").format(r.name)
@@ -302,7 +302,7 @@ def run() -> None:
                 "reference": (args.reference_track, temp_dir(args) / "reference_audio.mka"),
             }
         source = read_video(args.source, ivtc_src, *copies.get("source", (None, None)))
-        reference = read_video(args.reference, ivtc_dst, *copies.get("reference", (None, None)))
+        reference = read_video(args.reference, ivtc_ref, *copies.get("reference", (None, None)))
         events.emit(
             "start",
             duration=round(len(reference) / reference.fps, 3),
@@ -310,7 +310,7 @@ def run() -> None:
             fps=reference.fps,
             source_fps=source.fps,
         )
-        source.ivtc, reference.ivtc = ivtc_src, ivtc_dst
+        source.ivtc, reference.ivtc = ivtc_src, ivtc_ref
         ra, rn = active_area(source.frames), active_area(reference.frames)
         asp_a = (ra[3] - ra[2]) / (ra[1] - ra[0])
         asp_n = (rn[3] - rn[2]) / (rn[1] - rn[0])
@@ -475,9 +475,9 @@ def run() -> None:
             segs = refine_offsets(segs)
             # source audio nothing uses, placed in its gap of the reference if it matches there (in film order)
             ma = state.run.measure_audio
-            if ma.get("x_src") is not None and ma.get("x_dst") is not None:
+            if ma.get("x_src") is not None and ma.get("x_ref") is not None:
                 cuts_t = [p_.start / reference.fps for p_ in getattr(reference, "shots", []) if p_.start > 0]
-                segs = place_unused_audio(segs, ma["x_src"], ma["x_dst"], ma.get("sr", 8000), reference.fps, cuts_t)
+                segs = place_unused_audio(segs, ma["x_src"], ma["x_ref"], ma.get("sr", 8000), reference.fps, cuts_t)
             segs = splice_joins(segs, args, x_src8, reference.fps)
             if state.run.splices:
                 n_quiet = sum(1 for e in state.run.splices if e["silence"])
@@ -706,9 +706,9 @@ def run() -> None:
             if sg.start - pos > 0.05:
                 gaps.append((pos, sg.start))
             pos = max(pos, sg.end)
-        end_dst = len(reference) / reference.fps
-        if end_dst - pos > 0.05:
-            gaps.append((pos, end_dst))
+        end_ref = len(reference) / reference.fps
+        if end_ref - pos > 0.05:
+            gaps.append((pos, end_ref))
         what = _t("are left silent") if args.silent_gaps else _t("use the reference audio")
         log.info(_t("\nUNMATCHED ({0}) · total {1:.1f} s").format(what, sum(b - a for a, b in gaps)))
         if gaps:
@@ -721,8 +721,8 @@ def run() -> None:
             )
 
     if args.analog:
-        small = [d for d in diffs if d["frames_src"] <= 2 and d["frames_dst"] <= 2]
-        diffs = [d for d in diffs if not (d["frames_src"] <= 2 and d["frames_dst"] <= 2)]
+        small = [d for d in diffs if d["frames_src"] <= 2 and d["frames_ref"] <= 2]
+        diffs = [d for d in diffs if not (d["frames_src"] <= 2 and d["frames_ref"] <= 2)]
         if small:
             log.info(
                 _t("\nCAPTURE SKIPS: {0} skips of 1-2 frames (frames dropped or duplicated when").format(
@@ -742,9 +742,9 @@ def run() -> None:
         for k, d in enumerate(diffs, 1):
             dest = (
                 _t("{0} · {1} fr ({2:.3f} s)").format(
-                    reference.tc(d["n0"]), d["frames_dst"], d["frames_dst"] / reference.fps
+                    reference.tc(d["n0"]), d["frames_ref"], d["frames_ref"] / reference.fps
                 )
-                if d["frames_dst"] > 0
+                if d["frames_ref"] > 0
                 else _t("{0} (between 2 frames)").format(reference.tc(d["n0"]))
             )
             orig = (
@@ -803,7 +803,7 @@ def run() -> None:
                             d["a0"] if d["frames_src"] > 0 else "",
                             d["a1"] if d["frames_src"] > 0 else "",
                             d["n0"],
-                            d["n1"] if d["frames_dst"] > 0 else "",
+                            d["n1"] if d["frames_ref"] > 0 else "",
                             reference.tc(d["n0"]),
                             "",
                             "",

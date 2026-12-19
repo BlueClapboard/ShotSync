@@ -68,8 +68,8 @@ class EditorPlayback:
         """What the player shows and plays: the eyes of V2 / V1, M / S of A1 and A2 (a solo silences the other)."""
         trk = self.timeline.trk
         s, t = trk["source"], trk["reference"]
-        return {"show_src": trk["picture"]["eye"], "show_dst": trk["frames"]["eye"],
-                "mute_src": s["mute"] or (t["solo"] and not s["solo"]), "mute_tgt": t["mute"] or (s["solo"] and not t["solo"])}  # fmt: skip
+        return {"show_src": trk["picture"]["eye"], "show_ref": trk["frames"]["eye"],
+                "mute_src": s["mute"] or (t["solo"] and not s["solo"]), "mute_ref": t["mute"] or (s["solo"] and not t["solo"])}  # fmt: skip
 
     def _tracks(self) -> None:
         if self.player:
