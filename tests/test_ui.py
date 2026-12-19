@@ -351,6 +351,7 @@ def test_eq_match_learns_previews_and_applies(editor):
     assert e and e["amount"] == 0.8 and len(e["curve"]) == 121
     assert dlg.remove_btn.isEnabled() and dlg.remove_btn.property("primary")  # (blue: there is an EQ to remove)
     assert "80 %" in dlg.status.text()
+    m.sel = gap
     editor._after()
     assert "80 %" in editor.info.text()
     dlg.close()
