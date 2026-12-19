@@ -402,7 +402,7 @@ class TimelineDrawing:
         for i, (a, b, off) in enumerate(d["segments"]):
             if not self._on(a, b):
                 continue
-            c = self.draw_clip(g, a, b, r, theme.CLIP_COLORS["src"], f"{i + 1}")
+            c = self.draw_clip(g, a, b, r, theme.CLIP_COLORS["src"], self.source_name())
             if d["segments_edited"][i]:
                 g.fillRect(QRectF(c["x0"] + 1, r["y"] + 1.5, max(c["x1"] - c["x0"] - 2, 1), 2), QColor("#f2f2f2"))
 
@@ -465,6 +465,10 @@ class TimelineDrawing:
             g.fillRect(QRectF(x, ya, 1, max(1.0, yb - ya)), col)
         g.restore()
 
+    def source_name(self) -> str:
+        """The name of the source file: the name of its clips (as Premiere)."""
+        return (self.source or "").replace("\\", "/").split("/")[-1]
+
     def audio_vs_picture(self, a: float, b: float, A: float):
         """How far (ms) the audio of a clip is from the picture of the segment that overlaps it most; None
         without picture over it."""
@@ -506,7 +510,7 @@ class TimelineDrawing:
             dd = self.audio_vs_picture(a, b, A)
             v = "" if dd is None else " · " + ("0 ms" if abs(dd) < 0.05 else f"{'+' if dd > 0 else '−'}{abs(dd):.1f} ms")
             c = self.draw_clip(g, a, b, r, theme.CLIP_COLORS["audio"],
-                               f"{T('Clip')} {i + 1}{v}" + (f" · {'+' if gain > 0 else ''}{gain:g} dB" if gain else ""))  # fmt: skip
+                               f"{self.source_name()}{v}" + (f" · {'+' if gain > 0 else ''}{gain:g} dB" if gain else ""))  # fmt: skip
             for f in self.m.groups[i]["frags"]:
                 if f.get("measured") != "unverified":
                     continue
