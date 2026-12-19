@@ -320,16 +320,22 @@ def test_eq_match_learns_previews_and_applies(editor):
     heard with the EQ (and without it, to compare) and keeps it only with Apply (one step to undo)."""
     from shotsync.ui.editmodel import Item
 
-    m = editor.model
+    m, tl = editor.model, editor.timeline
     a, b, _blank = next(g for g in m.d["a1gaps"] if not g[2] and g[0] > 1)
     gap = Item("gap", track="audio", a=a, b=b)
+    m.sel, m.msel = None, []
+    editor._info()
+    assert not editor.effects.eq_btn.isEnabled()  # (only with target audio clips selected)
+    m.sel = gap
+    editor._info()
+    assert editor.effects.eq_btn.isEnabled()
     editor.effects.eq_btn.click()
     dlg = editor.eq_dialog
-    assert dlg is not None and dlg.isVisible()
-    m.sel, m.msel = Item("clip", m.groups[0]["frags"][0]), []
+    assert dlg is not None and dlg.isVisible() and tl.tool == "range"  # (the Range tool, to mark what to learn from)
+    m.sel, m.msel = Item("clip", m.groups[0]["frags"][0]), []  # (the window keeps the clips it was opened with)
     dlg.learn()
     assert editor.eq_learnt is not None and len(editor.eq_learnt) == 121 and dlg.mode == "learn"
-    m.sel = gap
+    assert [(g.a, g.b) for g in dlg.ranges()] == [(a, b)]
     dlg.refresh()
     wait_for(lambda: dlg.spectra.get((a, b)) is not None, what="the spectrum of the range")
     dlg.amount.setValue(80)
@@ -348,7 +354,7 @@ def test_eq_match_learns_previews_and_applies(editor):
     editor._after()
     assert "80 %" in editor.info.text()
     dlg.close()
-    assert editor.eq_preview == {}
+    assert editor.eq_preview == {} and tl.tool == "select"  # (the tool there was comes back)
     m.undo()
     editor._after()
     assert m.gap_eq(gap) is None and not m.dirty
@@ -459,9 +465,16 @@ def test_the_effects_panel_drops_a_fade_type(editor):
 
 def test_the_range_tool_selects_a_fragment_to_learn_from(editor):
     """The Range tool (R): dragging on A2 selects a fragment of audio; EQ Match learns from it; a click clears it."""
+    from shotsync.ui.editmodel import Item
+
     m, tl = editor.model, editor.timeline
     tl.fit()
-    tl.set_tool("range")
+    a, b, _blank = next(g for g in m.d["a1gaps"] if not g[2] and g[0] > 1)
+    m.sel, m.msel = Item("gap", track="audio", a=a, b=b), []
+    editor._info()
+    editor.effects.eq_btn.click()
+    dlg = editor.eq_dialog
+    assert tl.tool == "range"
     r = tl.rows()["target"]
     y = r["y"] + r["h"] / 2
     x0, x1 = round(tl.x(2.0)), round(tl.x(6.0))
@@ -470,11 +483,9 @@ def test_the_range_tool_selects_a_fragment_to_learn_from(editor):
         QTest.mouseMove(tl, QPoint(x, int(y)))
     QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x1, int(y)))
     assert tl.range_sel and tl.range_sel[0] == "target" and tl.range_sel[2] - tl.range_sel[1] > 3
-    editor.effects.eq_btn.click()
-    dlg = editor.eq_dialog
     dlg.learn()
     assert editor.eq_learnt is not None and dlg.learnt_what.startswith("Rango A2")
     QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x0, int(y)))
     assert tl.range_sel is None
-    tl.set_tool("select")
     dlg.close()
+    assert tl.tool == "select"

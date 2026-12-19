@@ -103,6 +103,8 @@ class EQMatchDialog(QDialog):
         self.resize(780, 470)
         self.mode = "auto" if editor.analysis.get("eq") else "learn"
         self.spectra = {}  # (a, b) of a target range -> its spectrum (None while it is measured)
+        self.clips = []  # the target audio clips it works on (selected when it was opened)
+        self.prev_tool = None  # the tool there was when it was opened
         self.learnt_what = ""
         self._measured.connect(self.refresh, Qt.QueuedConnection)
         lay = QVBoxLayout(self)
@@ -180,11 +182,26 @@ class EQMatchDialog(QDialog):
 
     # --- what it works on
 
-    def ranges(self) -> list:
-        """The target audio ranges selected on the timeline."""
-        m = self.ed.model
+    @staticmethod
+    def selected_clips(m) -> list:
+        """The target audio clips selected on the timeline."""
         items = m.sel_list() if len(m.sel_list()) > 1 else ([m.sel] if m.sel else [])
         return [q for q in items if q.kind == "gap" and q.track == "audio" and not q.blank and m.valid(q)]
+
+    def start(self) -> None:
+        """Opened: it keeps the target audio clips selected now (to change them: close it, select others, open it
+        again) and the Range tool is chosen, to mark the fragment to learn from; the tool there was comes back
+        when it is closed."""
+        tl = self.ed.timeline
+        self.clips = self.selected_clips(self.ed.model)
+        if self.prev_tool is None:
+            self.prev_tool = tl.tool
+        tl.set_tool("range")
+
+    def ranges(self) -> list:
+        """The target audio clips the window works on (the ones selected when it was opened that still exist)."""
+        m = self.ed.model
+        return [q for q in self.clips if m.valid(q)]
 
     def _measure(self, ranges) -> None:
         """The spectra of the ranges not measured yet, in the background."""
@@ -441,4 +458,11 @@ class EQMatchDialog(QDialog):
         if getattr(self.ed, "eq_preview", None):  # (what is heard goes back to what is kept)
             self.ed.eq_preview = {}
             self.ed.rebuild.start()
+        tl = self.ed.timeline
+        tl.range_sel = None
+        if tl.tool == "range" and self.prev_tool:  # (the tool there was, unless another one was chosen meanwhile)
+            tl.set_tool(self.prev_tool)
+        self.prev_tool = None
+        tl.update()
         super().closeEvent(e)
+        self.ed._eq_button()

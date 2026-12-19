@@ -111,11 +111,17 @@ class EditorTools:
     # --- equalization (audio/eq: like iZotope RX's EQ Match) ----------------------------------------------
 
     def _open_eq_match(self) -> None:
-        """The EQ Match window (Effects panel): it stays open while the selection is changed on the timeline."""
+        """The EQ Match window (Effects panel), for the target audio clips selected: it keeps them while it is
+        open (the Range tool marks the fragment to learn from)."""
         from .eqmatch import EQMatchDialog
 
         if getattr(self, "eq_dialog", None) is None:
             self.eq_dialog = EQMatchDialog(self)
+        if not self.eq_dialog.isVisible():
+            if not EQMatchDialog.selected_clips(self.model):
+                self._message(T("Select one or more target audio clips first."))
+                return
+            self.eq_dialog.start()
         self.eq_dialog.show()
         self.eq_dialog.raise_()
         self.eq_dialog.activateWindow()
@@ -165,6 +171,18 @@ class EditorTools:
 
     def _done(self, msg) -> None:
         self.timeline._done(msg)
+
+    def _eq_button(self) -> None:
+        """EQ Match… only with one or more target audio clips selected (or while its window is open)."""
+        from .eqmatch import EQMatchDialog
+
+        b = getattr(getattr(self, "effects", None), "eq_btn", None)
+        if b is None:
+            return
+        on = bool(EQMatchDialog.selected_clips(self.model)) or bool(self.eq_dialog and self.eq_dialog.isVisible())
+        b.setEnabled(on)
+        b.setToolTip(T("The equalization of the selected target audio ranges, as iZotope RX's EQ Match") if on else
+                     T("Select one or more target audio clips first."))  # fmt: skip
 
     def _info(self) -> None:
         """What is selected, in a line (under the pictures)."""
@@ -235,6 +253,7 @@ class EditorTools:
         self._buttons()
         self._measure_timer.start()
         self._tools()
+        self._eq_button()
 
     def _tools(self) -> None:
         """Above the timeline: only the text and colour of the selected marker (everything else is in the
