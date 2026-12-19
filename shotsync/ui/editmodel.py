@@ -101,6 +101,7 @@ class EditModel:
         self.model = copy.deepcopy({"segments": raw["segments"], "audio": raw["audio"],
                                     "markers": raw.get("markers") or [], "gap_gains": raw.get("gap_gains") or [],
                                     "gap_eq": raw.get("gap_eq") or [],
+                                    "gap_offsets": raw.get("gap_offsets") or [], "ref_cuts": raw.get("ref_cuts") or [],
                                     "blanks": raw.get("blanks") or []})  # fmt: skip
         self.model["refs"] = refs_of(raw.get("ref_markers"))
         self.groups: list = []
@@ -211,6 +212,22 @@ class EditModel:
                 p = b
             if p1 - p > 1e-6:
                 gaps.append([p, p1, False])
+        # the reference audio clips: cut where the editor cut them (a clip moved), each with its offset
+        # (audio/refpieces)
+        from ..audio import refpieces
+
+        plain = [(a, b) for a, b, blank in gaps if not blank]
+        M["ref_cuts"] = sorted(c for c in (M.get("ref_cuts") or []) if any(a + 1e-6 < c < b - 1e-6 for a, b in plain))
+        offsets = M.get("gap_offsets") or []
+        cut = []
+        for a, b, blank in gaps:
+            if blank:
+                cut.append([a, b, True])
+            else:
+                cut += [[p, q, False] for p, q, _D in refpieces.split([(a, b)], M["ref_cuts"], offsets)]
+        gaps = cut
+        M["gap_offsets"] = [{"a": p, "b": q, "D": D} for p, q, D in refpieces.split(plain, M["ref_cuts"], offsets)
+                            if abs(D) > 1e-9]  # fmt: skip
         d["a1gaps"] = gaps
         if self.levels_follow_ranges:
             self._anchor_gap_gains()
@@ -543,6 +560,10 @@ class EditModel:
         return None
 
     def op_shift(self, sec: float):
+        if self.sel.kind == "gap":  # (a reference audio clip: what plays in it)
+            if self.sel.track == "audio" and not self.sel.blank:
+                self.ref_slip(self.sel, sec)
+            return None
         for g in self.group(self.sel.obj)["frags"]:
             g["A"] += sec
             g["edited"] = True
@@ -756,8 +777,71 @@ class EditModel:
             left = next((g for g in frags if abs(g["end"] - a) < 1e-6), None)
             right = next((g for g in frags if abs(g["start"] - b) < 1e-6), None)
             user = sum(float(e["gain_db"]) for e in self.model["gap_gains"] if a <= e["t"] < b)
-            out.append((a, b, side(left), side(right), user, a <= 1e-6 or b >= self.duration - 1e-6))
+            out.append((a, b, side(left), side(right), user, a <= 1e-6 or b >= self.duration - 1e-6,
+                        self.gap_offset_at(a, b)))  # fmt: skip
         return out
+
+    # --- the reference audio clips: moved, or what plays in them slipped (audio/refpieces) -----------------
+
+    def gap_offset_at(self, a: float, b: float) -> float:
+        """The offset of the reference audio clip [a, b) (s): it plays the reference audio of time t - D."""
+        from ..audio import refpieces
+
+        return refpieces.offset_of(a, b, self.model.get("gap_offsets"))
+
+    def gap_offset(self, gap: Item) -> float:
+        return self.gap_offset_at(gap.a, gap.b)
+
+    def _set_offset(self, a: float, b: float, D: float) -> None:
+        M = self.model
+        keep = []
+        for e in M.get("gap_offsets") or []:  # (what [a, b) covers of the others is taken out of them)
+            if not (e["a"] < b - 1e-9 and e["b"] > a + 1e-9):
+                keep.append(e)
+                continue
+            keep += [{**e, "a": p, "b": q} for p, q in ((e["a"], a), (b, e["b"])) if q - p > 1e-9]
+        M["gap_offsets"] = keep
+        if abs(D) > 1e-9:
+            M["gap_offsets"].append({"a": a, "b": b, "D": jround(D * SAMPLE_RATE) / SAMPLE_RATE})
+
+    def ref_slip(self, gap: Item, dD: float) -> float:
+        """What plays in a reference audio clip moves by dD (s), the clip stays (the tool Y, Alt+arrows).
+        Returns its offset now. (In a drag: from the model as it was at its start.)"""
+        D = self.gap_offset(gap) + dD
+        self._set_offset(gap.a, gap.b, D)
+        self.derive()
+        self.sel = Item("gap", track="audio", a=gap.a, b=gap.b)
+        return self.gap_offset(self.sel)
+
+    def ref_move(self, gap: Item, dt: float) -> Item:
+        """A reference audio clip moved by dt (s), with its audio (as a source clip): where it was is left
+        silent; where it lands it covers what was there (source clips cut back, split or gone). Its level, its
+        equalization and its offset go with it. (In a drag: from the model as it was at its start.)"""
+        M = self.model
+        a, b = gap.a, gap.b
+        dt = max(-a, min(self.duration - b, dt))
+        dt = jround(dt * SAMPLE_RATE) / SAMPLE_RATE
+        a2, b2 = a + dt, b + dt
+        D = self.gap_offset(gap)
+        gains = [e for e in M["gap_gains"] if a <= float(e["t"]) < b]
+        eqs = [e for e in M["gap_eq"] if a <= float(e["t"]) < b]
+        self.overwrite("source", [], a2, b2)
+        self.blank_remove(a2, b2)
+        for p, q in ((a, min(b, a2)), (max(a, b2), b)):  # (where it was: silence)
+            if q - p > 1e-9:
+                self.blank_add(p, q)
+        cuts = [c for c in M.get("ref_cuts") or [] if not (a2 - 1e-9 <= c <= b2 + 1e-9)]
+        M["ref_cuts"] = sorted(cuts + [c for c in (a2, b2) if 1e-6 < c < self.duration - 1e-6])
+        self._set_offset(a, b, 0.0)
+        self._set_offset(a2, b2, D + dt)
+        mid = (a2 + b2) / 2
+        M["gap_gains"] = [e for e in M["gap_gains"] if not any(e is x for x in gains) and not a2 <= float(e["t"]) < b2]
+        M["gap_gains"] += [{**e, "t": mid, "a": a2, "b": b2} for e in gains]
+        M["gap_eq"] = [e for e in M["gap_eq"] if not any(e is x for x in eqs) and not a2 <= float(e["t"]) < b2]
+        M["gap_eq"] += [{**e, "t": mid, "a": a2, "b": b2} for e in eqs]
+        self.derive()
+        self.sel, self.msel = Item("gap", track="audio", a=a2, b=b2), []
+        return self.sel
 
     def _set_gap_gain(self, gap: Item, v: float) -> None:
         v = jround(max(-GAIN_LIMIT, min(GAIN_LIMIT, v)) * 10) / 10
@@ -976,6 +1060,8 @@ class EditModel:
         # what the drag left without source audio is silence, not the reference audio (as a gap in an editor)
         opened = [(max(a, p0), min(b, p1)) for a, b in covered for p0, p1 in self.gaps(self.d["audio"])]
         opened = [(a, b) for a, b in opened if b - a > 1e-6]
+        if isinstance(r, Item) and r.kind == "gap":  # (a reference audio clip moved there: it plays, not silence)
+            opened = [x for a, b in opened for x in ((a, min(b, r.a)), (max(a, r.b), b)) if x[1] - x[0] > 1e-6]
         if opened and self.drag_leaves_silence:
             for a, b in opened:
                 self.blank_add(a, b)
@@ -1538,4 +1624,5 @@ class EditModel:
         M = self.model
         return {"segments": M["segments"], "audio": M["audio"], "markers": M["markers"],
                 "gap_gains": M["gap_gains"], "blanks": M["blanks"], "gap_eq": M["gap_eq"],
+                "gap_offsets": M.get("gap_offsets") or [], "ref_cuts": M.get("ref_cuts") or [],
                 "ref_markers": [{"row": row, **m} for row in REFS for m in M["refs"][row]["markers"]]}  # fmt: skip

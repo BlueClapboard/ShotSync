@@ -417,6 +417,24 @@ def build_audio(
                 if end > p:
                     nb.append([p, end, None]), ng.append(1.0), nc.append(None), nk.append(False)
             blocks, gains, clip_of, blank = nb, ng, nc, nk
+        # the reference audio clips moved in the editor (audio/refpieces): cut where it cut them, each one plays the
+        # reference audio shifted by its offset (in samples)
+        from . import refpieces
+
+        offs = [0] * len(blocks)
+        if state.run.gap_offsets or state.run.ref_cuts:
+            cuts = [float(c) * sr for c in state.run.ref_cuts]
+            ofs = [{"a": float(e["a"]) * sr, "b": float(e["b"]) * sr, "D": float(e["D"])} for e in state.run.gap_offsets]
+            nb, ng, nc, nk, no = [], [], [], [], []
+            for (start, end, A), g, c, bk in zip(blocks, gains, clip_of, blank):
+                if A is not None or bk:
+                    nb.append([start, end, A]), ng.append(g), nc.append(c), nk.append(bk), no.append(0)
+                    continue
+                for p, q, D in refpieces.split([(start, end)], cuts, ofs):
+                    p, q = int(round(p)), int(round(q))
+                    if q > p:
+                        nb.append([p, q, None]), ng.append(g), nc.append(None), nk.append(False), no.append(int(round(D * sr)))
+            blocks, gains, clip_of, blank, offs = nb, ng, nc, nk, no
 
         def gap_override(start, end):
             """Level over the automatic one set in the editor for the reference audio range [start, end)."""
@@ -532,7 +550,7 @@ def build_audio(
                             float(getattr(c, "gain_db", 0.0) or 0.0) if c is not None else 0.0)  # fmt: skip
 
                 lv = range_level(reader, start / sr, end / sr, side(i - 1), side(i + 1), ref,
-                                 gap_override(start, end), i == 0 or i == len(blocks) - 1)  # fmt: skip
+                                 gap_override(start, end), i == 0 or i == len(blocks) - 1, offs[i] / sr)  # fmt: skip
                 settings[i] = 10 ** (lv["total"] / 20)
                 report_rows.append((start / sr, end / sr, lv["total"], lv["ceiling"] < 0 or lv["clip"] < 0))
                 continue
@@ -563,7 +581,7 @@ def build_audio(
             # the loudest the source audio gets in the film (e.g. a logo or credits that are much louder in
             # the reference audio than the source mix)
             if ceiling is not None:
-                st = _short_term(_multichannel_loudness(read_reference(start, end) / 2**31, sr, k))
+                st = _short_term(_multichannel_loudness(read_reference(start - offs[i], end - offs[i]) / 2**31, sr, k))
                 st = st[st > -70]
                 if len(st):
                     excess = float(st.max()) + g_db - ceiling
@@ -578,10 +596,16 @@ def build_audio(
             log.info("")
 
         def matched_reference(i, t0, t1):
-            """Reference audio of [t0, t1) with the loudness and the equalization of unmatched range i."""
+            """Reference audio of [t0, t1) with the loudness and the equalization of unmatched range i (shifted by
+            its offset: a reference audio clip moved in the editor)."""
+            o = offs[i]
+
+            def shifted(a, b):
+                return read_reference(a - o, b - o)
+
             if i in curves:
-                return eq.apply(read_reference, t0, t1, curves[i], sr) * settings.get(i, 1.0)
-            return read_reference(t0, t1) * settings.get(i, 1.0)
+                return eq.apply(shifted, t0, t1, curves[i], sr) * settings.get(i, 1.0)
+            return shifted(t0, t1) * settings.get(i, 1.0)
 
         # writing with crossfades
         if out is None:
@@ -601,7 +625,7 @@ def build_audio(
             peak = 0.0
             for t0 in range(start, end, 60 * sr):
                 t1 = min(end, t0 + 60 * sr)
-                data = read_reference(t0, t1) if A is None else read_source(t0, t1, A)
+                data = read_reference(t0 - offs[i], t1 - offs[i]) if A is None else read_source(t0, t1, A)
                 if len(data):
                     peak = max(peak, float(np.abs(data).max()))
             if peak * g <= ceiling_peak:

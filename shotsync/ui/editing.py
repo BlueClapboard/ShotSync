@@ -170,7 +170,7 @@ def blank_ranges(blanks, clips) -> list:
 
 
 def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=None, gap_gains=None, blanks=None,
-                gap_eq=None, ref_markers=None) -> dict:  # fmt: skip
+                gap_eq=None, ref_markers=None, gap_offsets=None, ref_cuts=None) -> dict:  # fmt: skip
     """The analysis d with the editor's segments and audio clips, and everything worked out from them."""
     from ..audio.mixing import _in_silence, audio_level, quiet_level
     from ..video.engine import differences
@@ -279,6 +279,11 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
             {"t": float(m["t"]), "text": str(m.get("text", ""))[:200], "color": str(m.get("color", ""))[:20]}
             for m in sorted(markers, key=lambda m: float(m["t"]))
         ]
+    if gap_offsets is not None:  # the reference audio clips moved, or what plays in them slipped (audio/refpieces)
+        d["gap_offsets"] = [{"a": float(e["a"]), "b": float(e["b"]), "D": float(e["D"])} for e in gap_offsets
+                            if abs(float(e["D"])) > 1e-9]  # fmt: skip
+    if ref_cuts is not None:
+        d["ref_cuts"] = sorted(float(c) for c in ref_cuts)
     if ref_markers is not None:  # the markers of the clips of V1 and A2 (the reference): only for the editor
         d["ref_markers"] = [
             {"row": str(m["row"]), "t": float(m["t"]), "text": str(m.get("text", ""))[:200], "color": str(m.get("color", ""))[:20]}
@@ -289,7 +294,7 @@ def apply_edits(d: dict, segments: list, audio: list, source: str = "", markers=
 
 
 def save_edits(path: str, segments: list, audio: list, source: str = "", markers=None, gap_gains=None, blanks=None,
-               gap_eq=None, ref_markers=None) -> dict:  # fmt: skip
+               gap_eq=None, ref_markers=None, gap_offsets=None, ref_cuts=None) -> dict:  # fmt: skip
     """Writes the editor's changes in the analysis (keeping the original the first time)."""
     p = Path(path)
     d = json.loads(p.read_text(encoding="utf-8"))
@@ -297,7 +302,7 @@ def save_edits(path: str, segments: list, audio: list, source: str = "", markers
     if original is not None and not original.exists():
         shutil.copy2(p, original)
     new = apply_edits(d, segments, audio, source or d["source"].get("path", ""), markers, gap_gains, blanks, gap_eq,
-                      ref_markers)
+                      ref_markers, gap_offsets, ref_cuts)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(new, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(p)

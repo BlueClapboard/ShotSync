@@ -56,6 +56,7 @@ class TimelineKeys:
                     self._go(c[0] + f / 4)
         elif alt and k in (Qt.Key_Left, Qt.Key_Right) and m.sel:
             dd = -1 if k == Qt.Key_Left else 1
+            step = 0.001 if shift else 1 / m.fps  # (Shift: 1 ms, for the audio)
             if self.locked(self.sel_row()):
                 self.message.emit(T("The track is locked."))
                 return
@@ -64,11 +65,11 @@ class TimelineKeys:
                 if any(q.kind == "segment" for q in items):
                     m.op("slip", dd)
                 if any(q.kind == "clip" for q in items):
-                    m.op("shift", dd / m.fps)
+                    m.op("shift", dd * step)
             elif m.sel.kind == "segment":
                 self._done(m.op("slip", dd))
-            elif m.sel.kind == "clip":
-                self._done(m.op("shift", dd / m.fps))
+            elif m.sel.kind == "clip" or (m.sel.kind == "gap" and m.sel.track == "audio" and not m.sel.blank):
+                self._done(m.op("shift", dd * step))
             self._done(None)
         elif not ctrl and k in (Qt.Key_Q, Qt.Key_W):
             row = self.sel_row()

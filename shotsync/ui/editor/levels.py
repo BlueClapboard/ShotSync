@@ -28,9 +28,9 @@ class EditorLevels:
 
     @staticmethod
     def _level_key(r) -> tuple:
-        a, b, left, right, user, edge = r
+        a, b, left, right, user, edge, D = r
         rnd = (lambda c: tuple(round(float(v), 6) for v in c) if c else None)  # noqa: E731
-        return (round(a, 6), round(b, 6), rnd(left), rnd(right), round(user, 3), bool(edge))
+        return (round(a, 6), round(b, 6), rnd(left), rnd(right), round(user, 3), bool(edge), round(D, 6))
 
     def _levels_run(self) -> None:
         """The ranges whose level is not known yet, measured one after the other in the background."""
@@ -55,8 +55,8 @@ class EditorLevels:
                 for n, r in enumerate(todo):
                     if gen != self._level_gen:
                         return
-                    a, b, left, right, user, edge = r
-                    self.levels[self._level_key(r)] = range_level(rd, a, b, left, right, ref, user, edge)
+                    a, b, left, right, user, edge, D = r
+                    self.levels[self._level_key(r)] = range_level(rd, a, b, left, right, ref, user, edge, D)
                     if n % 4 == 3:
                         self._levels_ready.emit()
             except Exception:  # noqa: BLE001 (not measured: shown as before)

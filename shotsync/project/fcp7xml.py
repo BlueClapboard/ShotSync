@@ -340,6 +340,22 @@ def export_project(
             p = s1
         if i1 > p:
             reference_ranges.append((p, i1))
+    # the reference audio clips moved in the editor (audio/refpieces): cut where it cut them, each one from its
+    # shifted in point (D: its offset, s)
+    from ..audio import refpieces
+
+    ref_offsets = [{"a": float(e["a"]) * fps, "b": float(e["b"]) * fps, "D": float(e["D"])} for e in state.run.gap_offsets]
+    reference_ranges = [
+        (int(round(p)), int(round(q)), D)
+        for p, q, D in refpieces.split(reference_ranges, [float(c) * fps for c in state.run.ref_cuts], ref_offsets)
+        if int(round(q)) > int(round(p))
+    ]
+
+    def ref_in(i0, D):
+        """The in point (frames) of a reference audio clip at sequence frame i0 with offset D; and where it can
+        start (before the start of the reference audio there is nothing)."""
+        src = i0 - int(round(D * fps))
+        return (i0 - src, 0) if src < 0 else (i0, src)
 
     # source video clips (V2): one per segment; computed first to link them with their audio
     W, H = ref_info["display_width"] or ref_info["width"], ref_info["height"]
@@ -529,13 +545,14 @@ def export_project(
             c_ref,
             [
                 (
-                    i0,
+                    ref_in(i0, D)[0],
                     i1,
-                    i0,
+                    ref_in(i0, D)[1],
                     _t("Reference · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps),
                     min(6.0, g_reference + gap_db(i0, i1)),
                 )
-                for n, (i0, i1) in enumerate(reference_ranges, 1)
+                for n, (i0, i1, D) in enumerate(reference_ranges, 1)
+                if ref_in(i0, D)[0] < i1
             ],
             REFERENCE,
         )
@@ -773,8 +790,8 @@ def export_project(
         []
         if args.silent_gaps
         else [
-            (i0, i1, _t("Reference · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps))
-            for n, (i0, i1) in enumerate(reference_ranges, 1)
+            (i0, i1, _t("Reference · unmatched range {0} ({1:.2f} s)").format(n, (i1 - i0) / fps), D)
+            for n, (i0, i1, D) in enumerate(reference_ranges, 1)
         ]
     )
     model = dict(
@@ -813,7 +830,9 @@ def export_project(
             dict(n0=i0, n1=i1, src=src, t_in=t_in, name=nm, seg=pairing.get(j), gain=g or 0.0)
             for j, (i0, i1, src, nm, g, t_in) in enumerate(chunks)
         ],
-        reference_gap_clips=[dict(n0=i0, n1=i1, src=i0, t_in=i0 / fps, name=nm) for i0, i1, nm in gaps],
+        reference_gap_clips=[dict(n0=ref_in(i0, D)[0], n1=i1, src=ref_in(i0, D)[1],
+                                  t_in=max(0.0, ref_in(i0, D)[0] / fps - D), name=nm)
+                             for i0, i1, nm, D in gaps if ref_in(i0, D)[0] < i1],  # fmt: skip
         gap_gain=g_reference,
         pip=dict(
             width=pip_width,

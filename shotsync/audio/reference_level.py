@@ -200,7 +200,7 @@ def measure_baseline(segs: list, args, speed: float) -> dict | None:
 
 
 def range_level(reader: Reader, a: float, b: float, left, right, base: dict, user_db: float = 0.0,
-                edge: bool = False) -> dict:  # fmt: skip
+                edge: bool = False, offset: float = 0.0) -> dict:  # fmt: skip
     """The level of the reference audio in the range [a, b) (s) without source audio. left / right: the source
     clip right before and right after it, (start, end, A, gain dB), or None. edge: the range at the start or the
     end of the film (logos, credits: its surroundings say nothing, only the overall baseline counts).
@@ -224,7 +224,7 @@ def range_level(reader: Reader, a: float, b: float, left, right, base: dict, use
         if d is not None:
             local = float(np.clip(d - overall, -LOCAL_MAX, LOCAL_MAX))
     level = overall + local
-    x = reader.reference_audio(a, b)
+    x = reader.reference_audio(a - offset, b - offset)  # (offset: a reference audio clip moved in the editor)
     cut = 0.0
     if base.get("ceiling") is not None:
         st = _short_term(_multichannel_loudness(x, SR, k))

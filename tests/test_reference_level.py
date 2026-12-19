@@ -68,7 +68,7 @@ def test_the_editor_sees_the_ranges_as_the_export():
     ranges = m.reference_ranges()
     d = {"audio": m.model["audio"], "blank_ranges": m.model["blanks"], "gap_gains": m.model["gap_gains"]}
     plan = _blocks(d, DURATION)
-    for a, b, left, right, user, edge in ranges:
+    for a, b, left, right, user, edge, _D in ranges:
         i = next(k for k, x in enumerate(plan) if abs(x[0] - a) < 1e-6 and abs(x[1] - b) < 1e-6 and x[2] is None)
         before = plan[i - 1] if i > 0 and plan[i - 1][2] is not None else None
         after = plan[i + 1] if i + 1 < len(plan) and plan[i + 1][2] is not None else None

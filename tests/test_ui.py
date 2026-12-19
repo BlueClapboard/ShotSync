@@ -746,3 +746,45 @@ def test_the_sync_bar_has_whole_pixels_at_any_screen_scale(editor):
             y = round((top + lh / 2) * dpr)
             bad = {img.pixel(x, y) for x in range(max(x0, round(170 * dpr)), min(x1, img.width() - round(10 * dpr)))} - allowed
             assert not bad, f"{dpr}: mixed colours {[hex(c) for c in list(bad)[:5]]}"
+
+
+def test_a_reference_audio_clip_is_moved_and_slipped(editor):
+    """A reference audio clip of A1 dragged with Selection moves with its audio (its offset: how far it went); with
+    Slip (Y) it stays and what plays in it moves; Alt+Shift+→ moves what plays 1 ms. Its offset is written on it
+    and in the information line."""
+    m, tl = editor.model, editor.timeline
+    tl.set_tool("select")
+    snap, tl.snap = tl.snap, False
+    a, b, _k = max((g for g in m.d["a1gaps"] if not g[2]), key=lambda g: g[1] - g[0])
+    tl.a, tl.b = max(0.0, a - 2), b + 4
+    tl.update()
+    r = tl.rows()["source"]
+    y = int(r["y"] + r["h"] - 8)
+    x = int(tl.x((a + b) / 2))
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+    QTest.mouseMove(tl, QPoint(x + 15, y))
+    QTest.mouseMove(tl, QPoint(x + 30, y))
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x + 30, y))
+    g = m.sel
+    assert g is not None and g.kind == "gap" and g.a > a + 1e-3
+    D = m.gap_offset(g)
+    assert abs(D - (g.a - a)) < 1e-6
+    editor._after()
+    assert "desfase" in editor.info.text().lower()
+    tl.set_tool("slip")
+    x = int(tl.x((g.a + g.b) / 2))
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+    QTest.mouseMove(tl, QPoint(x - 10, y))
+    QTest.mouseMove(tl, QPoint(x - 20, y))
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x - 20, y))
+    g2 = m.sel
+    assert abs(g2.a - g.a) < 1e-9 and m.gap_offset(g2) < D
+    D2 = m.gap_offset(g2)
+    tl.set_tool("select")
+    QTest.keyClick(tl, Qt.Key_Right, Qt.AltModifier | Qt.ShiftModifier)
+    assert abs(m.gap_offset(m.sel) - (D2 + 0.001)) < 1e-6
+    for _ in range(3):
+        m.undo()
+    assert abs(m.gap_offset_at(a, b)) < 1e-9
+    tl.snap = snap
+    editor._after()

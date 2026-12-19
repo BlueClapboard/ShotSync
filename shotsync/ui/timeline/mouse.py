@@ -139,6 +139,12 @@ class TimelineMouse:
             part = self._xfade_part(b, x)
             return {**common, "kind": "xfade", "i": it.i, "key": it.key, "t0": b["t0"], "t1": b["t1"], "part": part,
                     "tx": t}  # fmt: skip
+        if it and it.kind == "gap" and it.track == "audio" and not it.blank and self.tool in ("select", "slip"):
+            # a reference audio clip: moved with its audio (Selection), or what plays in it (Slip)
+            if self.tool == "select":
+                self.m.msel = []
+                return {**common, "kind": "refmove", "gap": it}
+            return {**common, "kind": "refslip", "gap": it, "D0": self.m.gap_offset(it)}
         if not it or it.kind not in ("segment", "clip"):
             return None
         i = self.m.model["segments"].index(it.obj) if it.kind == "segment" else self.m.group_index(it.obj)
@@ -186,6 +192,17 @@ class TimelineMouse:
             moved = m.slip(d["row"], d["i"], self.t(x) - d["tx"])
             d["label"] = self._delta_text(d["row"], moved, "Slip")
 
+        def refmove():
+            g = d["gap"]
+            dt = m.snap_move(self.t(x) - d["tx"], [(g.a, g.b)], {}, self.snap, self.px_per_s())
+            r = m.ref_move(g, dt)
+            d["label"] = T("Reference audio") + " " + self._delta_text("source", r.a - g.a)
+            return r  # (where it lands plays, it is not left silent: EditModel.drag)
+
+        def refslip():
+            D = m.ref_slip(d["gap"], self.t(x) - d["tx"])
+            d["label"] = self._delta_text("source", D - d["D0"], "Slip") + f" · {T('offset')} {D * 1000:+.1f} ms"
+
         def fade():
             a, b = m.span("source", d["i"])
             edge_x = self.x(a if d["side"] == "in" else b)
@@ -215,7 +232,8 @@ class TimelineMouse:
             m.blank_edge_to(d["t0"], d["right"], t)
             d["label"] = T("Reference audio") + " " + self._delta_text("source", (t - d["t0"]) * (1 if d["right"] else -1))
 
-        m.drag(d["base"], {"move": move, "edge": edge, "slip": slip, "fade": fade, "xfade": xfade, "bedge": bedge}[d["kind"]])
+        m.drag(d["base"], {"move": move, "edge": edge, "slip": slip, "fade": fade, "xfade": xfade, "bedge": bedge,
+                           "refmove": refmove, "refslip": refslip}[d["kind"]])  # fmt: skip
         self.update()
 
     def _trim_edge(self, x: float, y: float):

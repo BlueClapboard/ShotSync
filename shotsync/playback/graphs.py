@@ -84,13 +84,14 @@ def _escape(path: str) -> str:
 
 def _empty(a: float, b: float, silent: bool = False) -> list:
     """A block with no source audio (see _blocks)."""
-    return [a, b, None, 0.0, None, None, None, None, silent, None, None, None, None, None, None]
+    return [a, b, None, 0.0, None, None, None, None, silent, None, None, None, None, None, None, 0.0]
 
 
 def _blocks(d: dict, total: float) -> list:
     """The plan of the synced audio over the whole reference, like the export: [start, end, A, gain dB, fade in,
     fade out, crossfade in, crossfade out, silent, crossfade in moved, crossfade out moved, and the shapes of the
-    fade in, fade out, crossfade in and crossfade out (audio/fadecurve; None: constant power)] with A the offset of the source audio (None: no source
+    fade in, fade out, crossfade in and crossfade out (audio/fadecurve; None: constant power), and the offset of a
+    reference audio clip moved in the editor (s, audio/refpieces)] with A the offset of the source audio (None: no source
     audio), the level set in the editor (for a reference audio range, the correction over the automatic level),
     the fades set in the editor (ms, None: none), the length of the automatic crossfades changed in the editor
     (ms, None: the usual one) and whether the range was left silent in the editor (no reference audio)."""
@@ -113,7 +114,7 @@ def _blocks(d: dict, total: float) -> list:
                 and not cut and last[5] is None and fi is None and xi is None and xis is None and xic is None):  # fmt: skip
             last[1], last[5], last[7], last[10], last[12], last[14] = b, fo, xo, xos, foc, xoc
         else:
-            out.append([a, b, A, g, fi, fo, xi, xo, False, xis, xos, fic, foc, xic, xoc])
+            out.append([a, b, A, g, fi, fo, xi, xo, False, xis, xos, fic, foc, xic, xoc, 0.0])
         pos = b
     if total > pos + 1e-6:
         out.append(_empty(pos, total))
@@ -136,6 +137,20 @@ def _blocks(d: dict, total: float) -> list:
                 p = s1
             if x[1] - p > 1e-6:
                 split.append(_empty(p, x[1]))
+        out = split
+    # the reference audio clips moved in the editor (audio/refpieces): cut where it cut them, each with its offset
+    if d.get("gap_offsets") or d.get("ref_cuts"):
+        from ..audio import refpieces
+
+        split = []
+        for x in out:
+            if x[2] is not None or x[8]:
+                split.append(x)
+                continue
+            for p, q, D in refpieces.split([(x[0], x[1])], d.get("ref_cuts") or [], d.get("gap_offsets") or []):
+                y = _empty(p, q)
+                y[15] = D
+                split.append(y)
         out = split
     levels = d.get("reference_levels") or []  # (the editor: the whole level of a range, as the export's)
     base = 20 * math.log10(max(float(d.get("reference_gain") or 1.0), 1e-6))
@@ -253,7 +268,7 @@ def raised_peaks(d: dict, source: str, reference: str) -> dict:
             if _rest[4]:  # silent
                 continue
             if A is None and track_t >= 0 and gain * vol > 1.0:
-                job = (reference, info_t["audio"][track_t][0], a, b - a)
+                job = (reference, info_t["audio"][track_t][0], a - _rest[11], b - a)  # (its offset: audio/refpieces)
             elif A is not None and track_s >= 0 and vol > 1.0:
                 job = (source, info_s["audio"][track_s][0], (a - A) / speed, (b - a) / speed)
             else:
@@ -446,10 +461,18 @@ def build_graph(d: dict, source: str, reference: str, t: float, keep_pitch: bool
             else:
                 idx_t = info_t["audio"][max(track_t, 0)][0]
                 c = curves.get(k)  # (its equalization: before the trim, so that it has the audio around it)
-                piece(a, b, f"amovie={ref}:s={idx_t}:sp={max(a - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
+                D = _rest[11]  # (a reference audio clip moved in the editor: it plays the audio of time t - D)
+                if a - D < 0:  # before the start of the reference audio: silence
+                    cut = min(b, D)
+                    silence(a, cut, ext if cut >= b else 0.0, xf)
+                    a, xf = cut, 0
+                    if b <= a:
+                        continue
+                c0 = a - D
+                piece(a, b, f"amovie={ref}:s={idx_t}:sp={max(c0 - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
                             + (f"{eq.ffmpeg_filter(c)}," if c is not None else "")
-                            + f"atrim=start={info_t['start'] + a:.6f}:duration={b - a + ext + 0.5:.6f},"
-                            f"asetpts=PTS-{info_t['start'] + a:.6f}/TB,{TIMING},"
+                            + f"atrim=start={info_t['start'] + c0:.6f}:duration={b - a + ext + 0.5:.6f},"
+                            f"asetpts=PTS-{info_t['start'] + c0:.6f}/TB,{TIMING},"
                             f"{fmt},volume={gain * vol:.6f},", ext, xf, fin, fout, a0)  # fmt: skip
             continue
         if mute[0]:  # A1 muted (the editor's M or S)

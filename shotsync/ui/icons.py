@@ -37,6 +37,7 @@ SHORTCUTS = [  # (group, [(what, keys)]): the window of the editor's Keyboard sh
         ('Delete and close the gap', 'Shift+Delete'),
         ('Ripple trim the start / end to the playhead', 'Q / W'),
         ('Offset of the selection, 1 frame', 'Alt+← / Alt+→'),
+        ('Offset of the selection, 1 ms', 'Alt+Shift+← / Alt+Shift+→'),
         ('Audio gain…', 'G'),
         ('Gain +1 / −1 dB', 'Ctrl++ / Ctrl+−'),
         ('Select all', 'Ctrl+A'),

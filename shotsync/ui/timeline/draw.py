@@ -515,9 +515,11 @@ class TimelineDrawing:
             if not blank:
                 if p1 - p0 > 0.02:
                     gg = sum(float(e["gain_db"]) for e in M["gap_gains"] if p0 <= e["t"] < p1)
+                    D = self.m.gap_offset_at(p0, p1)  # (a reference audio clip moved: audio/refpieces)
                     c = self.draw_clip(g, p0, p1, r, theme.CLIP_COLORS["reference"],
-                                       T("Reference audio") + (f" · {'+' if gg > 0 else ''}{gg:g} dB" if gg else ""))  # fmt: skip
-                    self.draw_wave(g, c, wt, max(p0, self.a), min(p1, self.b), 0, 1, "rgba(205,224,245,.75)", gg)
+                                       T("Reference audio") + (f" · {D * 1000:+.1f} ms" if abs(D) > 1e-9 else "")
+                                       + (f" · {'+' if gg > 0 else ''}{gg:g} dB" if gg else ""))  # fmt: skip
+                    self.draw_wave(g, c, wt, max(p0, self.a), min(p1, self.b), D, 1, "rgba(205,224,245,.75)", gg)
                     self.draw_eq_mark(g, p0, p1, r)
                 continue
             x0, x1 = max(self.x(p0), LABEL), min(self.x(p1), LABEL + self.track_width())

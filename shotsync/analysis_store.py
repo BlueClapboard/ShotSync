@@ -318,6 +318,8 @@ def load_analysis(path: Path, args: argparse.Namespace):
     state.run.eq = d.get("eq") or None
     state.run.source_polarity = d.get("source_polarity")
     state.run.gap_eq[:] = d.get("gap_eq", [])
+    state.run.gap_offsets[:] = d.get("gap_offsets", [])  # (reference audio clips moved: audio/refpieces)
+    state.run.ref_cuts[:] = [float(c) for c in d.get("ref_cuts", [])]
     state.run.blank_ranges[:] = [[float(a), float(b)] for a, b in d.get("blank_ranges", [])]
     log.info(
         _t("  source {0:.3f} fps, reference {1:.3f} fps; {2} video segments, {3} audio clips").format(

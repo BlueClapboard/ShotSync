@@ -28,6 +28,8 @@ class RunState:
     loudness: dict | None = None  # the overall baseline of the reference audio level, measured in the analysis
     eq: dict | None = None  # the overall baseline of the reference audio equalization (audio/eq), measured in the analysis
     source_polarity: int | None = None  # the polarity of the source audio against the reference audio, detected in the analysis (audio/polarity)
+    gap_offsets: list = field(default_factory=list)  # reference audio clips moved in the editor: {a, b, D} (audio/refpieces)
+    ref_cuts: list = field(default_factory=list)  # where the editor cut the reference audio into clips (s)
     gap_eq: list = field(default_factory=list)  # equalization set in the editor for a reference audio range: {t, a, b, curve, amount} or {t, a, b, off}
     # (audio/reference_level): {gain_db, ceiling}; None for an analysis from before it
     soft_pulldown: set = field(default_factory=set)  # 29.97 videos that are 23.976 with flag-based telecine

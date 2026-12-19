@@ -228,6 +228,9 @@ class EditorTools:
             what = ("Silence here" if s.blank else "Reference audio here") if s.track == "audio" else "No synced picture here"
             gg = m.gap_gain(s) if s.track == "audio" and not s.blank else 0
             text = f"{T(what)} · {tc(s.a, fps)} – {tc(s.b, fps)} · {s.b - s.a:.2f} s"
+            D = m.gap_offset(s) if s.track == "audio" and not s.blank else 0.0
+            if abs(D) > 1e-9:  # (a reference audio clip moved, or what plays in it slipped: audio/refpieces)
+                text += f" · {T('offset')} {D * 1000:+.1f} ms"
             if s.track == "audio" and not s.blank and self.level_ref:
                 text += " · " + self._level_text(s)
             elif gg:

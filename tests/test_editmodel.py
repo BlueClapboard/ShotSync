@@ -166,6 +166,9 @@ def run_py(raw, steps):
             snap.pop("gap_eq", None)
         if not any(r["markers"] for r in (snap.get("refs") or {}).values()):  # (nor markers on V1 / A2)
             snap.pop("refs", None)
+        for k in ("gap_offsets", "ref_cuts"):  # (nor reference clips moved)
+            if not snap.get(k):
+                snap.pop(k, None)
         out.append(snap)
     return out
 
@@ -361,3 +364,58 @@ def test_the_reference_audio_grows_into_a_silence():
     m.derive()
     m.blank_edge_to(mid, False, mid - 0.25)
     assert any(abs(g[0] - (mid - 0.25)) < 1e-9 and not g[2] for g in m.d["a1gaps"])
+
+
+def test_a_reference_audio_clip_moved_and_slipped():
+    """A reference audio clip moved takes its audio with it (offset = how far it went): where it was is left
+    silent, where it lands it covers the source clips; slipped (tool Y, Alt+arrows), it stays and what plays in it
+    moves. Both kept when saved, one step to undo."""
+    from shotsync.ui.editmodel import Item
+
+    m = EditModel(analysis(), FPS, DURATION)
+    m.derive()
+    gap = Item("gap", track="audio", a=40.0, b=44.0)
+    assert m.gap_offset(gap) == 0.0
+    base = m.snapshot()
+    m.drag(base, m.ref_move, gap, 2.0)
+    m.end_drag(base)
+    g = m.sel
+    assert (g.kind, round(g.a, 6), round(g.b, 6)) == ("gap", 42.0, 46.0) and m.gap_offset(g) == 2.0
+    gaps = [(round(a, 6), round(b, 6), k) for a, b, k in m.d["a1gaps"]]
+    assert (40.0, 42.0, True) in gaps and (42.0, 46.0, False) in gaps  # (silence where it was; it covers 44-46)
+    assert all(not (a < 46 - 1e-6 and b > 42 + 1e-6) for a, b, *_r in m.d["audio"])
+    rr = next(r for r in m.reference_ranges() if abs(r[0] - 42) < 1e-6)
+    assert rr[6] == 2.0
+    m.do(lambda: m.ref_slip(m.sel, -0.0125))
+    assert abs(m.gap_offset(m.sel) - 1.9875) < 1e-9
+    m.sel = Item("gap", track="audio", a=42.0, b=46.0)
+    m.op("shift", 0.001)  # (Alt+Shift+→: 1 ms)
+    assert abs(m.gap_offset(m.sel) - 1.9885) < 1e-9
+    p = m.save_payload()
+    assert p["gap_offsets"] == [{"a": 42.0, "b": 46.0, "D": 1.9885}]  # (no cut needed: silence on its left)
+    again = EditModel({**analysis(), **{k: p[k] for k in ("audio", "blanks", "gap_offsets", "ref_cuts")}}, FPS, DURATION)
+    again.derive()
+    assert abs(again.gap_offset_at(42.0, 46.0) - 1.9885) < 1e-9
+    m.undo()
+    m.undo()
+    m.undo()
+    assert m.gap_offset_at(40.0, 44.0) == 0.0 and not m.model["ref_cuts"]
+
+
+def test_moving_a_reference_clip_over_another_keeps_the_other_one():
+    """A reference clip dropped over part of another one cuts it; what is left of the other one keeps its own
+    offset; the edge of the moved one grows with its own audio when a source clip next to it is trimmed."""
+    from shotsync.ui.editmodel import Item
+
+    m = EditModel(analysis(), FPS, DURATION)
+    m.derive()
+    m.ref_slip(Item("gap", track="audio", a=100.0, b=DURATION), 0.5)  # (the last one: offset 0.5)
+    m.ref_move(Item("gap", track="audio", a=81.0, b=82.0), 20.0)  # (onto 101-102)
+    pieces = {(round(a, 6), round(b, 6)): round(m.gap_offset_at(a, b), 6) for a, b, k in m.d["a1gaps"] if not k}
+    assert pieces[(101.0, 102.0)] == 20.0
+    assert pieces[(100.0, 101.0)] == 0.5 and pieces[(102.0, round(DURATION, 6))] == 0.5
+    # the source clip before the clip at 40-44 trimmed back: the clip grows with its own offset
+    m.ref_slip(Item("gap", track="audio", a=40.0, b=44.0), 0.25)
+    i = next(k for k, (a, b, *_r) in enumerate(m.d["audio"]) if abs(b - 40) < 1e-6)
+    m.edge_to("source", i, "end", 38.0)
+    assert abs(m.gap_offset_at(38.0, 44.0) - 0.25) < 1e-9

@@ -38,6 +38,7 @@ class EditorPlayback:
             gap_eq += [{**e, "t": (a + b) / 2} for (a, b), e in preview.items() if e]
         return {**self.analysis, "segments": M["segments"], "audio": M["audio"], "gap_gains": M["gap_gains"],
                 "gap_eq": gap_eq, "eq_auto": self.eq_auto,
+                "gap_offsets": M.get("gap_offsets") or [], "ref_cuts": M.get("ref_cuts") or [],
                 "polarity_option": self.polarity_option, "blank_ranges": M["blanks"], "reference_levels": self.reference_levels() if hasattr(self, "levels") else []}  # fmt: skip
 
     def _new_player(self, t: float, playing: bool = False) -> None:

@@ -158,7 +158,7 @@ def test_leftovers_of_runs_that_ended_without_cleaning(tmp_path):
     utils.clean_temp_dirs(tmp_path)
     utils.clean_parts(tmp_path)
     left = sorted(f.name for f in tmp_path.iterdir())
-    assert left == [f".shotsync_tmp_alive", f"film.wave.npz.part{alive}.npz"]
+    assert left == [".shotsync_tmp_alive", f"film.wave.npz.part{alive}.npz"]
 
 
 def test_a_damaged_cache_is_read_again(tmp_path, monkeypatch):
