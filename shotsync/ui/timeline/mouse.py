@@ -7,11 +7,9 @@ import time
 
 from PySide6.QtCore import Qt, QTimer
 
-from ...audio import fadecurve
 from ..editmodel import REFS, Item
 from ..i18n import T
 from .common import HEAD, LABEL, RULER, SR, tc
-
 
 _RAZOR = None
 
@@ -446,7 +444,6 @@ class TimelineMouse:
             self.update()
             return
         self._hover((x, y))
-        self.setToolTip(self.hover_text(x, y))
         self.update()
 
     def _box_items(self, x0, y0, x1, y1) -> list:
@@ -610,37 +607,6 @@ class TimelineMouse:
         elif now - self._last_seek > 0.08:  # dragging: a quick picture at most every 80 ms
             self._last_seek = now
             self.scrub.emit(self.m.pos)
-
-    def hover_text(self, x: float, y: float) -> str:
-        if x < LABEL:
-            return ""
-        d, t, row = self.m.d, self.t(x), self.row_at(y)
-        fps = self.m.fps
-        if row == "picture":
-            for g_ in self.m.model["audio"]:
-                if g_.get("measured") == "unverified" and g_["start"] <= t < g_["end"]:
-                    return f"{tc(g_['start'], fps)} – {tc(g_['end'], fps)} · {T('Unconfirmed source audio')}"
-            i = next((k for k, (a, b, *_r) in enumerate(d["segments"]) if a <= t < b), -1)
-            if i >= 0:
-                a, b, off = d["segments"][i]
-                return f"{T('Segment')} {i + 1} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {off:.3f} s"
-            return T("No segment")
-        if row == "source":
-            fb = self.fade_at(x, y)
-            if fb:
-                return T("Fade in" if fb["kind"] == "in" else "Fade out") + \
-                    f" {round((fb['t1'] - fb['t0']) * 1000)} ms · {T(fadecurve.NAMES[fb['curve']])}"
-            i = next((k for k, (a, b, *_r) in enumerate(d["audio"]) if a <= t < b), -1)
-            if i < 0:
-                xb = self.xfade_at(x, y)
-                if xb:
-                    return f"{T('Crossfade')} {xb['ms']:g} ms" + ("" if xb["user"] else f" ({T('automatic')})") + \
-                        f" · {T(fadecurve.NAMES[xb.get('curve', fadecurve.DEFAULT)])}"
-                p = next((g_ for g_ in d["a1gaps"] if g_[0] <= t < g_[1]), None)
-                return T("Silence" if p and p[2] else "Target audio")
-            a, b, _m, A = d["audio"][i]
-            return f"{tc(a, fps)} – {tc(b, fps)} · {T('offset')} {A:.3f} s"
-        return ""
 
     def header_zones(self, k: str) -> dict:
         h = HEAD.get(k)
