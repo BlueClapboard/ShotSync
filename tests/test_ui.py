@@ -664,18 +664,25 @@ def test_trimming_at_a_crossfade_and_at_a_silence(editor):
 
 
 def test_the_keyboard_shortcuts_button_and_the_sync_bar_height(editor):
-    """Keyboard shortcuts, left above the timeline: a menu by groups with each key (only to read); the Sync bar
+    """Keyboard shortcuts, left above the timeline: a window by groups with each key (only to read); the Sync bar
     changes its height as the other tracks."""
     from PySide6.QtWidgets import QPushButton
 
     from shotsync.ui.timeline.heights import MIN_H
 
     b = next(x for x in editor.findChildren(QPushButton) if x.text() == "Atajos de teclado")
-    assert b.menu() is editor.shortcuts_menu
-    subs = [a.menu() for a in editor.shortcuts_menu.actions() if a.menu()]
-    assert [s.title() for s in subs] == ["Reproducción", "Navegación", "Herramientas", "Edición", "Marcadores", "Vista", "Pistas"]
-    texts = [a.text() for s in subs for a in s.actions()]
-    assert "Reproducir / pausa\tEspacio" in texts and all("\t" in t for t in texts)
+    assert b.menu() is None
+    b.click()
+    w = editor.shortcuts_window
+    assert w is not None and w.isVisible() and not w.isModal()
+    assert [h.text() for h in w.heads] == ["REPRODUCCIÓN", "NAVEGACIÓN", "HERRAMIENTAS", "VISTA", "EDICIÓN", "MARCADORES", "PISTAS"]
+    from PySide6.QtWidgets import QLabel
+
+    texts = [x.text() for x in w.findChildren(QLabel)]
+    assert "Reproducir / pausa" in texts and "Espacio" in texts and "Mayús+→" in texts
+    assert "Arrastrar la barra de encima" in texts  # (done with the mouse: text, not keys)
+    QTest.keyClick(w, Qt.Key_Escape)
+    assert not w.isVisible()
     tl = editor.timeline
     r = tl.rows()["sync"]
     h0 = r["h"]
@@ -689,3 +696,16 @@ def test_the_keyboard_shortcuts_button_and_the_sync_bar_height(editor):
     assert tl.track_h["sync"] == MIN_H["sync"]
     tl.grab()  # (drawn at its least)
     tl.reset_heights()
+
+
+def test_the_arrows_move_the_playhead_over_the_timeline(editor):
+    """← / → (and Shift) reach the editor with the focus on the timeline (inside its scroll panel)."""
+    tl, m = editor.timeline, editor.model
+    tl.setFocus()
+    editor._seek(1.0)
+    p0 = m.pos
+    QTest.keyClick(tl, Qt.Key_Right)
+    wait_for(lambda: m.pos > p0, what="the playhead one frame later")
+    p1 = m.pos
+    QTest.keyClick(tl, Qt.Key_Left)
+    wait_for(lambda: m.pos < p1, what="the playhead one frame earlier")

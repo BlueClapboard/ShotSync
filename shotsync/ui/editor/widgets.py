@@ -211,6 +211,9 @@ class TimelineArea(QScrollArea):
     def natural(self) -> int:
         return self.tl.rows()["height"]
 
+    def keyPressEvent(self, e) -> None:  # (the keys the timeline does not use go on to the editor: ← →, Home…)
+        e.ignore()
+
     def sizeHint(self) -> QSize:
         return QSize(super().sizeHint().width(), max(self.MIN, self.want or self.natural()))
 

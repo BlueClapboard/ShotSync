@@ -627,7 +627,6 @@
  "Room of the timeline": "Espacio de la línea de tiempo",
  "Space": "Espacio",
  "Ctrl+Shift+Space": "Ctrl+Mayús+Espacio",
- "Shift+← / →": "Mayús+← / →",
  "Home / End": "Inicio / Fin",
  "Tab / Shift+Tab": "Tab / Mayús+Tab",
  "Shift+I / Shift+O": "Mayús+I / Mayús+O",
@@ -639,7 +638,6 @@
  "Drag the lower edge of its header": "Arrastrar el borde inferior de su cabecera",
  "Alt + wheel on the headers": "Alt + rueda en las cabeceras",
  "Shift + wheel on the headers": "Mayús + rueda en las cabeceras",
- "Ctrl + Alt / Shift + wheel": "Ctrl + Alt / Mayús + rueda",
  "Double click on a header": "Doble clic en una cabecera",
  "Shift + double click on a header": "Mayús + doble clic en una cabecera",
  "Shift+= / Shift+−": "Mayús+= / Mayús+−",
@@ -651,5 +649,7 @@
  "This track belongs to the reference: it cannot be changed.": "Esta pista es de la referencia: no se puede cambiar.",
  "it cannot be changed (M: a marker of the clip)": "no se puede cambiar (M: un marcador del clip)",
  "The spectrum of the selected source clip or reference audio range becomes the profile": "El espectro del clip de la fuente o de audio de la referencia seleccionado pasa a ser el perfil",
- "A1 full reference": "A1 referencia completa"
+ "A1 full reference": "A1 referencia completa",
+ "Shift+← / Shift+→": "Mayús+← / Mayús+→",
+ "Add Ctrl to Alt + wheel or Shift + wheel": "Añadir Ctrl a Alt + rueda o Mayús + rueda"
 }
