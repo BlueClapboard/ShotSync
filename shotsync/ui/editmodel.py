@@ -425,8 +425,13 @@ class EditModel:
         self.msel = list(items) if len(items) > 1 else []
         self.sel = items[-1] if items else None
 
-    def select_all(self) -> None:
-        items = [Item("segment", s) for s in self.model["segments"]] + [Item("clip", G["frags"][0]) for G in self.groups]
+    def select_all(self, picture: bool = True, audio: bool = True) -> None:
+        """Everything on the tracks given (Ctrl+A): the segments of V2; on A1 the source audio clips and the reference
+        audio clips (not the ranges left silent: they are no clips)."""
+        items = [Item("segment", s) for s in self.model["segments"]] if picture else []
+        if audio:
+            items += [Item("clip", G["frags"][0]) for G in self.groups]
+            items += [Item("gap", track="audio", a=a, b=b, blank=False) for a, b, blank in self.d["a1gaps"] if not blank]
         self.set_multi(items)
 
     def item_at(self, row: str, t: float):

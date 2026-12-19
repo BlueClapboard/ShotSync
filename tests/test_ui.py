@@ -789,3 +789,21 @@ def test_a_reference_audio_clip_is_moved_and_slipped(editor):
     assert abs(m.gap_offset_at(a, b)) < 1e-9
     tl.snap = snap
     editor._after()
+
+
+def test_select_all_takes_the_reference_audio_clips_too(editor):
+    """Ctrl+A selects the segments, the source audio clips and the reference audio clips of A1 (not the ranges left
+    silent); Ctrl+Shift+A, nothing."""
+    m, tl = editor.model, editor.timeline
+    tl.setFocus()
+    QTest.keyClick(tl, Qt.Key_A, Qt.ControlModifier)
+    items = m.sel_list()
+    refs = [(round(a, 6), round(b, 6)) for a, b, blank in m.d["a1gaps"] if not blank]
+    assert refs, "the analysis of the test has reference audio clips"
+    got = sorted((round(q.a, 6), round(q.b, 6)) for q in items if q.kind == "gap")
+    assert got == sorted(refs) and all(q.track == "audio" and not q.blank for q in items if q.kind == "gap")
+    assert sum(q.kind == "segment" for q in items) == len(m.model["segments"])
+    assert sum(q.kind == "clip" for q in items) == len(m.groups)
+    QTest.keyClick(tl, Qt.Key_A, Qt.ControlModifier | Qt.ShiftModifier)
+    assert not m.sel_list()
+    editor._after()

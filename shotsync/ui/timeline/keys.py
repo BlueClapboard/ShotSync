@@ -31,9 +31,7 @@ class TimelineKeys:
             if shift:
                 m.sel, m.msel = None, []
             else:
-                items = ([Item("segment", s) for s in m.model["segments"]] if not self.locked("picture") else []) + \
-                        ([Item("clip", G["frags"][0]) for G in m.groups] if not self.locked("source") else [])  # fmt: skip
-                m.set_multi(items)
+                m.select_all(not self.locked("picture"), not self.locked("source"))
             self.selection_changed.emit()
             self.update()
         elif not ctrl and not alt and k in self.TOOLS.values():
