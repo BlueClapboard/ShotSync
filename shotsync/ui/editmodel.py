@@ -21,7 +21,6 @@ import math
 CROSSFADE_MS = 10  # between two different source clips (as the export)
 TARGET_FADE_MS = 80  # with the target audio or a silent range
 GAIN_LIMIT = 20.0  # dB, either way
-FADE_LIMIT = 5000  # ms
 SAMPLE_RATE = 48000  # what the audio moves snap to
 
 
@@ -261,7 +260,7 @@ class EditModel:
             user = fr.get(key) is not None
             ms = float(fr[key]) if user else auto
             shift = float(fr.get(key + "_shift") or 0)
-            mx = max(0, min(2000, math.floor((left + right) / 2 * 1000)))
+            mx = max(0, math.floor((left + right) / 2 * 1000))  # (no fixed limit: half of each piece next to it)
             pre, post = split(min(ms, mx) / 1000, shift / 1000, left, right)
             return {"t0": t - pre, "t1": t + post, "cut": t, "kind": "x", "i": i, "key": key, "auto": auto,
                     "ms": round((pre + post) * 1000, 3), "user": user or bool(shift), "max": mx, "shift": shift,
@@ -771,8 +770,16 @@ class EditModel:
         if v is None:
             x.pop(k, None)
         else:
-            x[k] = max(0, min(FADE_LIMIT, jround(v)))
+            x[k] = max(0, min(self._fade_room(G, side), jround(v)))
         x["edited"] = True
+
+    @staticmethod
+    def _fade_room(G: dict, side: str) -> int:
+        """The longest a fade of a clip may be (ms): the whole clip, less its fade on the other side (they do not
+        overlap). No fixed limit."""
+        a, b = G["frags"][0]["start"], G["frags"][-1]["end"]
+        other = G["frags"][-1].get("fade_out") if side == "in" else G["frags"][0].get("fade_in")
+        return max(0, jround((b - a) * 1000) - jround(float(other or 0)))
 
     def xfade_of(self, sel: Item):
         if not sel or sel.kind != "xfade":
@@ -979,8 +986,8 @@ class EditModel:
         G = self.groups[i]
         a, b = G["frags"][0]["start"], G["frags"][-1]["end"]
         ms = jround((t - a if side == "in" else b - t) * 100) * 10
-        ms = max(0, min(FADE_LIMIT, jround((b - a) * 1000), ms))
         x = G["frags"][0 if side == "in" else -1]
+        ms = max(0, min(self._fade_room(G, side), ms))
         k = "fade_" + side
         if at_edge:
             x.pop(k, None)
