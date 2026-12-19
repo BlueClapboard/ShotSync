@@ -192,6 +192,15 @@ class EditorTools:
             return T("equalization: none")
         return T("equalization: learnt ({0} %)", f"{round(float(e.get('amount', 1)) * 100)}")
 
+    def _shape_to_selection(self, kind: str) -> None:
+        """A fade type double-clicked in the Effects panel: the selected fade or crossfade gets that shape."""
+        s = self.model.sel
+        if not s or s.kind not in ("fade", "xfade"):
+            self._message(T("Select a fade or a crossfade first, or drag the type onto the timeline."))
+            return
+        self._op("curve", kind)
+        self._after()
+
     def _curve_menu(self, menu, b, locked: bool) -> None:
         """The shapes of a fade or crossfade (audio/fadecurve), the one it has ticked."""
         from ...audio import fadecurve

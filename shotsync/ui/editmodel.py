@@ -74,6 +74,7 @@ class Item:
 
 
 class EditModel:
+    NEW_FADE_MS = 500  # a fade made by dropping a fade type on a clip (Effects panel)
     drag_leaves_silence = True  # what a drag leaves without source audio is silence (False: the target audio)
     levels_follow_ranges = True  # the level set for a target range follows it (False: kept at its time, as before)
 
@@ -861,6 +862,44 @@ class EditModel:
         if not sel or sel.kind != "xfade":
             return None
         return next((x for x in self.d["xfades"] if x["kind"] == "x" and x["i"] == sel.i and x["key"] == sel.key), None)
+
+    def apply_shape(self, target: tuple, kind: str):
+        """A fade type dropped on the timeline (Effects panel), one step to undo: ("x", clip, key) a crossfade of
+        that shape (a hard cut gets its automatic length back), ("fade", clip, side) the fade in or out of a clip
+        of that shape (NEW_FADE_MS if it had none). Selects what it changed."""
+        kind = fadecurve.kind_of(kind)
+        what, i, key = target
+        if not (0 <= i < len(self.groups)):
+            return None
+        G = self.groups[i]
+
+        def shape(fr, k):
+            if kind == fadecurve.DEFAULT:
+                fr.pop(k, None)
+            else:
+                fr[k] = kind
+            fr["edited"] = True
+
+        def run():
+            if what == "x":
+                fr = G["frags"][0] if key == "xfade_in" else G["frags"][-1]
+                if fr.get(key) is not None and float(fr[key]) <= 0:
+                    fr.pop(key, None)  # (a hard cut: a crossfade again)
+                shape(fr, key + "_curve")
+                self.sel = Item("xfade", i=i, key=key)
+            else:
+                fr = G["frags"][0] if key == "in" else G["frags"][-1]
+                if not fr.get("fade_" + key):
+                    room = self._fade_room(G, key)
+                    if room <= 0:
+                        return "There is no room in this clip for that fade."
+                    fr["fade_" + key] = min(self.NEW_FADE_MS, room)
+                shape(fr, "fade_" + key + "_curve")
+                self.sel = Item("fade", i=i, key=key)
+            self.msel = []
+            return None
+
+        return self.do(run)
 
     def fade_of(self, sel: Item):
         """The fade (in or out) of a clip that is selected, as the timeline draws it, or None."""

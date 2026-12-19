@@ -419,3 +419,31 @@ def test_a_fade_is_selected_and_its_shape_chosen(editor):
     m.undo()
     editor._after()
     assert not m.dirty
+
+
+def test_the_effects_panel_drops_a_fade_type(editor):
+    """A fade type dropped from the Effects panel on a clip gives it a fade of that shape, with the blue mark while
+    it is dragged; double-clicking a type changes the selected fade."""
+    from PySide6.QtCore import QMimeData, QPointF
+    from PySide6.QtGui import QDragMoveEvent, QDropEvent
+
+    from shotsync.ui.timeline.drops import MIME
+
+    m, tl = editor.model, editor.timeline
+    assert [b.kind for b in editor.effects.buttons] == ["power", "gain", "exp", "log"]
+    tl.fit()
+    a, b = m.d["audio"][0][0], m.d["audio"][0][1]
+    r = tl.rows()["source"]
+    pos = QPointF(tl.x(a + (b - a) * 0.2), r["y"] + r["h"] - 8)
+    md = QMimeData()
+    md.setData(MIME, b"log")
+    tl.dragMoveEvent(QDragMoveEvent(pos.toPoint(), Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier))
+    assert tl.drop_hint and tl.drop_hint["target"] == ("fade", 0, "in")
+    tl.dropEvent(QDropEvent(pos, Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier))
+    assert tl.drop_hint is None and m.sel.kind == "fade" and m.fade_of(m.sel)["curve"] == "log"
+    editor._shape_to_selection("gain")
+    assert m.fade_of(m.sel)["curve"] == "gain"
+    m.undo()
+    m.undo()
+    editor._after()
+    assert not m.dirty

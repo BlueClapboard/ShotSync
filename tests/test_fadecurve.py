@@ -95,3 +95,27 @@ def test_the_shapes_are_saved_and_read_back(tmp_path):
              {"start": 2.0, "end": 3.0, "A": 0.1, "xfade_in_curve": "gain"}]  # fmt: skip
     out = apply_edits(d, [], clips)
     assert out["audio"][0]["fade_in_curve"] == "log" and out["audio"][1]["xfade_in_curve"] == "gain"
+
+
+def test_a_fade_type_dropped_on_a_cut_or_a_clip():
+    """The Effects panel: a type dropped on a crossfade gives it that shape (a hard cut gets its crossfade back);
+    on a clip, its fade in or out (500 ms if it had none, its length if it had one), selected; one step to undo."""
+    m = EditModel(analysis(), FPS, DURATION)
+    m.derive()
+    b = next(x for x in m.d["xfades"] if x["kind"] == "x")
+    m.sel = Item("xfade", i=b["i"], key=b["key"])
+    m.op("xfset", 0)  # a hard cut
+    assert m.xfade_of(m.sel)["ms"] == 0
+    m.apply_shape(("x", b["i"], b["key"]), "log")
+    x = m.xfade_of(m.sel)
+    assert m.sel.kind == "xfade" and x["curve"] == "log" and x["ms"] == x["auto"]
+    m.undo()
+    assert m.xfade_of(Item("xfade", i=b["i"], key=b["key"]))["ms"] == 0
+    i = next(k for k, f in enumerate(m.d["audio_fades"]) if not f[1])  # a clip with no fade out
+    m.apply_shape(("fade", i, "out"), "exp")
+    f = m.fade_of(m.sel)
+    assert m.sel.kind == "fade" and f["curve"] == "exp" and round((f["t1"] - f["t0"]) * 1000) == m.NEW_FADE_MS
+    j = next(k for k, f in enumerate(m.d["audio_fades"]) if f[0])  # a clip with a fade in already
+    before = m.d["audio_fades"][j][0]
+    m.apply_shape(("fade", j, "in"), "gain")
+    assert m.d["audio_fades"][j][0] == before and m.fade_of(m.sel)["curve"] == "gain"

@@ -13,12 +13,13 @@ from ..editmodel import Item
 from ..i18n import T
 from .common import GAP, LABEL, RULER, SR, STRIP
 from .draw import TimelineDrawing
+from .drops import TimelineDrops
 from .keys import TimelineKeys
 from .mouse import TimelineMouse
 from .wave import Wave
 
 
-class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, QWidget):
+class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, QWidget):
     """The tracks of the editor for an EditModel (shotsync.ui.editmodel)."""
 
     seek = Signal(float)  # the playhead moved by the user (s)
@@ -55,6 +56,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, QWidget):
         self.hover_clip = -1
         self.in_p = self.out_p = None  # the in and out points (I / O)
         self.setMouseTracking(True)
+        self.setAcceptDrops(True)  # (a fade type dragged from the Effects panel: drops)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setFixedHeight(self.rows()["height"])  # (the canvas is as high as its tracks: the pictures get the rest)
         self.font_small = QFont()
@@ -356,6 +358,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, QWidget):
             self._scene, self._scene_key = pm, key
         g = QPainter(self)
         g.drawPixmap(0, 0, self._scene)
+        self.draw_drop_hint(g)
         self.draw_playhead(g, self.rows())
         g.end()
 
