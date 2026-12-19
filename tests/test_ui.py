@@ -761,12 +761,13 @@ def test_a_reference_audio_clip_is_moved_and_slipped(editor):
     r = tl.rows()["source"]
     y = int(r["y"] + r["h"] - 8)
     x = int(tl.x((a + b) / 2))
+    sgn = -1 if b > m.duration - 0.5 else 1  # (at the end of the film it can only go back)
     QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
-    QTest.mouseMove(tl, QPoint(x + 15, y))
-    QTest.mouseMove(tl, QPoint(x + 30, y))
-    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x + 30, y))
+    QTest.mouseMove(tl, QPoint(x + 15 * sgn, y))
+    QTest.mouseMove(tl, QPoint(x + 30 * sgn, y))
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x + 30 * sgn, y))
     g = m.sel
-    assert g is not None and g.kind == "gap" and g.a > a + 1e-3
+    assert g is not None and g.kind == "gap" and (g.a - a) * sgn > 1e-3
     D = m.gap_offset(g)
     assert abs(D - (g.a - a)) < 1e-6
     editor._after()
