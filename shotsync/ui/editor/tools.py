@@ -277,7 +277,7 @@ class EditorTools:
             a, b, off = m.d["segments"][i]
             seg = s.obj
             of, shots, conf, frames = seg["offset_frames"], seg.get("shots") or 0, seg.get("confidence") or 0, seg["a1"] - seg["a0"] + 1
-            text = (f"{T('Segment')} {i + 1} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {off:+.3f} s ({of:+g} {T('fr')}) · "
+            text = (f"{T('Segment')} {i + 1} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {off:+.3f} s ({of:+g} {T('frame' if abs(of) == 1 else 'frames')}) · "
                     f"{T('{0} shots', shots)} · {T('{0} frames', frames)} · {T('confidence')} {float(conf):.2f}"
                     + (f" · {T('edited')}" if m.d["segments_edited"][i] else ""))  # fmt: skip
         elif s.kind == "clip":

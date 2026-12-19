@@ -275,7 +275,8 @@ class TimelineMouse:
         sign = "+" if dt > 0 else "−" if dt < 0 else "±"
         a = abs(dt)
         if row == "picture":
-            v = T("{0} fr.", round(a * self.m.fps))
+            n = round(a * self.m.fps)
+            v = T("1 frame") if n == 1 else T("{0} frames", n)
         elif a < 1:
             v = f"{a * 1000:.2f} ms · {round(a * SR)} {T('smp')}"
         else:

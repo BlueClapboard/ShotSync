@@ -220,7 +220,8 @@ class SyncModel:
 
         def dur(s, rate=fps):  # frames under a second, seconds under a minute, then m:ss
             if s < 1:
-                return T("{0} fr.", max(1, jround(s * rate)))
+                n = max(1, jround(s * rate))
+                return T("1 frame") if n == 1 else T("{0} frames", n)
             if s < 60:
                 return js_fixed(s, 1).replace(".", decimal) + " s"
             return f"{int(s // 60)}:{int(round(s % 60)):02d}"
