@@ -174,6 +174,8 @@ class _Matcher:
         self.T, self.S, self.tf, self.sf, self.ratio, self.d = reference, source, tf, sf, ratio, d
         self.U = state.run.match_threshold - 0.10  # threshold of a frame (as in the frame-by-frame alignment)
         self.fit = None
+        self.zone = None  # (lo, hi): the free source frames where the frame could be (see matches_nothing)
+        self._nothing = {}  # (frame, zone) -> matches_nothing, computed once
         self.edge, self.inward = (
             edge,
             inward,
@@ -211,7 +213,9 @@ class _Matcher:
         """Reference frame n does not match, but it cannot be seen to be different either: black in one version
         and a picture in the other (see score), a picture with nothing to compare (nearly flat), or one that
         even with all the comparisons stays doubtful (not clearly below the threshold, as in the frame-by-frame
-        alignment: very dark, degraded...). It neither proves nor disproves the offset."""
+        alignment: very dark, degraded...), or one that looks like no source frame of the free zone, at this offset
+        or at any other (matches_nothing: e.g. an empty title frame, thin lines that the other version shows
+        blurred). It neither proves nor disproves the offset."""
         T, S, a = self.T, self.S, self.a(n)
         if not (0 <= a < len(S) and 0 <= n < len(T)):
             return False
@@ -222,7 +226,21 @@ class _Matcher:
         if _active(T, n).std() < TRANSITION_MIN_CONTRAST or _active(S, a).std() < TRANSITION_MIN_CONTRAST:
             return self.score(n) < self.U
         s = self.score(n, True)
-        return self.U - TRANSITION_CLEAR_MISMATCH <= s < self.U
+        return self.U - TRANSITION_CLEAR_MISMATCH <= s < self.U or (s < self.U and self.matches_nothing(n))
+
+    def matches_nothing(self, n: int) -> bool:
+        """Reference frame n looks like no source frame of the free zone (the normal comparison): it is no proof
+        against this offset, nor for any other. Without a zone: False."""
+        if self.zone is None:
+            return False
+        key = (n, self.zone)
+        if key not in self._nothing:
+            lo, hi = max(self.zone[0], 0), min(self.zone[1], len(self.S) - 1)
+            S, T = self.S, self.T
+            ok = S.valid[lo : hi + 1] if hi >= lo else np.zeros(0, bool)
+            best = float(np.max(S.signatures[lo : hi + 1][ok] @ T.signatures[n])) if ok.any() else -1.0
+            self._nothing[key] = best < self.U
+        return self._nothing[key]
 
     def matches_beyond(self, n: int, step: int) -> bool:
         """Going from frame n in direction step, past the frames with nothing to compare: does the first frame
@@ -411,6 +429,9 @@ def _extend_gap(k: int, segs: list, source: Video, reference: Video, ratio: floa
     tf, sf = _Frames(reference), _Frames(source)
     mL = _Matcher(reference, source, tf, sf, ratio, L.offset_frames, g0 - 1, -1) if L else None
     mR = _Matcher(reference, source, tf, sf, ratio, R.offset_frames, g1 + 1, 1) if R else None
+    for m in (mL, mR):
+        if m is not None:
+            m.zone = (a_lo, a_hi)  # the free source frames of the gap
     loaded = [False]
 
     def load():  # the gap continues past its first frames: all its frames are read in one go (both at once)
@@ -532,10 +553,14 @@ def continue_offsets(segments: list, source: Video, reference: Video, ratio: flo
         end_before = L.n(L.a1, ratio)
         n = end_before + 1
         last = None
+        # the free source zone after L: up to the next segment in the source
+        m.zone = (L.a1 + 1, min([t.a0 for t in segs + out if t.a0 > L.a1], default=len(source)) - 1)
         while n < len(reference):
             a = m.a(n)
-            if not (L.a1 < a < len(source)) or not free(a, n) or m.score(n) < m.U:
+            if not (L.a1 < a < len(source)) or not free(a, n):
                 break
+            if m.score(n) < m.U and not (m.undecided(n) and m.matches_beyond(n, 1)):
+                break  # it does not match (a frame with nothing to compare is passed if the picture matches past it)
             last = n
             n += 1
         if last is None or last < segs[0].n(segs[0].a0, ratio):
@@ -614,9 +639,11 @@ def _continue_back(segments: list, source: Video, reference: Video, ratio: float
             a = mR.a(n)
             if not (0 <= a < R.a0) or any(t.a0 <= a <= t.a1 for t in after):
                 break
+            # the free source zone before R: down to the segment before it in the source
+            mR.zone = (max([t.a1 for t in segs[:k] if t.a0 <= t.a1 < R.a0], default=-1) + 1, R.a0 - 1)
             s = mR.score(n)
-            if s < mR.U:
-                break
+            if s < mR.U and not (mR.undecided(n) and mR.matches_beyond(n, -1)):
+                break  # it does not match (a frame with nothing to compare is passed if the picture matches past it)
             # the segments before that have this reference frame or this source frame: only from their edge
             # (the end), and only where this offset places the frame better
             rivals = [L for L in segs[:k]

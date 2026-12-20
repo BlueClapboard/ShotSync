@@ -52,6 +52,15 @@ def test_the_same_picture_in_both_places_goes_by_the_order_of_the_film():
     assert late not in out and start in out and middle in out
 
 
+def _with_picture(*vs):
+    """Frames with picture (not flat) and their active area, for the comparisons of video/rescale."""
+    rng = np.random.default_rng(9)
+    for v in vs:
+        v.frames = rng.integers(0, 255, size=(len(v.signatures), 8, 8), dtype=np.uint8)
+        v.trim, v.mode = (0, 8, 0, 8), "full"
+    return vs
+
+
 def _plain_scores(monkeypatch):
     """The comparisons of video/rescale with the signatures only (no video files to read)."""
     from shotsync import state
@@ -77,6 +86,7 @@ def test_going_backwards_the_right_segment_takes_the_frames_of_a_wrong_one(monke
     source, reference = videos(mix={a: (a - 30, 0.4) for a in range(60, 81)})
     wrong = Segment(60, 80, -30.0, shots=2)  # (reference 30-50: another title)
     right = Segment(120, 340, 50.0, shots=105)  # (reference 170-390; its frames before are in the gap)
+    _with_picture(source, reference)
     out = rescale._continue_back([wrong, right], source, reference, 1.0)
     assert out == [right] and right.a0 == 0  # (back to the first source frame: reference 50)
 
@@ -96,6 +106,7 @@ def test_going_backwards_a_right_segment_keeps_its_frames(monkeypatch):
     source, reference = mk(src), mk(ref)
     first = Segment(0, 149, 50.0, shots=10)  # (reference 50-199)
     second = Segment(160, 250, 70.0, shots=10)  # (reference 230-320: source 150-159 also belongs here)
+    _with_picture(source, reference)
     out = rescale._continue_back([first, second], source, reference, 1.0)
     assert out == [first, second] and first.a1 == 149 and second.a0 == 150
 
@@ -117,5 +128,45 @@ def test_going_backwards_a_shot_is_not_split(monkeypatch):
     source, reference = mk(src), mk(ref, np.array([50, 120, 180, 230]))  # (the last shot of the first: 180-199)
     first = Segment(0, 149, 50.0, shots=3)
     second = Segment(160, 250, 70.0, shots=2)
+    _with_picture(source, reference)
     out = rescale._continue_back([first, second], source, reference, 1.0)
     assert out == [first, second] and first.a1 == 149 and second.a0 == 150
+
+
+def _cards(seed=7):
+    """Titles with empty frames between them: the titles match at offset +50; the empty frames of the source
+    look like nothing (thin lines shown blurred: no source frame looks like them)."""
+    rng = np.random.default_rng(seed)
+    ref = rng.normal(size=(N, 256)).astype(np.float32)
+    src = ref[50:].copy()
+    src = np.vstack([src, rng.normal(size=(N - len(src), 256)).astype(np.float32)])
+    for a0, a1 in ((50, 69), (150, 169)):  # (reference 100-119 and 200-219: the empty frames)
+        src[a0 : a1 + 1] = rng.normal(size=(a1 - a0 + 1, 256))
+    norm = lambda x: x / np.linalg.norm(x, axis=1, keepdims=True)
+    mk = lambda s: Video(path=None, fps=25.0, frames=np.zeros((N, 2, 2), np.uint8), signatures=norm(s),
+                         valid=np.ones(N, bool))  # fmt: skip
+    return _with_picture(mk(src), mk(ref)), src, ref
+
+
+def test_frames_that_look_like_nothing_do_not_stop_a_segment(monkeypatch):
+    """Going backwards over empty frames that look like no source frame: no proof against the offset, the
+    segment goes on because past them the titles match again at its offset."""
+    rescale = _plain_scores(monkeypatch)
+    (source, reference), _, _ = _cards()
+    right = Segment(200, 340, 50.0, shots=20)
+    out = rescale._continue_back([Segment(345, 349, 30.0, shots=1), right], source, reference, 1.0)
+    assert right in out and right.a0 == 0
+
+
+def test_a_frame_that_looks_like_another_place_stops_a_segment(monkeypatch):
+    """An empty-looking frame that does look like a free source frame elsewhere is a proof: the empty frames
+    before it are passed only if the first frame that can be compared past them matches, and that one does not:
+    it stops at the empty frames."""
+    rescale = _plain_scores(monkeypatch)
+    (source, reference), src, ref = _cards()
+    src[20] = ref[210]  # (reference 210 is found at source frame 20: another place)
+    norm = lambda x: x / np.linalg.norm(x, axis=1, keepdims=True)
+    source.signatures = norm(src)
+    right = Segment(200, 340, 50.0, shots=20)
+    rescale._continue_back([Segment(345, 349, 30.0, shots=1), right], source, reference, 1.0)
+    assert right.a0 == 170  # (it keeps reference 220 on: the empty frames 200-219 are not passed)
