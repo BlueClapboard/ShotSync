@@ -118,12 +118,12 @@ def sync_lanes(d: dict, T) -> tuple:
     for a, b, k in diffs:
         b = max(b, a + 0.04)
         pic.append((a, b, "diff", f"{tc(a)} – {tc(b)} · {T(DIFF_KINDS.get(k, k))}"))
-    pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Unconfirmed source audio')}") for a, b, m, _ in audio if m == "unverified"]
+    pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Unconfirmed source audio')}") for a, b, m, *_ in audio if m == "unverified"]
 
     label = {"ok": "Source audio, validated", "srcaudio": "Source audio, not validated",
              "referenceaudio": "Reference audio"}  # fmt: skip
     aud, pos = [], 0.0
-    for a, b, m, A in audio:
+    for a, b, m, A, *_r in audio:
         if a - pos > 0.02:
             aud.append((pos, a, "referenceaudio", T(label["referenceaudio"])))
         cls = "srcaudio" if m == "unverified" else "ok"  # validated by the waveform or the picture, or not

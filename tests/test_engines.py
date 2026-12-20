@@ -112,14 +112,18 @@ def run_checks(synthetic: Path) -> list:
                 return g
         return None
 
-    # D: same length and same offset on both sides, but a clearly different picture (X): an edit difference,
-    # not an unverified range; longer than --splice-max, so the reference audio plays there (no source audio)
+    # D: same length and same offset on both sides, a clearly different picture (X): the picture matches before
+    # and after it, and the source audio does not jump across it, so it is the same film (a damaged picture, a
+    # different title...): the source audio, unverified (to review). Near its end the source audio of the next
+    # segment may start a little earlier (the splice between both, at the quietest point)
     gd = [audio_at(t) for t in np.arange(pd_[0] + 1.5, pd_[1] - 0.05, 0.1)]
-    check(4, "neither picture nor audio match (D): an edit difference, with the reference audio",
-          all(g is None for g in gd), str([g and g["measured"] for g in gd][:5]))  # fmt: skip
+    check(4, "a different picture between two that match (D, same offset): the same film, source audio unverified",
+          all(g is not None and (g["measured"] == "unverified" or g["visual"]) for g in gd)
+          and any(g["measured"] == "unverified" for g in gd), str([g and g["measured"] for g in gd][:5]))  # fmt: skip
     check(5, "repeated music (the D motif plays in the source in P2 and P9): its offset is not used",
           all(g is None or abs(g["A"] - audio_at(P["P3"][0] + 1)["A"]) < 0.002 for g in gd))  # fmt: skip
-    check(25, "no false matches from repeated fragments", all(g is None or g["measured"] != "waveform" for g in gd))
+    check(25, "no false matches from repeated fragments",
+          all(g is None or g["measured"] != "waveform" or g["visual"] for g in gd))  # (the segment's own audio: the splice)
     # the source audio covers it all, outside the picture; most of it validated by the waveform (the edge between
     # two extensions may leave a short stretch flagged as unverified, with the same offset)
     p11 = [audio_at(t) for t in np.arange(P["P11"][0] + 0.1, P["P11"][1] - 0.1, 0.25)]
@@ -188,9 +192,9 @@ def run_checks(synthetic: Path) -> list:
     gaps = sum(
         b - a for a, b in zip([0] + [x[1] for x in audio], [x[0] for x in audio] + [total]) if b - a > 1e-3
     )
-    # everything has a source except D (a replaced shot, an edit difference): there the reference audio
-    check(14, "complete coverage without gaps (here everything has a source but D, replaced)",
-          abs(gaps - (pd_[1] - pd_[0])) < 0.1, f"{gaps:.2f} s with the reference audio, D {pd_[1] - pd_[0]:.2f} s")  # fmt: skip
+    # everything has a source, D too (a different picture between two that match: the same film)
+    check(14, "complete coverage without gaps (here everything has a source, D too)",
+          gaps < 0.1, f"{gaps:.2f} s with the reference audio")  # fmt: skip
     check(1, "video and audio match in P1-P3 (visual segment with its validated audio)",
           audio_at(1)["visual"] and audio_at(1)["measured"] == "waveform")  # fmt: skip
     check(

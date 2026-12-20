@@ -115,7 +115,7 @@ def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0
             before = [dv for cv, dv in ok if cv < c]
             g.A = g.A_picture + (before[-1] if before else next(dv for cv, dv in ok if cv >= c))
             g.inherited = "previous" if before else "next"
-    gap_methods = {method for _measured, method in GAP_LABELS.values()}
+    gap_methods = {method for _measured, method in GAP_LABELS.values()} | {DIFFERENT_PICTURE[1]}
     order = sorted(segs, key=lambda g: g.start)
     for prev, g in zip(order, order[1:]):
         if (g.method in gap_methods and not g.visual and abs(prev.end - g.start) < 1e-6
@@ -282,8 +282,28 @@ class AudioSegment:
 INHERITED_METHOD = "synced segment with no measurable common audio"
 
 
+PERCEPTION_S = 0.045  # smallest offset a viewer notices between picture and sound (ITU-R BT.1359: +45 ms)
+DIFFERENT_PICTURE = ("unverified", "different picture between two matching ranges")
+
+
+def audio_continues(left: list, right: list, noise: float):
+    """The source audio just before a range and just after it (the waveform measurements of the segments on both
+    sides, (time, offset, reliability)): True if it keeps the same offset (less than PERCEPTION_S apart: nothing
+    cut or added in it), False if it jumps, None if it cannot be measured on both sides (different dubs,
+    silence): then it does not count."""
+    lw = [m for m in left if m[2] > noise]
+    rw = [m for m in right if m[2] > noise]
+    if not lw or not rw:
+        return None
+    return abs(max(lw)[1] - min(rw)[1]) < PERCEPTION_S
+
+
 def unverified_gaps(segments: list, fps: float):
-    """Ranges between two consecutive synced segments with the SAME offset. What lies between them takes the
+    """Ranges between two consecutive synced segments with the same offset, or one so close that nobody would
+    notice the difference (less than PERCEPTION_S: a tape that lost a frame while its picture failed). Where the
+    picture does not match but the match comes back after it, what lies between is the same film: a damaged
+    picture, a different title... (returned with differs=True when the offsets are not the same, or the picture
+    there is clearly different: state.run.edit_gaps). Below, the original rule for the same offset. What lies between them takes the
     same frames in both versions (same length), so it is not an edit change: normally it is
     picture that does not look alike enough (noisy analogue source, dark scene, different framing, a
     different title). The same offset is the same frame mapping (less than half a frame apart): a different
@@ -292,8 +312,10 @@ def unverified_gaps(segments: list, fps: float):
     validates it, it is inferred from its position. Returns [(start, end, offset, confirmed)] in reference seconds;
     confirmed: how the picture confirms it (see state.run.confirmed_gaps), or None."""
     unverified = []
+    edit = {tuple(x) for x in state.run.edit_gaps}
     for left, right in zip(segments, segments[1:]):
-        if abs(left.offset_frames - right.offset_frames) < 0.5:
+        jump = abs(left.offset_frames - right.offset_frames)
+        if jump < max(0.5, PERCEPTION_S * fps):
             n0, n1 = left.n(left.a1) + 1, right.n(right.a0)
             a, b = n0 / fps, n1 / fps
             if b - a > 1e-3:
@@ -303,6 +325,7 @@ def unverified_gaps(segments: list, fps: float):
                         b,
                         (left.offset_frames + right.offset_frames) / 2 / fps,
                         state.run.confirmed_gaps.get((n0, n1)),
+                        jump >= 0.5 or (n0, n1 - 1) in edit,
                     )
                 )
     return unverified
@@ -331,8 +354,9 @@ def segments_from_video(segments: list, reference: Video, with_unverified: bool 
         for t in segments
     ]
     segs += [
-        AudioSegment(a, b, A, measured=GAP_LABELS[c][0], method=GAP_LABELS[c][1], A_picture=A)
-        for a, b, A, c in unverified_gaps(segments, reference.fps)
+        AudioSegment(a, b, A, measured=(DIFFERENT_PICTURE if dif and c is None else GAP_LABELS[c])[0],
+                     method=(DIFFERENT_PICTURE if dif and c is None else GAP_LABELS[c])[1], A_picture=A)  # fmt: skip
+        for a, b, A, c, dif in unverified_gaps(segments, reference.fps)
         if with_unverified or c is not None
     ]
     return sorted(segs, key=lambda g: g.start)
@@ -814,10 +838,15 @@ def audio_engine(
             left[0].end = right[0].start = P
     # unverified ranges (same offset on both sides): what the audio has not covered
     n_z = 0
-    for a, b, _, confirmed in unverified_gaps(segments, fps):
+    for a, b, _, confirmed, differs in unverified_gaps(segments, fps):
         if args.no_unverified and confirmed is None:
             continue
         k = max(i for i, v in enumerate(vis) if v[1] <= a + 1e-6)
+        # a picture that does not match between two that do: the same film, unless the source audio just before
+        # and just after it jumps (measurable on both sides): then something was cut or added there
+        if differs and k + 1 < len(per_segment) and audio_continues(per_segment[k], per_segment[k + 1], noise) is False:
+            continue
+        label = DIFFERENT_PICTURE if differs and confirmed is None else GAP_LABELS[confirmed]
         parts = [(a, b)]
         for g in segs:
             parts = [
@@ -832,8 +861,8 @@ def audio_engine(
                     p0,
                     p1,
                     A_segment[k],
-                    measured=GAP_LABELS[confirmed][0],
-                    method=GAP_LABELS[confirmed][1],
+                    measured=label[0],
+                    method=label[1],
                     visual=False,
                 )
             )

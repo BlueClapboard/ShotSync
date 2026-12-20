@@ -282,7 +282,7 @@ class EditorTools:
                     + (f" · {T('edited')}" if m.d["segments_edited"][i] else ""))  # fmt: skip
         elif s.kind == "clip":
             i = m.group_index(s.obj)
-            a, b, kind, A = m.d["audio"][i]
+            a, b, kind, A = m.d["audio"][i][:4]
             how = {"waveform": "validated by the waveform", "image": "picture only", "unverified": "unverified"}.get(kind, kind)
             G = m.groups[i]
             not_validated = sum(x["end"] - x["start"] for x in G["frags"] if x.get("measured") != "waveform") if len(G["frags"]) > 1 else 0

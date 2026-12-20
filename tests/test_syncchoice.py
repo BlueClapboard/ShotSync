@@ -68,3 +68,33 @@ def test_an_unverified_range_after_a_change_keeps_its_own():
              AudioSegment(5.2, 10.0, 6.02, measured="waveform", visual=True)]
     out = sorted(picture_offsets(clips, segs_v, FPS), key=lambda g: g.start)
     assert abs(out[1].A - 6.02) < 1e-12
+
+
+def test_a_different_picture_between_two_that_match():
+    """Between two segments: the same offset, or one so close that nobody notices it (less than 45 ms: a tape
+    that lost a frame while its picture failed), is the same film (marked when the offsets differ); a jump that
+    can be noticed is not."""
+    from shotsync import state
+    from shotsync.audio.sync import unverified_gaps
+
+    state.run.confirmed_gaps, state.run.edit_gaps = {}, []
+    fps = FPS
+    one = [Seg(0, 99, 10.0, None), Seg(197, 300, 10.0 - 1 / FPS, None)]  # (1 frame: 41.7 ms)
+    two = [Seg(0, 99, 10.0, None), Seg(198, 300, 10.0 - 2 / FPS, None)]  # (2 frames: 83 ms)
+    same = [Seg(0, 99, 10.0, None), Seg(196, 300, 10.0, None)]
+    g1, g2, g0 = unverified_gaps(one, fps), unverified_gaps(two, fps), unverified_gaps(same, fps)
+    assert len(g1) == 1 and g1[0][4] is True  # (the same film, a different picture between)
+    assert g2 == []  # (the jump can be noticed: not the same film)
+    assert len(g0) == 1 and g0[0][4] is False  # (the same offset, as always)
+
+
+def test_the_source_audio_before_and_after_a_range():
+    """It keeps the same offset across the range (it confirms), jumps (something cut or added), or cannot be
+    measured on both sides (different dubs, silence): it does not count."""
+    from shotsync.audio.sync import audio_continues
+
+    left = [(10.0, 2.000, 0.5), (14.0, 2.0005, 0.6)]
+    assert audio_continues(left, [(30.0, 2.010, 0.5)], 0.1) is True  # (10 ms: nobody notices it)
+    assert audio_continues(left, [(30.0, 2.300, 0.5)], 0.1) is False  # (300 ms: it jumps)
+    assert audio_continues(left, [(30.0, 2.300, 0.05)], 0.1) is None  # (below the noise: not measurable)
+    assert audio_continues([], [(30.0, 2.0, 0.5)], 0.1) is None

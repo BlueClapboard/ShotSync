@@ -531,7 +531,7 @@ class TimelineDrawing:
                 g.setFont(self.font_small)
                 g.setPen(QColor("#7d7d7d"))
                 g.drawText(QPointF(x0 + 6, r["y"] + STRIP / 2 + 5), T("Silence"))
-        for i, (a, b, _m, A) in enumerate(d["audio"]):
+        for i, (a, b, _m, A, *_r) in enumerate(d["audio"]):
             if not self._on(a, b):
                 continue
             gain = d["audio_gain"][i]

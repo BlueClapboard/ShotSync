@@ -199,7 +199,9 @@ class EditModel:
                 return "unverified"
             return next((x for x in f if x.get("measured") != "unverified"), f[0]).get("measured")
 
-        d["audio"] = [[G["frags"][0]["start"], G["frags"][-1]["end"], kind(G["frags"]), G["frags"][0]["A"]] for G in groups]
+        d["audio"] = [[G["frags"][0]["start"], G["frags"][-1]["end"], kind(G["frags"]), G["frags"][0]["A"],
+                       next((x.get("method", "") for x in G["frags"] if x.get("measured") == "unverified"), "")]
+                      for G in groups]  # fmt: skip
         d["audio_edited"] = [any(x.get("edited") for x in G["frags"]) for G in groups]
         d["audio_gain"] = [float(G["frags"][0].get("gain_db") or 0) for G in groups]
         d["audio_fades"] = [[G["frags"][0].get("fade_in"), G["frags"][-1].get("fade_out")] for G in groups]
@@ -324,7 +326,7 @@ class EditModel:
                     "left": left, "right": right, "curve": curve}  # fmt: skip
 
         A_ = d["audio"]
-        for i, (a, b, _m, A) in enumerate(A_):
+        for i, (a, b, _m, A, *_r) in enumerate(A_):
             fi, fo = d["audio_fades"][i]
             prev = A_[i - 1] if i > 0 else None
             nxt = A_[i + 1] if i + 1 < len(A_) else None

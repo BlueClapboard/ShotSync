@@ -69,8 +69,9 @@ def film(tmp_path_factory):
     from generate_synthetic import generate
 
     folder = generate(tmp_path_factory.mktemp("projectfx"))
-    subprocess.run([sys.executable, str(ROOT / "shotsync"), "source.mkv", "reference.mkv", "--analysis-only"], cwd=folder,
-                   capture_output=True, check=True)  # fmt: skip
+    # (--no-unverified: the reference audio plays in the D/X range, so there are crossfades with it to export)
+    subprocess.run([sys.executable, str(ROOT / "shotsync"), "source.mkv", "reference.mkv", "--analysis-only",
+                    "--no-unverified"], cwd=folder, capture_output=True, check=True)  # fmt: skip
     return folder
 
 

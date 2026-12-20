@@ -313,7 +313,7 @@ def analysis_model(path: str, reference: str, source: str = "", source_track=0, 
         ],
         "splices": [[e["t"], e["D"], bool(e["silence"])] for e in d.get("splices", [])],
         "found": d.get("audio_found", []),
-        "audio": [[g["start"], g["end"], g["measured"], g["A"]] for g in d["audio"]],
+        "audio": [[g["start"], g["end"], g["measured"], g["A"], g.get("method", "")] for g in d["audio"]],
         # for the editor: more about each segment and audio clip, and what its waveforms need
         "segments_info": [
             [t["offset_frames"], t.get("shots", 0), t.get("confidence", 0), t.get("frames", 0)] for t in d["segments"]

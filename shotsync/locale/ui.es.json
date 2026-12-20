@@ -691,5 +691,7 @@
  "The installer could not be opened": "No se ha podido abrir el instalador",
  "Version {0}": "Versión {0}",
  "Check for updates at start": "Buscar actualizaciones al arrancar",
- "Check now": "Buscar ahora"
+ "Check now": "Buscar ahora",
+ "Different picture between two matching stretches": "Imagen distinta entre dos tramos que coinciden",
+ "The picture does not match here, but it matches before and after it: taken as the same film, with the source audio ({0}). Check it": "Aquí la imagen no coincide, pero sí antes y después: se ha dado por la misma película, con el audio de la fuente ({0}). Conviene comprobarlo"
 }
