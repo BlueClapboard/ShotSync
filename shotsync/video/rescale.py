@@ -176,6 +176,8 @@ class _Matcher:
         self.fit = None
         self.zone = None  # (lo, hi): the free source frames where the frame could be (see matches_nothing)
         self._nothing = {}  # (frame, zone) -> matches_nothing, computed once
+        self._scores = {}  # (frame, full) -> score, and (frame, zone) -> undecided: the same comparison is not
+        self._undecided = {}  # repeated (matches_beyond looks ahead again from each frame)
         self.edge, self.inward = (
             edge,
             inward,
@@ -217,6 +219,12 @@ class _Matcher:
         source frame at this offset looks like it more than chance would give (matches_nothing: e.g. an empty
         title frame, thin lines that the other version shows blurred). It neither proves nor disproves the
         offset."""
+        key = (n, self.zone)
+        if key not in self._undecided:
+            self._undecided[key] = self._undecided_now(n)
+        return self._undecided[key]
+
+    def _undecided_now(self, n: int) -> bool:
         T, S, a = self.T, self.S, self.a(n)
         if not (0 <= a < len(S) and 0 <= n < len(T)):
             return False
@@ -270,7 +278,14 @@ class _Matcher:
 
     def score(self, n: int, full: bool = False) -> float:
         """Similarity of reference frame n with its source frame (-2 if there is none): the first comparison that
-        matches, or with full=True the best of all of them (to compare two offsets on equal terms)."""
+        matches, or with full=True the best of all of them (to compare two offsets on equal terms). Computed
+        once per frame (the same result: it only depends on the frame and this offset)."""
+        key = (n, full)
+        if key not in self._scores:
+            self._scores[key] = self._score(n, full)
+        return self._scores[key]
+
+    def _score(self, n: int, full: bool = False) -> float:
         T, S, a = self.T, self.S, self.a(n)
         if not (0 <= a < len(S) and 0 <= n < len(T)):
             return -2.0

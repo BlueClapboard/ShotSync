@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import weakref
 from dataclasses import dataclass
 
 import cv2
@@ -97,6 +98,29 @@ class _Cuts:
 FRAMING_ZOOMS = [round(1 + 0.05 * k, 2) for k in range(11)]  # 0 % to 50 % zoom
 FRAMING_POSITIONS = np.linspace(0, 1, 7)
 _FRAMINGS = {}
+# Signatures of every framing window of a frame (normal and detail), kept for the last frames used: the same
+# reference shot is tried with several offsets (and again in the global alignment), and its frames' windows
+# are the same each time. Only avoids repeating the same computation; the values are identical.
+_WINDOWS = {}
+WINDOW_FRAMES_KEPT = 12  # frames kept (each one: ~3 MB)
+
+
+def _window_signatures(v: Video, f: int, img: np.ndarray, mode: str) -> dict:
+    """{(z, fx, fy): (normal signature, detail signature)} of every framing window of frame f of v (img: its
+    active area)."""
+    key = (id(v), f, mode)
+    owner, got = _WINDOWS.pop(key, (None, None))
+    if owner is None or owner() is not v:  # not computed yet (or for another video that had the same id)
+        owner, got = weakref.ref(v), {}
+        for z in FRAMING_ZOOMS[1:]:
+            for fx in FRAMING_POSITIONS:
+                for fy in FRAMING_POSITIONS:
+                    w = _window(img, z, fx, fy)
+                    got[(z, fx, fy)] = (_image_signature(w, mode)[0], _detail_signature(w))
+        while len(_WINDOWS) >= WINDOW_FRAMES_KEPT:
+            _WINDOWS.pop(next(iter(_WINDOWS)))
+    _WINDOWS[key] = (owner, got)  # the most recently used, last
+    return got
 
 
 def _image_signature(img: np.ndarray, mode: str):
@@ -201,7 +225,8 @@ def _shot_framing(source: Video, reference: Video, pn, d: float, a_de, samples_)
     )
     best = None
     if chosen:
-        imgs = [(_active(source, int(round(a_de(i)))), _active(reference, i)) for i in chosen]
+        src_frames = [int(round(a_de(i))) for i in chosen]
+        imgs = [(_active(source, fa), _active(reference, i)) for fa, i in zip(src_frames, chosen)]
         fixed_src = [_image_signature(A, source.mode)[0] for A, _ in imgs]
         fixed_ref = [_image_signature(B, reference.mode)[0] for _, B in imgs]
         base = np.mean([fa @ fn for fa, fn in zip(fixed_src, fixed_ref)])
@@ -214,21 +239,24 @@ def _shot_framing(source: Video, reference: Video, pn, d: float, a_de, samples_)
         # same order as before: first the normal signature, then the detail.
         grid = [(which, z) for which in ("a", "n") for z in FRAMING_ZOOMS[1:]]
 
+        win_ref = [_window_signatures(reference, i, B, reference.mode) for i, (_, B) in zip(chosen, imgs)]
+        win_src = [_window_signatures(source, fa, A, source.mode) for fa, (A, _) in zip(src_frames, imgs)]
+
         def scores(wz):
             which, z = wz
             out = []
             for fx in FRAMING_POSITIONS:
                 for fy in FRAMING_POSITIONS:
                     img, det = [], []
-                    for k, (A, B) in enumerate(imgs):
+                    for k in range(len(imgs)):
                         if which == "a":
-                            w = _window(B, z, fx, fy)
-                            img.append(fixed_src[k] @ _image_signature(w, reference.mode)[0])
-                            det.append(det_src[k] @ _detail_signature(w))
+                            ws, wd = win_ref[k][(z, fx, fy)]
+                            img.append(fixed_src[k] @ ws)
+                            det.append(det_src[k] @ wd)
                         else:
-                            w = _window(A, z, fx, fy)
-                            img.append(_image_signature(w, source.mode)[0] @ fixed_ref[k])
-                            det.append(_detail_signature(w) @ det_ref[k])
+                            ws, wd = win_src[k][(z, fx, fy)]
+                            img.append(ws @ fixed_ref[k])
+                            det.append(wd @ det_ref[k])
                     out.append((float(fx), float(fy), np.mean(img), np.mean(det)))
             return out
 
