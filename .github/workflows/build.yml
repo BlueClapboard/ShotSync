@@ -147,6 +147,13 @@ jobs:
           # the program must find its own tools
           cd "$APP" && "$PY" -c "import shotsync, shutil; [print(p, shutil.which(p)) for p in ('ffmpeg', 'ffprobe', 'mkvmerge')]; assert all(shutil.which(p) for p in ('ffmpeg', 'ffprobe', 'mkvmerge'))"
 
+      - name: Take out what the program does not use
+        run: |
+          # unused Qt modules and tools, MKVToolNix but mkvmerge, Python's tests and Tk...; then it checks that
+          # what the program uses still works and lists the biggest folders left
+          A="$APP"; if [ "$RUNNER_OS" = "Windows" ]; then A="$(cygpath -w "$APP")"; fi
+          "$PY" .github/scripts/trim_portable.py "$A"
+
       - name: Tests (with the portable Python and tools)
         run: |
           # the interface tests run on Qt's "offscreen" platform (no screen; the system libraries of Qt on Linux

@@ -1,5 +1,5 @@
 numpy>=1.22
 scipy>=1.8
 opencv-python-headless>=4.5
-PySide6>=6.6
+PySide6-Addons>=6.6  # (Qt without its web browser: PySide6-Essentials and the Addons, Qt Multimedia among them)
 av>=14
