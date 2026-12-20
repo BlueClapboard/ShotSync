@@ -33,7 +33,7 @@ def test_start_writes_the_versions_once(fresh_log):
     applog.start()  # (a second call changes nothing)
     flush()
     text = fresh_log.read_text(encoding="utf-8")
-    assert text.count("ShotSync") == 1 and "Python" in text
+    assert text.count(" started: ") == 1 and "ShotSync" in text and "Python" in text
     assert sum(isinstance(h, logging.handlers.RotatingFileHandler) for h in applog.log.handlers) == 1
 
 

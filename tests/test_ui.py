@@ -633,9 +633,10 @@ def test_trimming_at_a_crossfade_and_at_a_silence(editor):
         x = int(round(tl.x(cut)))
         tl._hover((x, y))
         assert tl.edge is not None and tl.cursor().shape() == Qt.SizeHorCursor
+        dx = max(3, int(round(x - tl.x(cut - (xf["t1"] - xf["t0"]) / 6))))  # (a sixth of the crossfade, any width)
         QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
-        QTest.mouseMove(tl, QPoint(x - 30, y))
-        QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x - 30, y))
+        QTest.mouseMove(tl, QPoint(x - dx, y))
+        QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x - dx, y))
         b = next(q for q in m.d["xfades"] if q["kind"] == "x" and abs(q["cut"] - cut) < (xf["t1"] - xf["t0"]) * 4)
         assert b["cut"] != cut and abs(b["ms"] - ms) < 1.5
         m.undo()
