@@ -134,14 +134,18 @@ def test_going_backwards_a_shot_is_not_split(monkeypatch):
 
 
 def _cards(seed=7):
-    """Titles with empty frames between them: the titles match at offset +50; the empty frames of the source
-    look like nothing (thin lines shown blurred: no source frame looks like them)."""
+    """Titles with empty frames between them: the titles match at offset +50; the empty frames are the same
+    picture in both versions, but the source shows it so differently (thin lines, blurred) that it looks like it
+    only a little (0.38): no source frame looks like it more."""
     rng = np.random.default_rng(seed)
     ref = rng.normal(size=(N, 256)).astype(np.float32)
     src = ref[50:].copy()
     src = np.vstack([src, rng.normal(size=(N - len(src), 256)).astype(np.float32)])
+    empty_ref = rng.normal(size=256).astype(np.float32)
+    empty_src = 0.38 * empty_ref / np.linalg.norm(empty_ref) + 0.925 * (lambda v: v / np.linalg.norm(v))(rng.normal(size=256))
     for a0, a1 in ((50, 69), (150, 169)):  # (reference 100-119 and 200-219: the empty frames)
-        src[a0 : a1 + 1] = rng.normal(size=(a1 - a0 + 1, 256))
+        ref[a0 + 50 : a1 + 51] = empty_ref
+        src[a0 : a1 + 1] = empty_src
     norm = lambda x: x / np.linalg.norm(x, axis=1, keepdims=True)
     mk = lambda s: Video(path=None, fps=25.0, frames=np.zeros((N, 2, 2), np.uint8), signatures=norm(s),
                          valid=np.ones(N, bool))  # fmt: skip
@@ -158,15 +162,16 @@ def test_frames_that_look_like_nothing_do_not_stop_a_segment(monkeypatch):
     assert right in out and right.a0 == 0
 
 
-def test_a_frame_that_looks_like_another_place_stops_a_segment(monkeypatch):
-    """An empty-looking frame that does look like a free source frame elsewhere is a proof: the empty frames
-    before it are passed only if the first frame that can be compared past them matches, and that one does not:
-    it stops at the empty frames."""
+def test_a_replaced_picture_stops_a_segment(monkeypatch):
+    """A replaced picture (another shot of the same length, the same offset on both sides) looks like nothing,
+    but its own source frame looks like it even less than some other frame by chance: it is a proof, the
+    segment stops there."""
     rescale = _plain_scores(monkeypatch)
     (source, reference), src, ref = _cards()
-    src[20] = ref[210]  # (reference 210 is found at source frame 20: another place)
+    rng = np.random.default_rng(11)
+    src[150:170] = rng.normal(size=(20, 256))  # (the source has another picture there: reference 200-219)
     norm = lambda x: x / np.linalg.norm(x, axis=1, keepdims=True)
     source.signatures = norm(src)
     right = Segment(200, 340, 50.0, shots=20)
     rescale._continue_back([Segment(345, 349, 30.0, shots=1), right], source, reference, 1.0)
-    assert right.a0 == 170  # (it keeps reference 220 on: the empty frames 200-219 are not passed)
+    assert right.a0 == 170  # (it keeps reference 220 on: the replaced frames 200-219 are not passed)

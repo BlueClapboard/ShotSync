@@ -213,9 +213,10 @@ class _Matcher:
         """Reference frame n does not match, but it cannot be seen to be different either: black in one version
         and a picture in the other (see score), a picture with nothing to compare (nearly flat), or one that
         even with all the comparisons stays doubtful (not clearly below the threshold, as in the frame-by-frame
-        alignment: very dark, degraded...), or one that looks like no source frame of the free zone, at this offset
-        or at any other (matches_nothing: e.g. an empty title frame, thin lines that the other version shows
-        blurred). It neither proves nor disproves the offset."""
+        alignment: very dark, degraded...), or one that looks like no source frame of the free zone, while its own
+        source frame at this offset looks like it more than chance would give (matches_nothing: e.g. an empty
+        title frame, thin lines that the other version shows blurred). It neither proves nor disproves the
+        offset."""
         T, S, a = self.T, self.S, self.a(n)
         if not (0 <= a < len(S) and 0 <= n < len(T)):
             return False
@@ -229,8 +230,13 @@ class _Matcher:
         return self.U - TRANSITION_CLEAR_MISMATCH <= s < self.U or (s < self.U and self.matches_nothing(n))
 
     def matches_nothing(self, n: int) -> bool:
-        """Reference frame n looks like no source frame of the free zone (the normal comparison): it is no proof
-        against this offset, nor for any other. Without a zone: False."""
+        """Reference frame n looks like no source frame of the free zone (the normal comparison), but its own
+        source frame at this offset looks like it more than chance would give: among the most alike of the whole
+        source (no more than SIGNIFICANCE of its frames, CHANCE_SAMPLE of them spread over the film, look like it
+        more) with the normal comparison or with the detail one (each against chance in its own comparison: the
+        detail tells thin lines apart where the normal one sees only the background). It is no proof
+        against this offset, nor for any other. A replaced picture (another shot, same length) is not: its own
+        source frame looks like it no more than any frame taken at random. Without a zone: False."""
         if self.zone is None:
             return False
         key = (n, self.zone)
@@ -238,8 +244,18 @@ class _Matcher:
             lo, hi = max(self.zone[0], 0), min(self.zone[1], len(self.S) - 1)
             S, T = self.S, self.T
             ok = S.valid[lo : hi + 1] if hi >= lo else np.zeros(0, bool)
-            best = float(np.max(S.signatures[lo : hi + 1][ok] @ T.signatures[n])) if ok.any() else -1.0
-            self._nothing[key] = best < self.U
+            sims = S.signatures[lo : hi + 1][ok] @ T.signatures[n] if ok.any() else np.zeros(0, np.float32)
+            a = self.a(n)
+            if not (len(sims) and 0 <= a < len(S) and S.valid[a] and T.valid[n]):
+                self._nothing[key] = False
+            else:
+                every, sig, det = _chance_sample(S)
+                dn = _detail_signature(_active(T, n))
+                own_n, own_d = float(S.signatures[a] @ T.signatures[n]), float(_detail_signature(_active(S, a)) @ dn)
+                limit = SIGNIFICANCE * len(every)
+                beyond_chance = (np.count_nonzero(sig @ T.signatures[n] > own_n) <= limit
+                                 or np.count_nonzero(det @ dn > own_d) <= limit)  # fmt: skip
+                self._nothing[key] = float(sims.max()) < self.U and bool(beyond_chance)
         return self._nothing[key]
 
     def matches_beyond(self, n: int, step: int) -> bool:
@@ -712,6 +728,18 @@ def sort_segments_ref(segments: list, ratio: float) -> list:
     return sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
 
 
+CHANCE_SAMPLE = 4000  # source frames spread over the film to see what a frame looks like by chance
+
+
+def _chance_sample(v: Video):
+    """CHANCE_SAMPLE frames of v with picture, spread over the film, with their normal and detail signatures
+    (made once per video): what a frame looks like by chance."""
+    if getattr(v, "_chance", None) is None:
+        every = np.flatnonzero(v.valid)
+        every = every[:: max(1, len(every) // CHANCE_SAMPLE)]
+        det = np.array([_detail_signature(_active(v, int(a))) for a in every], np.float32)
+        v._chance = (every, v.signatures[every], det)
+    return v._chance
 SIGNIFICANCE = 0.01  # chance below which a difference between two offsets is not taken as luck (see _change_point)
 
 
