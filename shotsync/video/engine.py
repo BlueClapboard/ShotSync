@@ -552,46 +552,83 @@ def sort_segments(segments: list, ratio: float):
     return [t for t in segments if t.a1 >= t.a0]
 
 
+LIKENESS_TIE = 0.05  # two placements of the same source frames this close in likeness: the same picture (a tie)
+
+
 def source_used_once(segments: list, source: Video, reference: Video, ratio: float) -> list:
-    """A source frame can only be used once in the whole film. If two segments use the same source frames
-    (e.g. a logo that is at the start and at the end of both versions: the reference start matched with the
-    source end, because the picture is the same), the one that is out of the order of the film loses them: the
-    one whose source position does not fit between the segments next to it in the reference. On a tie, the
-    shorter one. The loser is taken out; its frames are a gap that the segments next to it take later, frame
-    by frame from their side, wherever the picture keeps matching at their offset (see
-    video.rescale.extend_segments and continue_offsets)."""
+    """A source frame can only be used once in the whole film. If two segments use the same source frames,
+    the one whose picture looks less like the reference on those frames loses them: each one puts them at
+    another place of the reference, and the right place is the one where they look like it (e.g. titles with
+    the same frame and background, where a short segment took the frames of another title; or a logo that is
+    at the start and at the end of both versions). When both look alike there (LIKENESS_TIE: the same
+    picture, as that logo), the one that is out of the order of the film loses: the one whose source position
+    does not fit between the segments next to it in the reference; on a tie, the shorter one. The loser is
+    taken out; its frames are a gap that the segments next to it take later, frame by frame from their side,
+    wherever the picture keeps matching at their offset (see video.rescale.extend_segments and
+    continue_offsets). Checked after the video engine and again at the end of the picture analysis (its later
+    steps place shots and edges by offset)."""
     segs = sorted(segments, key=lambda t: t.n(t.a0, ratio))
 
-    def in_order(k):
+    def likeness(t, lo: int, hi: int):
+        """Mean similarity of source frames lo..hi with the reference frames where segment t puts them (None:
+        nothing to compare, flat frames)."""
+        a = np.arange(lo, hi + 1)
+        n = np.rint(ratio * a + t.offset_frames).astype(int)
+        ok = (n >= 0) & (n < len(reference)) & (a >= 0) & (a < len(source))
+        a, n = a[ok], n[ok]
+        if source.valid is not None and reference.valid is not None:
+            keep = source.valid[a] & reference.valid[n]
+            a, n = a[keep], n[keep]
+        if not len(a) or source.signatures is None or reference.signatures is None:
+            return None
+        return float(np.mean(np.einsum("ij,ij->i", reference.signatures[n], source.signatures[a])))
+
+    def shares(i: int, j: int) -> bool:
+        """segs[i] and segs[j] (i < j) take the same source frames (a few at the join of two segments in a row
+        do not count: they are split frame by frame later, see extend_segments)."""
+        p, q = segs[i], segs[j]
+        if p.a1 < q.a0 or q.a1 < p.a0:
+            return False
+        return not (j == i + 1 and p.a0 < q.a0 <= p.a1 < q.a1)
+
+    def in_order(k, conflicted: set):
+        """In the order of the film: its source range goes after that of the previous segment and before that
+        of the next one, counting only the segments that share no source frames with another one (two wrong
+        segments in a row would make the right one look out of order)."""
         t = segs[k]
-        prev = segs[k - 1] if k > 0 else None
-        nxt = segs[k + 1] if k + 1 < len(segs) else None
-        # in the order of the film: its source range goes after that of the previous one and before that of
-        # the next one (a few shared frames at a join do not break the order)
+        prev = next((segs[i] for i in range(k - 1, -1, -1) if i not in conflicted), None)
+        nxt = next((segs[i] for i in range(k + 1, len(segs)) if i not in conflicted), None)
         return (prev is None or prev.a0 < t.a0) and (nxt is None or t.a1 < nxt.a1)
 
     changed, removed = True, 0
     while changed:
         changed = False
-        for i in range(len(segs)):
-            for j in range(i + 1, len(segs)):
-                p, q = segs[i], segs[j]
-                if p.a1 < q.a0 or q.a1 < p.a0:
-                    continue  # they do not share source frames
-                if j == i + 1 and p.a0 < q.a0 <= p.a1 < q.a1:
-                    continue  # a few frames at the join of two segments in a row: split frame by frame later
-                    # (extend_segments), not by removing a whole segment
-                oi, oj = in_order(i), in_order(j)
-                if oi != oj:
-                    k = j if oi else i
-                else:
-                    k = i if (p.a1 - p.a0) < (q.a1 - q.a0) else j
-                segs.pop(k)
-                removed += 1
-                changed = True
-                break
-            if changed:
-                break
+        # the pairs that share source frames (sorted by source start: only the ones that can overlap are compared)
+        by_a0 = sorted(range(len(segs)), key=lambda i: segs[i].a0)
+        pairs = []
+        for x, i in enumerate(by_a0):
+            for j in by_a0[x + 1:]:
+                if segs[j].a0 > segs[i].a1:
+                    break
+                if shares(min(i, j), max(i, j)):
+                    pairs.append((min(i, j), max(i, j)))
+        conflicted = {k for pair in pairs for k in pair}
+        if not pairs:
+            break
+        i, j = min(pairs)
+        p, q = segs[i], segs[j]
+        lo, hi = max(p.a0, q.a0), min(p.a1, q.a1)
+        lp, lq = likeness(p, lo, hi), likeness(q, lo, hi)
+        oi, oj = in_order(i, conflicted), in_order(j, conflicted)
+        if lp is not None and lq is not None and abs(lp - lq) > LIKENESS_TIE:
+            k = i if lp < lq else j  # the frames are where they look like the reference
+        elif oi != oj:
+            k = j if oi else i
+        else:
+            k = i if (p.a1 - p.a0) < (q.a1 - q.a0) else j
+        segs.pop(k)
+        removed += 1
+        changed = True
     if removed:
         log.info(
             _t(

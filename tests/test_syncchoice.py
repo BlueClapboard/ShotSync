@@ -41,3 +41,30 @@ def test_the_first_inherits_from_the_next_and_the_same_picture_gives_the_same_of
     out = picture_offsets(clips, segs_v, FPS)
     assert out[0].inherited == "next" and abs(out[0].A - out[1].A) < 1e-12  # (the same picture offset: the same)
 
+
+
+def test_an_unverified_range_goes_on_with_the_clip_before_it():
+    """Two segments with nothing to measure take their offset again at the end (from the next one validated by
+    the waveform); the unverified range between them took its offset before that: it takes again the one of the
+    clip before it, so the three are one clip in the editor (the case of "Dadme un respiro": +92 ms in the middle)."""
+    segs_v = [Seg(0, 64, 29.19583, None), Seg(94, 149, 29.19583, None), Seg(200, 300, 21.98, 22.06333)]
+    clips = [
+        AudioSegment(0.0, 2.6, 29.18721, measured="image", method=INHERITED_METHOD, visual=True),
+        AudioSegment(2.6, 3.76, 29.18721, measured="unverified", method="unverified range", visual=False),
+        AudioSegment(3.76, 6.0, 29.18721, measured="image", method=INHERITED_METHOD, visual=True),
+        AudioSegment(8.0, 12.0, 22.06333, measured="waveform", visual=True),
+    ]
+    out = sorted(picture_offsets(clips, segs_v, FPS), key=lambda g: g.start)
+    assert out[0].inherited == "next" and abs(out[0].A - (29.19583 + 0.0833)) < 1e-4
+    assert abs(out[1].A - out[0].A) < 1e-12 and abs(out[2].A - out[0].A) < 1e-12  # (the same: one clip)
+    assert out[1].measured == "unverified" and all(g.A_wave == g.A for g in out)
+
+
+def test_an_unverified_range_after_a_change_keeps_its_own():
+    """Next to a clip with another picture offset (a change of the edit), nothing is taken from it."""
+    segs_v = [Seg(0, 99, 5.0, 5.02), Seg(130, 249, 6.0, 6.02)]
+    clips = [AudioSegment(0.0, 4.0, 5.02, measured="waveform", visual=True),
+             AudioSegment(4.0, 5.2, 6.02, measured="unverified", method="unverified range", visual=False),
+             AudioSegment(5.2, 10.0, 6.02, measured="waveform", visual=True)]
+    out = sorted(picture_offsets(clips, segs_v, FPS), key=lambda g: g.start)
+    assert abs(out[1].A - 6.02) < 1e-12

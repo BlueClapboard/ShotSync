@@ -91,7 +91,10 @@ def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0
 
     A clip with nothing in common to measure (INHERITED_METHOD) takes again, with the final offsets, its picture
     offset plus the audio-picture difference of the previous clip validated by the waveform (or of the next one,
-    if there is none before it): the source audio keeps the delay it has in that part of the film."""
+    if there is none before it): the source audio keeps the delay it has in that part of the film. A range
+    between two segments with the same offset (unverified, or confirmed by the picture) then takes again the
+    offset of the clip it continues, the one before it with the same picture offset: the source audio goes
+    on (it took that offset when it was made, before this)."""
     vis = [((t.n(t.a0)) / fps, (t.n(t.a1) + 1) / fps, t.offset_frames / fps, getattr(t, "_A_audio", None)) for t in segments]
     near = 2.5 / fps
     for g in segs:
@@ -112,6 +115,14 @@ def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0
             before = [dv for cv, dv in ok if cv < c]
             g.A = g.A_picture + (before[-1] if before else next(dv for cv, dv in ok if cv >= c))
             g.inherited = "previous" if before else "next"
+    gap_methods = {method for _measured, method in GAP_LABELS.values()}
+    order = sorted(segs, key=lambda g: g.start)
+    for prev, g in zip(order, order[1:]):
+        if (g.method in gap_methods and not g.visual and abs(prev.end - g.start) < 1e-6
+                and prev.A_picture is not None and g.A_picture is not None
+                and abs(prev.A_picture - g.A_picture) < 0.5 / fps):  # fmt: skip
+            g.A = prev.A
+    for g in segs:
         g.A_wave = g.A
     return segs
 

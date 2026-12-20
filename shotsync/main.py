@@ -417,6 +417,15 @@ def run() -> None:
             segments = continue_offsets(segments, source, reference, ratio)
         with _step(_t("checking the motion of the picture")):
             segments = refine_by_motion(segments, source, reference, ratio)
+        # the later steps place shots and edges by offset: no source frame used twice at the end either (the
+        # segments next to the one taken out take its frames where their picture matches)
+        before = len(segments)
+        segments = source_used_once(segments, source, reference, ratio)
+        if len(segments) < before:
+            with _step(_t("extending the segments")):
+                segments = extend_segments(segments, source, reference, ratio)
+            with _step(_t("continuing the offsets of the segments")):
+                segments = continue_offsets(segments, source, reference, ratio)
         log.info(
             _t("  {0} synced segments, {1} shots matched").format(
                 len(segments), sum(t.shots for t in segments)
