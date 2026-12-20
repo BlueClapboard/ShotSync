@@ -670,5 +670,10 @@
  "The changes made in the editor will be lost (the edits and the points of To review checked): the new analysis replaces this one.": "Se perderán los cambios hechos en el editor (las ediciones y los puntos de «Para revisar» marcados como comprobados): el nuevo análisis sustituye a este.",
  "Checked": "Comprobado",
  "Hide the list": "Ocultar la lista",
- "The points to review of the analysis: a click takes you there; tick them as you check them": "Los puntos para revisar del análisis: un clic te lleva a cada uno; márcalos según los compruebes"
+ "The points to review of the analysis: a click takes you there; tick them as you check them": "Los puntos para revisar del análisis: un clic te lleva a cada uno; márcalos según los compruebes",
+ "CUDA acceleration": "Aceleración CUDA",
+ "Your NVIDIA graphics card can speed up the analysis. It needs an optional component, a download of about 1.3 GB.": "Tu tarjeta gráfica NVIDIA puede acelerar el análisis. Hace falta un componente opcional: una descarga de unos 1,3 GB.",
+ "You can install it whenever you want in Advanced settings > Performance.": "Puedes instalarlo cuando quieras en Ajustes avanzados › Rendimiento.",
+ "Install now": "Instalar ahora",
+ "Later": "Más tarde"
 }

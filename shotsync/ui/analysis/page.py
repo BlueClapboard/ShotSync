@@ -160,6 +160,27 @@ class WindowPage:
                 d.render()
         if not self.system.get("ready"):
             QTimer.singleShot(1500, self.load_system)
+        else:
+            QTimer.singleShot(0, self.offer_cuda)
+
+    def offer_cuda(self) -> None:
+        """The first time: with an NVIDIA card that can use it and the CUDA component not there, it is offered
+        once (it can be installed later in Settings > Performance)."""
+        S = self.system
+        if not (S.get("ready") and S.get("cuda_offer")) or S.get("cuda") or S.get("cuda_addon"):
+            return
+        if str(self.settings.value("cuda/offered", "false")).lower() == "true":
+            return
+        if self.job is not None:  # (a process is running: asked when it is free)
+            QTimer.singleShot(10000, self.offer_cuda)
+            return
+        self.settings.setValue("cuda/offered", True)
+        if self.confirm(T("CUDA acceleration"),
+                        T("Your NVIDIA graphics card can speed up the analysis. It needs an optional component, a "
+                          "download of about 1.3 GB.") + "\n\n" + T("You can install it whenever you want in "
+                                                                     "Advanced settings > Performance."),
+                        T("Install now"), T("Later")):  # fmt: skip
+            self.cuda_component("install", asked=True)
 
     def send_performance(self) -> None:
         if "hw_decode" not in self.opts.V or self.opts.V["hw_decode"] == self.perf_sent:
@@ -169,7 +190,7 @@ class WindowPage:
         self.perf_sent = self.opts.V["hw_decode"]
         set_performance({"hw_decode": self.perf_sent})
 
-    def confirm(self, title: str, text: str, ok: str) -> bool:
+    def confirm(self, title: str, text: str, ok: str, cancel: str | None = None) -> bool:
         """A question in the program's own style: True with the confirm button, False otherwise."""
         from PySide6.QtCore import QEventLoop
 
@@ -188,7 +209,7 @@ class WindowPage:
         fl.setSpacing(8)
         fl.addStretch(1)
         result, loop = [False], QEventLoop()
-        no = QPushButton(T("Cancel"))
+        no = QPushButton(cancel or T("Cancel"))
         no.setStyleSheet("min-width:96px; min-height:24px;")
         no.clicked.connect(dlg.close_overlay)
         yes = QPushButton(ok)
@@ -205,7 +226,7 @@ class WindowPage:
         dlg.deleteLater()
         return result[0]
 
-    def cuda_component(self, action: str) -> None:
+    def cuda_component(self, action: str, asked: bool = False) -> None:
         """Installs or removes the optional CUDA component (in the program's folder); the installation runs
         as a job, with its progress in the log."""
         import shutil
@@ -217,7 +238,7 @@ class WindowPage:
         ask = ((T("Install CUDA acceleration"), T("ShotSync will download CuPy and the NVIDIA CUDA libraries (about 1.3 GB, 2.5 GB once installed) into the program folder. The progress is shown in the log."),
                 T("Download and install")) if action == "install" else
                (T("Remove the CUDA component"), T("The CUDA component will be deleted from the program folder. The calculations will be done on the processor."), T("Remove")))  # fmt: skip
-        if not self.confirm(*ask):
+        if not asked and not self.confirm(*ask):
             return
         if self.job is not None:
             self.toast(T("a process is already running"), 5000)

@@ -1,6 +1,7 @@
 # Builds the portable version of ShotSync for each system (Python, the libraries (PySide6 included), ffmpeg/ffprobe and
 # MKVToolNix inside one folder), runs the tests with it and, for a version tag (v1.2.3), publishes the zips
-# in the Releases of the repository.
+# in the Releases of the repository (and the Windows installer, made with Inno Setup from the same folder); a tag
+# with a "-" (v2.0.0-beta.1) is published as a pre-release.
 name: Build
 
 on:
@@ -162,10 +163,24 @@ jobs:
           ls -l "$zip_name"
           echo "ZIP=$zip_name" >> "$GITHUB_ENV"
 
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          # Inno Setup (installed if the runner does not have it); the version comes from the program
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          if [ ! -f "$ISCC" ]; then choco install innosetup -y --no-progress > /dev/null; fi
+          ver=$("$PY" -c "import shotsync; print(shotsync.__version__)")
+          num=$(echo "$ver" | grep -oE '^[0-9]+(\.[0-9]+)*')
+          "$ISCC" /Qp "/DAppVersion=$ver" "/DNumVersion=$num" "/DSourceDir=$(cygpath -w "$APP")" "/DOutDir=$(cygpath -w "$(pwd)")" installer/ShotSync.iss
+          ls -l ShotSync-Windows-Setup.exe
+          echo "SETUP=ShotSync-Windows-Setup.exe" >> "$GITHUB_ENV"
+
       - uses: actions/upload-artifact@v4
         with:
           name: ShotSync-${{ matrix.name }}
-          path: ${{ env.ZIP }}
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.SETUP }}
           if-no-files-found: error
 
   release:
@@ -179,5 +194,6 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: zips/*.zip
+          files: zips/*
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}  # (v2.0.0-beta.1: a test version)

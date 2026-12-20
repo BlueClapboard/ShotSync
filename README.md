@@ -10,20 +10,32 @@ reference audio (loudness-matched).
 
 **[Español](#español)** · **[English](#download-and-run)**
 
+> **Test version (beta).** This is the first public version: it may still have errors. Please report anything
+> that goes wrong in **[Issues](../../issues)** (see [Reporting a problem](#reporting-a-problem)).
+
 ## Download and run
 
-Download the zip for your system from the **[Releases](../../releases/latest)** page. Each one is portable:
-it carries Python, the libraries (Qt included), ffmpeg/ffprobe and MKVToolNix, so nothing else has to be installed.
+Download your system's file from the **[Releases](../../releases)** page. Everything the program needs is
+inside (Python, the libraries, Qt, ffmpeg/ffprobe and MKVToolNix), so nothing else has to be installed.
 
 | System | File | To start it |
 |---|---|---|
-| Windows 10/11 (64-bit) | `ShotSync-Windows.zip` | unzip and double-click `ShotSync.bat` |
+| Windows 10/11 (64-bit), **installer** | `ShotSync-Windows-Setup.exe` | run it; ShotSync is then in the Start menu |
+| Windows 10/11 (64-bit), portable | `ShotSync-Windows.zip` | unzip and double-click `ShotSync.bat` |
 | macOS, Apple Silicon (M1 and later) | `ShotSync-macOS-AppleSilicon.zip` | unzip, right-click `ShotSync.command` → **Open** (the first time) |
 | macOS, Intel | `ShotSync-macOS-Intel.zip` | the same |
 | Linux (x86-64, glibc 2.28 or later) | `ShotSync-Linux.zip` | unzip and run `./ShotSync.sh` |
 
-ShotSync opens in its own window (nothing leaves the computer). The folder can be moved
-anywhere, also to an external drive.
+ShotSync opens in its own window (nothing leaves the computer). The portable folders can be moved
+anywhere, also to an external drive. The installer installs for your user only (no administrator needed), and
+ShotSync can be uninstalled from Windows' *Apps* settings.
+
+**Windows:** the program is not signed, so the first time Windows may show "Windows protected your PC".
+Click **More info** → **Run anyway**.
+
+**NVIDIA graphics cards (Windows, Linux):** the first time, ShotSync offers to download an optional component
+(about 1.3 GB) that speeds up the analysis on the card. It can also be installed later in *Advanced settings →
+Performance*. Without it everything works the same, on the processor.
 
 **macOS:** the programs are not signed by Apple, so the first time macOS says that `ShotSync.command`
 "cannot be opened". Right-click it and choose **Open** (or *System Settings → Privacy & Security → Open
@@ -31,28 +43,60 @@ Anyway*). After that it starts with a double click.
 
 ## Español
 
-ShotSync sincroniza el audio y los subtítulos de una versión de una película (el **origen**) con otra
-versión de la misma película (el **destino**): otro montaje, otra velocidad (PAL 25 fps frente a 23,976 fps),
+ShotSync sincroniza el audio y los subtítulos de una versión de una película (la **fuente**) con otra
+versión de la misma película (la **referencia**): otro montaje, otra velocidad (PAL 25 fps frente a 23,976 fps),
 otro máster o una captura analógica.
+
+> **Versión de prueba (beta).** Es la primera versión pública y aún puede tener errores. Si algo falla,
+> avisa en **[Issues](../../issues)** (mira [Avisar de un problema](#avisar-de-un-problema)).
 
 ### Descargar y usar
 
-Descarga el zip de tu sistema en **[Releases](../../releases/latest)**. Es portable: lleva dentro Python,
-las librerías (Qt incluido), ffmpeg/ffprobe y MKVToolNix, así que no hay que instalar nada más.
+Descarga el fichero de tu sistema en **[Releases](../../releases)**. Lleva dentro todo lo que necesita el
+programa (Python, las librerías, Qt, ffmpeg/ffprobe y MKVToolNix), así que no hay que instalar nada más.
 
 | Sistema | Fichero | Para abrirlo |
 |---|---|---|
-| Windows 10/11 (64 bits) | `ShotSync-Windows.zip` | descomprimir y doble clic en `ShotSync.bat` |
+| Windows 10/11 (64 bits), **instalador** | `ShotSync-Windows-Setup.exe` | ejecutarlo; después ShotSync está en el menú Inicio |
+| Windows 10/11 (64 bits), portable | `ShotSync-Windows.zip` | descomprimir y doble clic en `ShotSync.bat` |
 | macOS, Apple Silicon (M1 y posteriores) | `ShotSync-macOS-AppleSilicon.zip` | descomprimir, clic derecho en `ShotSync.command` → **Abrir** (la primera vez) |
 | macOS, Intel | `ShotSync-macOS-Intel.zip` | igual |
 | Linux (x86-64, glibc 2.28 o posterior) | `ShotSync-Linux.zip` | descomprimir y ejecutar `./ShotSync.sh` |
 
 El programa se abre en su propia ventana (nada sale del ordenador) y se puede usar en español o
-en inglés. La carpeta se puede mover a cualquier sitio, también a un disco externo.
+en inglés. Las carpetas portables se pueden mover a cualquier sitio, también a un disco externo. El instalador
+instala solo para tu usuario (no pide administrador) y ShotSync se desinstala desde *Aplicaciones* de Windows.
+
+**Windows:** el programa no está firmado, así que la primera vez Windows puede decir «Windows protegió tu PC».
+Pulsa **Más información** → **Ejecutar de todas formas**.
+
+**Tarjetas gráficas NVIDIA (Windows, Linux):** la primera vez, ShotSync ofrece descargar un componente opcional
+(unos 1,3 GB) que acelera el análisis en la tarjeta. También se puede instalar más tarde en *Ajustes avanzados ›
+Rendimiento*. Sin él todo funciona igual, con el procesador.
 
 **macOS:** los programas no están firmados por Apple, así que la primera vez macOS dice que `ShotSync.command`
 "no se puede abrir". Haz clic derecho sobre él y elige **Abrir** (o *Ajustes del Sistema → Privacidad y
 seguridad → Abrir igualmente*). Después ya se abre con doble clic.
+
+### Cómo se usa
+
+1. Elige la **fuente** (el vídeo del que quieres el audio o los subtítulos) y la **referencia** (la versión a la
+   que los quieres llevar).
+2. Pulsa **Analizar**. La barra de sincronía muestra qué partes coinciden, y «Para revisar» los puntos que
+   conviene mirar (un clic te lleva a cada uno).
+3. Si quieres, pulsa **Editar** para corregir algo a mano, con los fotogramas de las dos versiones lado a lado.
+4. Elige las salidas (MKV, audio, subtítulos o proyecto para un programa de edición) y pulsa **Exportar**.
+
+El análisis se guarda junto al vídeo de referencia, así que puedes exportar más tarde sin analizar otra vez.
+
+### Avisar de un problema
+
+Abre una **[Issue](../../issues)** y cuenta qué hiciste, qué esperabas y qué pasó. Ayuda mucho adjuntar el
+fichero de registro del programa (no contiene tus vídeos):
+
+- Windows: `%LOCALAPPDATA%\ShotSync\shotsync.log`
+- macOS: `~/Library/Logs/ShotSync/shotsync.log`
+- Linux: `~/.local/state/shotsync/shotsync.log`
 
 ### Licencia
 
@@ -68,8 +112,17 @@ licencias están en `THIRD_PARTY_NOTICES.md`.
   media prepared next to it (copied without re-encoding when possible).
 - **Report**: on screen and as CSV, plus snapshots of each difference.
 
-The analysis is saved as `<reference>.analysis.json`, so outputs can be generated later without analysing again
-(`--analysis`).
+The analysis is saved in a folder next to the reference (`<reference>.shotsync`), so outputs can be generated
+later without analysing again (`--analysis`).
+
+## Reporting a problem
+
+Open an **[Issue](../../issues)** and say what you did, what you expected and what happened. Attaching the
+program's log file helps a lot (it does not contain your videos):
+
+- Windows: `%LOCALAPPDATA%\ShotSync\shotsync.log`
+- macOS: `~/Library/Logs/ShotSync/shotsync.log`
+- Linux: `~/.local/state/shotsync/shotsync.log`
 
 ## Running from the source code
 
@@ -155,6 +208,7 @@ tests/
   test_ui.py         the windows, without a screen (open, read, edit, save, play)
   test_editmodel.py, test_options.py, test_syncmodel.py
                      the window's logic against results recorded before (tests/fixtures)
+  test_*.py          the rest: audio level, equalization, fades, sync choice, project effects, subtitles…
   test_stills.py     the open decoders give the same frames as ffmpeg
   test_applog.py     the log file
 ```
@@ -175,7 +229,9 @@ Code style: `black` and `ruff` (configured in `pyproject.toml`, line length 110)
 ## Building the portable versions
 
 `.github/workflows/build.yml` builds them on GitHub for each system, runs the tests with them and, when a
-version tag is pushed (`git tag v2.0.0 && git push --tags`), publishes the zips in the Releases.
+version tag is pushed (`git tag v2.0.0 && git push --tags`), publishes the zips and the Windows installer
+(`installer/ShotSync.iss`, Inno Setup) in the Releases. A tag with a "-" (`v2.0.0-beta.1`) is published as a
+pre-release.
 
 ## Licence
 

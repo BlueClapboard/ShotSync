@@ -79,6 +79,9 @@ def pair(tmp_path_factory):
 def app(tmp_path_factory):
     os.environ["SHOTSYNC_SETTINGS"] = str(tmp_path_factory.mktemp("settings") / "settings.ini")
     application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from shotsync.ui import prefs
+
+    prefs.settings().setValue("cuda/offered", True)  # (the first-time CUDA question would stop the tests)
     from shotsync.ui import theme
 
     theme.apply(application)
@@ -1014,3 +1017,25 @@ def test_a_dragged_clip_snaps_its_markers(editor):
         tl.snap = snap
         editor._after()
         editor._edited()
+
+
+def test_cuda_is_offered_once_the_first_time(window, monkeypatch):
+    """With an NVIDIA card that can use it and no CUDA component, the first start offers it once; later never
+    again (it stays in the Performance settings). Without such a card nothing is asked."""
+    from shotsync.ui.i18n import T
+
+    asked, installs = [], []
+    monkeypatch.setattr(window, "confirm", lambda *a: asked.append(a) or True)
+    monkeypatch.setattr(window, "cuda_component", lambda action, asked=False: installs.append((action, asked)))
+    window.settings.remove("cuda/offered")
+    try:
+        window.system = {"ready": True, "cuda_offer": False, "cuda": "", "cuda_addon": False}
+        window.offer_cuda()
+        assert not asked  # (no card for it)
+        window.system["cuda_offer"] = True
+        window.offer_cuda()
+        assert len(asked) == 1 and asked[0][3] == T("Later") and installs == [("install", True)]
+        window.offer_cuda()
+        assert len(asked) == 1  # (only once)
+    finally:
+        window.settings.setValue("cuda/offered", True)
