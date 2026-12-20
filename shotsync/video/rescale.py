@@ -622,14 +622,21 @@ def _continue_back(segments: list, source: Video, reference: Video, ratio: float
             rivals = [L for L in segs[:k]
                       if L.a1 >= L.a0 and (L.n(L.a0, ratio) <= n <= L.n(L.a1, ratio) or L.a0 <= a <= L.a1)]  # fmt: skip
             if rivals:
-                if any(not (L.n(L.a1, ratio) == n or L.a1 == a) for L in rivals):
+                if len(rivals) > 1 or not (rivals[0].n(rivals[0].a1, ratio) == n or rivals[0].a1 == a):
                     break  # inside another segment, not at its edge: it would have to be cut in two
-                full = mR.score(n, True)
-                if any(matcher(L).score(L.n(L.a1, ratio), True) >= full for L in rivals):
-                    break  # there the other offset is as good or better: it keeps it
-                for L in rivals:
-                    L.a1 -= 1
-                    taken += 1
+                won = _takes_shot(R, rivals[0], mR, matcher(rivals[0]), n, reference, ratio)
+                if won is None:
+                    break  # the other offset is as good or better on its whole shot: it keeps it
+                new_a0, L_a1 = won
+                others_ = [t for t in segs if t is not R and t is not rivals[0]]
+                if any(t.a0 <= x <= t.a1 or t.n(t.a0, ratio) <= R.n(x, ratio) <= t.n(t.a1, ratio)
+                       for x in range(new_a0, R.a0) for t in others_):  # fmt: skip
+                    break  # those frames are also another segment's
+                taken += rivals[0].a1 - L_a1
+                rivals[0].a1 = L_a1
+                R.a0 = new_a0
+                n = R.n(R.a0, ratio) - 1
+                continue
             R.a0 = a
             n = R.n(R.a0, ratio) - 1
         tf.forget()
@@ -645,6 +652,32 @@ def _continue_back(segments: list, source: Video, reference: Video, ratio: float
             ).format(taken, removed)
         )
     return sort_segments_ref(segs, ratio)
+
+
+def _takes_shot(R, L, mR: _Matcher, mL: _Matcher, n: int, reference: Video, ratio: float):
+    """Going backwards, segment R reaches the last shot of segment L (a shot is not split): the frames of that
+    shot (inside L) are compared with all the comparisons at both offsets, and the whole shot goes to R only if
+    its total similarity is higher there and its picture matches at R's offset (mean at the threshold). L has
+    either reference frame n (R would put another source frame there) or the source frame R needs next (L puts
+    it elsewhere). Returns (R's new first source frame, L's new last source frame) or None: L keeps it."""
+    cuts = np.asarray(reference.cuts if reference.cuts is not None else [], int)
+    e, lo = L.n(L.a1, ratio), L.n(L.a0, ratio)
+    k = int(np.searchsorted(cuts, e, side="right"))
+    s0 = max(int(cuts[k - 1]) if k > 0 else 0, lo)  # the first reference frame of L's last shot
+    a_first = mL.a(s0)
+    if e == n:  # L has this reference frame: each frame of the shot, with L's source frame or R's
+        xs = range(s0, e + 1)
+        sR = [mR.score(x, True) for x in xs]
+        sL = [mL.score(x, True) for x in xs]
+        new_a0 = mR.a(s0)
+    else:  # L has the source frame: each source frame of the shot, where L puts it or where R would
+        frames = range(a_first, L.a1 + 1)
+        sR = [mR.score(R.n(x, ratio), True) for x in frames]
+        sL = [mL.score(L.n(x, ratio), True) for x in frames]
+        new_a0 = a_first
+    if not sR or sum(sR) <= sum(sL) or sum(sR) / len(sR) < mR.U or new_a0 >= R.a0:
+        return None
+    return new_a0, a_first - 1
 
 
 def sort_segments_ref(segments: list, ratio: float) -> list:

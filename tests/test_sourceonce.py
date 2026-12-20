@@ -98,3 +98,24 @@ def test_going_backwards_a_right_segment_keeps_its_frames(monkeypatch):
     second = Segment(160, 250, 70.0, shots=10)  # (reference 230-320: source 150-159 also belongs here)
     out = rescale._continue_back([first, second], source, reference, 1.0)
     assert out == [first, second] and first.a1 == 149 and second.a0 == 150
+
+
+def test_going_backwards_a_shot_is_not_split(monkeypatch):
+    """The last shot of the segment before: half of its frames would look more like the reference at the offset
+    of the segment after, but the whole shot looks more like it at its own: it keeps the whole shot (the change
+    stays at its cut). Frame by frame, the segment after would have taken half the shot."""
+    rescale = _plain_scores(monkeypatch)
+    rng = np.random.default_rng(5)
+    ref = rng.normal(size=(N, 256)).astype(np.float32)
+    src = rng.normal(size=(N, 256)).astype(np.float32)
+    src[:150] = ref[50:200]  # (source 0-149 at offset +50)
+    src[150:300] = ref[220:370]  # (source 150-299 at offset +70)
+    src[140:150] = 0.3 * ref[190:200] + 0.7 * ref[210:220]  # (the end of the last shot looks like the other place)
+    norm = lambda x: x / np.linalg.norm(x, axis=1, keepdims=True)
+    mk = lambda s, cuts=None: Video(path=None, fps=25.0, frames=np.zeros((N, 2, 2), np.uint8), signatures=norm(s),
+                                    valid=np.ones(N, bool), cuts=cuts)  # fmt: skip
+    source, reference = mk(src), mk(ref, np.array([50, 120, 180, 230]))  # (the last shot of the first: 180-199)
+    first = Segment(0, 149, 50.0, shots=3)
+    second = Segment(160, 250, 70.0, shots=2)
+    out = rescale._continue_back([first, second], source, reference, 1.0)
+    assert out == [first, second] and first.a1 == 149 and second.a0 == 150
