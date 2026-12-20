@@ -98,3 +98,23 @@ def test_the_source_audio_before_and_after_a_range():
     assert audio_continues(left, [(30.0, 2.300, 0.5)], 0.1) is False  # (300 ms: it jumps)
     assert audio_continues(left, [(30.0, 2.300, 0.05)], 0.1) is None  # (below the noise: not measurable)
     assert audio_continues([], [(30.0, 2.0, 0.5)], 0.1) is None
+
+
+def test_the_audio_goes_on_through_a_different_picture():
+    """A picture that does not match between two that do, with the source audio measured on both sides less than
+    45 ms apart (only the picture lost a frame): a single clip with a single offset, the one it continues. A clear
+    jump, or a side with no measured audio, keeps its own."""
+    from shotsync.audio.sync import DIFFERENT_PICTURE, one_offset_per_segment
+
+    def run(A_right, right_measured="waveform"):
+        segs = [Seg(0, 99, 10.0, None), Seg(197, 300, 10.0 - 1 / FPS, None)]
+        clips = [
+            AudioSegment(0.0, 4.0, 10.0, measured="waveform", visual=True),
+            AudioSegment(4.0, 197 / FPS, 10.0, measured=DIFFERENT_PICTURE[0], method=DIFFERENT_PICTURE[1]),
+            AudioSegment(197 / FPS, 301 / FPS, A_right, measured=right_measured, visual=True),
+        ]
+        return sorted({round(g.A, 6) for g in one_offset_per_segment(clips, segs, FPS)})
+
+    assert run(10.0007) == [10.0]  # (0.7 ms: the same sound, one clip)
+    assert run(10.3) == [10.0, 10.3]  # (300 ms: it jumps)
+    assert run(10.0007, "image") == [10.0, 10.0007]  # (not measured on the right)
