@@ -776,3 +776,69 @@ def _change_point(mL: _Matcher, mR: _Matcher, z0: int, z1: int) -> int:
         if binomtest(k, N, 0.5, alternative="less").pvalue < SIGNIFICANCE:
             return z1 + 1
     return z0
+
+
+def changes_at_cuts(segments: list, source: Video, reference: Video, ratio: float) -> list:
+    """The offset changes only at a cut of the reference: where two segments in a row change offset inside a
+    shot (e.g. the tape lost a frame in the middle of a nearly still shot, or a stretch moved by the motion),
+    the whole shot goes with the offset whose frames look more like the reference in total (all the
+    comparisons), as in the matching of shots (video.engine): a shot is not split. The frame that is left over
+    in one version stays out, at the edge of the shot where it does not match. A source frame is never used
+    twice."""
+    cuts = np.asarray(reference.cuts if reference.cuts is not None else [], int)
+    segs = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
+    moved = 0
+    for k in range(len(segs) - 1):
+        L, R = segs[k], segs[k + 1]
+        if L.a1 < L.a0 or R.a1 < R.a0 or abs(L.offset_frames - R.offset_frames) < 1e-6:
+            continue
+        b = R.n(R.a0, ratio)  # the first reference frame of R
+        if b - L.n(L.a1, ratio) > 3:
+            continue  # a gap between them: not a change inside a shot
+        if len(cuts) and np.any(np.abs(cuts - b) <= 2):
+            continue  # already at a cut (a frame left out at the edge counts as the cut)
+        i = int(np.searchsorted(cuts, b, side="right"))
+        s0 = max(int(cuts[i - 1]) if i > 0 else 0, L.n(L.a0, ratio))  # the shot: s0 .. e
+        e = min((int(cuts[i]) if i < len(cuts) else len(reference)) - 1, R.n(R.a1, ratio))
+        tf, sf = _Frames(reference), _Frames(source)
+        mL = _Matcher(reference, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
+        mR = _Matcher(reference, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
+        end_before, start_before = L.n(L.a1, ratio), b
+        tL = sum(mL.score(n, True) for n in range(s0, e + 1))
+        tR = sum(mR.score(n, True) for n in range(s0, e + 1))
+        def split_shared():
+            """The source frames both would take at the cut: each side keeps them up to where the sum of the
+            similarities is highest (each frame where it looks more like the reference), as at any join."""
+            if R.a0 > L.a1:
+                return
+            shared = range(R.a0, L.a1 + 1)
+            sL = {x: mL.score(L.n(x, ratio), True) for x in shared}
+            sR = {x: mR.score(R.n(x, ratio), True) for x in shared}
+            c = max(range(R.a0 - 1, L.a1 + 1),
+                    key=lambda c: sum(sL[x] for x in shared if x <= c) + sum(sR[x] for x in shared if x > c))  # fmt: skip
+            L.a1, R.a0 = c, c + 1
+
+        if tL >= tR:  # the whole shot with L; R starts at the next cut
+            L.a1 = min(mL.a(e), R.a1)
+            R.a0 = mR.a(e + 1)
+            split_shared()
+            while (L.a1 > L.a0 and L.n(L.a1, ratio) > end_before and mL.score(L.n(L.a1, ratio)) < mL.U
+                   and not mL.undecided(L.n(L.a1, ratio))):  # fmt: skip
+                L.a1 -= 1  # (its last frames that do not match: the frame left over, out)
+            R.a0 = max(R.a0, L.a1 + 1)
+        else:  # the whole shot with R; L ends at the cut before
+            R.a0 = max(mR.a(s0), L.a0)
+            L.a1 = mL.a(s0 - 1)
+            split_shared()
+            while (R.a0 < R.a1 and R.n(R.a0, ratio) < start_before and mR.score(R.n(R.a0, ratio)) < mR.U
+                   and not mR.undecided(R.n(R.a0, ratio))):  # fmt: skip
+                R.a0 += 1  # (its first frames that do not match: the frame left over, out)
+            L.a1 = min(L.a1, R.a0 - 1)
+        tf.forget()
+        sf.forget()
+        moved += 1
+    if moved:
+        log.info(
+            _t("  {0} offset changes moved to a cut: the whole shot goes with the offset that matches it better").format(moved)
+        )
+    return sort_segments_ref(segs, ratio)

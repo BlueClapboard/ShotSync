@@ -175,3 +175,43 @@ def test_a_replaced_picture_stops_a_segment(monkeypatch):
     right = Segment(200, 340, 50.0, shots=20)
     rescale._continue_back([Segment(345, 349, 30.0, shots=1), right], source, reference, 1.0)
     assert right.a0 == 170  # (it keeps reference 220 on: the replaced frames 200-219 are not passed)
+
+
+def _still_shot_with_a_lost_frame(lost_at):
+    """Shots with cuts at reference 100 and 250; the shot 100-249 is nearly still. The source (offset +50) loses a
+    frame inside that shot, at reference frame lost_at: from there on its offset is +51."""
+    rng = np.random.default_rng(13)
+    ref = rng.normal(size=(N, 256)).astype(np.float32)
+    still = rng.normal(size=256).astype(np.float32)
+    ref[100:250] = still + 0.05 * rng.normal(size=(150, 256))
+    src = rng.normal(size=(N, 256)).astype(np.float32)
+    for n in range(50, N):
+        a = n - 50 if n < lost_at else n - 51
+        if 0 <= a < N:
+            src[a] = ref[n] + 0.05 * rng.normal(size=256)
+    norm = lambda x: x / np.linalg.norm(x, axis=1, keepdims=True)
+    mk = lambda s, cuts=None: Video(path=None, fps=25.0, frames=np.zeros((N, 2, 2), np.uint8), signatures=norm(s),
+                                    valid=np.ones(N, bool), cuts=cuts)  # fmt: skip
+    return _with_picture(mk(src), mk(ref, np.array([100, 250])))
+
+
+def test_an_offset_change_inside_a_shot_goes_to_a_cut(monkeypatch):
+    """The tape lost a frame in the middle of a nearly still shot: the segments change offset there (inside the
+    shot). The change goes to a cut: the whole shot with one offset, the frame left over out at its edge."""
+    rescale = _plain_scores(monkeypatch)
+    source, reference = _still_shot_with_a_lost_frame(180)
+    left = Segment(0, 129, 50.0, shots=2)  # (reference 50-179)
+    right = Segment(130, 330, 51.0, shots=2)  # (reference 181-381: reference 180 has no source frame)
+    out = rescale.changes_at_cuts([left, right], source, reference, 1.0)
+    edges = (out[0].n(out[0].a1, 1.0), out[1].n(out[1].a0, 1.0))
+    # (the whole shot with one of them: the change at the cut 100 or 250, one frame left out at that edge)
+    assert len(out) == 2 and edges in ((99, 101), (248, 250))
+    assert out[0].a1 < out[1].a0  # (no source frame twice)
+
+
+def test_a_frame_lost_near_the_end_of_a_shot_goes_to_its_last_cut(monkeypatch):
+    """Most of the shot is at the first offset: the whole shot goes with it, the change at the cut after it."""
+    rescale = _plain_scores(monkeypatch)
+    source, reference = _still_shot_with_a_lost_frame(240)
+    out = rescale.changes_at_cuts([Segment(0, 189, 50.0), Segment(190, 330, 51.0)], source, reference, 1.0)
+    assert (out[0].n(out[0].a1, 1.0), out[1].n(out[1].a0, 1.0)) == (248, 250)

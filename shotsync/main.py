@@ -56,7 +56,7 @@ from .video.reader import (
     fps_of,
     read_video,
 )
-from .video.rescale import continue_offsets, extend_segments
+from .video.rescale import changes_at_cuts, continue_offsets, extend_segments
 from .video.segments import different_length_shots, trim_segment_starts
 from .video.shots import detect_shots
 from .video.timing import FILM_RATES, forced_speed, global_anchors, time_scale
@@ -426,6 +426,8 @@ def run() -> None:
                 segments = extend_segments(segments, source, reference, ratio)
             with _step(_t("continuing the offsets of the segments")):
                 segments = continue_offsets(segments, source, reference, ratio)
+        # the offset changes only at a cut: a change inside a shot goes to one of its cuts (whole shot)
+        segments = changes_at_cuts(segments, source, reference, ratio)
         log.info(
             _t("  {0} synced segments, {1} shots matched").format(
                 len(segments), sum(t.shots for t in segments)
