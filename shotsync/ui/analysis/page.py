@@ -252,8 +252,7 @@ class WindowPage:
                 return
             self.load_system(True)
             return
-        cmd = [console_python(), "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--upgrade",
-               "--reference", cuda.ADDON, cuda.PACKAGE]  # fmt: skip
+        cmd = cuda.install_command(console_python())
         job = qt_job(cmd, str(ROOT_DIR))
         job.line.connect(self._line)
         job.done.connect(self._done)

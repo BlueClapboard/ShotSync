@@ -14,6 +14,14 @@ from .resources import gpu_compute
 
 ADDON = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "addons", "cuda")
 PACKAGE = "cupy-cuda12x[ctk]"  # CUDA 12: the cards of the last ten years (CUDA 13 leaves out Pascal and older)
+
+
+def install_command(python: str) -> list:
+    """The pip command that installs the component in the program's folder (--target: pip's own option)."""
+    return [python, "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--upgrade",
+            "--target", str(ADDON), PACKAGE]  # fmt: skip
+
+
 _XP = None
 
 
