@@ -23,9 +23,10 @@ from .common import EXTRA_STYLE, read_options
 from .options_logic import WindowOptions
 from .page import WindowPage
 from .running import WindowRunning
+from .updating import WindowUpdates
 
 
-class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
+class AnalysisView(WindowPage, WindowOptions, WindowRunning, WindowUpdates, QMainWindow):
     """The main window: the videos, the sync bar, the points to review, the outputs, the settings."""
 
     _probed = Signal(str, object, object)  # side, info (or error text), thumbnail bytes
@@ -53,6 +54,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
         self.cuda_job = False
         self.perf_sent = None
         self.options_dlg = self.advanced_dlg = self.log_dlg = None
+        self.update_found = None  # a newer version on GitHub (updating.py)
         self.previous = {s: (self.opts.V.get(s) or "").strip() for s in ("source", "reference")}
         self._probed.connect(self._show_probe)
         self.probed = {}  # what was read of each video (info, frame), to draw its card again (language)
@@ -80,6 +82,7 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, QMainWindow):
         self.check_analysis()
         self.refresh()
         self.load_system()
+        QTimer.singleShot(4000, self.auto_update_check)  # (new versions: at most once a day, in the background)
 
 
 

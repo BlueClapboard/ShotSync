@@ -1,7 +1,7 @@
 ; The Windows installer of ShotSync (Inno Setup 6), made by .github/workflows/build.yml from the portable folder.
 ; It installs for the user only (no administrator): in %LOCALAPPDATA%\Programs\ShotSync, where the program can
 ; also put its optional CUDA component (addons\cuda). Start menu entry, optional desktop icon, uninstaller.
-; Built with: ISCC /DAppVersion=2.0.0b1 /DNumVersion=2.0.0 /DSourceDir=<portable folder> /DOutDir=<folder> ShotSync.iss
+; Built with: ISCC -DAppVersion=2.0.0b1 -DNumVersion=2.0.0 -DSourceDir=<portable folder> -DOutDir=<folder> ShotSync.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -62,11 +62,17 @@ Name: "{autoprograms}\ShotSync"; Filename: "{app}\python\pythonw.exe"; Parameter
 Name: "{autodesktop}\ShotSync"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m shotsync.launcher"; WorkingDir: "{app}"; IconFilename: "{app}\shotsync\ui\icon.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: "-m shotsync.launcher"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,ShotSync}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\python\pythonw.exe"; Parameters: "-m shotsync.launcher"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,ShotSync}"; Flags: nowait postinstall
+; (also when ShotSync updates itself: it runs the new installer with /SILENT and closes)
+
+[INI]
+; the mark of the installed copy: ShotSync can update itself with the next installer (shotsync/updates.py)
+Filename: "{app}\shotsync-install.ini"; Section: "install"; Key: "version"; String: "{#AppVersion}"; Flags: uninsdeletesection
 
 [UninstallDelete]
 ; what the program writes in its folder: the CUDA component and the compiled Python files
 Type: filesandordirs; Name: "{app}\addons"
 Type: filesandordirs; Name: "{app}\shotsync"
 Type: filesandordirs; Name: "{app}\python"
+Type: files; Name: "{app}\shotsync-install.ini"
 Type: dirifempty; Name: "{app}"

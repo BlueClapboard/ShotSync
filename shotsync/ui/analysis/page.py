@@ -37,6 +37,7 @@ class WindowPage:
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(self._top_bar())
+        root.addWidget(self._update_bar())
         body = QHBoxLayout()
         body.setSpacing(0)
         root.addLayout(body, 1)

@@ -675,5 +675,21 @@
  "Your NVIDIA graphics card can speed up the analysis. It needs an optional component, a download of about 1.3 GB.": "Tu tarjeta gráfica NVIDIA puede acelerar el análisis. Hace falta un componente opcional: una descarga de unos 1,3 GB.",
  "You can install it whenever you want in Advanced settings > Performance.": "Puedes instalarlo cuando quieras en Ajustes avanzados › Rendimiento.",
  "Install now": "Instalar ahora",
- "Later": "Más tarde"
+ "Later": "Más tarde",
+ "What's new": "Novedades",
+ "Download": "Descargar",
+ "Skip this version": "Omitir esta versión",
+ "A new version is available: {0}": "Hay una versión nueva: {0}",
+ "Could not check for updates (no connection?)": "No se ha podido buscar actualizaciones (¿sin conexión?)",
+ "ShotSync is up to date ({0})": "ShotSync está al día ({0})",
+ "Downloading version {0}…": "Descargando la versión {0}…",
+ "Downloading version {0}… {1} %": "Descargando la versión {0}… {1} %",
+ "The download failed: {0}": "La descarga ha fallado: {0}",
+ "Update ShotSync": "Actualizar ShotSync",
+ "ShotSync will close and version {0} will be installed. Then it opens again.": "ShotSync se cerrará y se instalará la versión {0}. Después se abrirá de nuevo.",
+ "Update": "Actualizar",
+ "The installer could not be opened": "No se ha podido abrir el instalador",
+ "Version {0}": "Versión {0}",
+ "Check for updates at start": "Buscar actualizaciones al arrancar",
+ "Check now": "Buscar ahora"
 }

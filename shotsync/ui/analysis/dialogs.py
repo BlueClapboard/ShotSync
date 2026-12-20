@@ -228,7 +228,28 @@ class AdvancedDialog(RowsOverlay):
             b.clicked.connect(lambda: self.view.cuda_component(addon[2]))
             grid.addWidget(text, len(rows), 0, 1, 2)
             grid.addWidget(b, len(rows) + 1, 0, 1, 2, Qt.AlignLeft)
+        grid.addWidget(self.updates_row(), len(rows) + 2, 0, 1, 2)
         return box
+
+    def updates_row(self) -> QWidget:
+        """This version, new versions on GitHub at the start (on / off) and "Check now"."""
+        from ... import __version__
+
+        v, S = self.view, self.view.settings
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 10, 0, 0)
+        lay.setSpacing(12)
+        lay.addWidget(muted(T("Version {0}").format(__version__), "info"))
+        check = QCheckBox(T("Check for updates at start"))
+        check.setChecked(str(S.value("updates/check", "true")).lower() == "true")
+        check.toggled.connect(lambda on: S.setValue("updates/check", on))
+        lay.addWidget(check, 1)
+        now = QPushButton(T("Check now"))
+        now.clicked.connect(lambda: v.check_updates(manual=True))
+        lay.addWidget(now)
+        self.updates_check, self.updates_now = check, now
+        return w
 
     def select(self, i: int) -> None:
         self.tab = i

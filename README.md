@@ -24,11 +24,17 @@ inside (Python, the libraries, Qt, ffmpeg/ffprobe and MKVToolNix), so nothing el
 | Windows 10/11 (64-bit), portable | `ShotSync-Windows.zip` | unzip and double-click `ShotSync.bat` |
 | macOS, Apple Silicon (M1 and later) | `ShotSync-macOS-AppleSilicon.zip` | unzip, right-click `ShotSync.command` → **Open** (the first time) |
 | macOS, Intel | `ShotSync-macOS-Intel.zip` | the same |
-| Linux (x86-64, glibc 2.28 or later) | `ShotSync-Linux.zip` | unzip and run `./ShotSync.sh` |
+| Linux (x86-64, glibc 2.34 or later: Ubuntu 22.04, Debian 12, Fedora 35 or later) | `ShotSync-Linux.zip` | unzip and run `./ShotSync.sh` |
 
-ShotSync opens in its own window (nothing leaves the computer). The portable folders can be moved
+ShotSync opens in its own window. Your videos never leave the computer: the only connection is a check, at most
+once a day, for new versions on GitHub (it can be turned off in *Advanced settings → Performance*). The portable folders can be moved
 anywhere, also to an external drive. The installer installs for your user only (no administrator needed), and
 ShotSync can be uninstalled from Windows' *Apps* settings.
+
+**New versions:** when there is a newer version, a bar in the window says so. The copy installed with the Windows
+installer updates itself (**Download** → **Update**); the others open the page to download it.
+
+**Linux:** Qt needs the usual desktop libraries, among them `libva` (video), already there in any desktop system.
 
 **Windows:** the program is not signed, so the first time Windows may show "Windows protected your PC".
 Click **More info** → **Run anyway**.
@@ -61,11 +67,19 @@ programa (Python, las librerías, Qt, ffmpeg/ffprobe y MKVToolNix), así que no 
 | Windows 10/11 (64 bits), portable | `ShotSync-Windows.zip` | descomprimir y doble clic en `ShotSync.bat` |
 | macOS, Apple Silicon (M1 y posteriores) | `ShotSync-macOS-AppleSilicon.zip` | descomprimir, clic derecho en `ShotSync.command` → **Abrir** (la primera vez) |
 | macOS, Intel | `ShotSync-macOS-Intel.zip` | igual |
-| Linux (x86-64, glibc 2.28 o posterior) | `ShotSync-Linux.zip` | descomprimir y ejecutar `./ShotSync.sh` |
+| Linux (x86-64, glibc 2.34 o posterior: Ubuntu 22.04, Debian 12, Fedora 35 o posteriores) | `ShotSync-Linux.zip` | descomprimir y ejecutar `./ShotSync.sh` |
 
-El programa se abre en su propia ventana (nada sale del ordenador) y se puede usar en español o
-en inglés. Las carpetas portables se pueden mover a cualquier sitio, también a un disco externo. El instalador
+El programa se abre en su propia ventana y se puede usar en español o en inglés. Tus vídeos nunca salen del
+ordenador: la única conexión es una consulta, como mucho una vez al día, para ver si hay versiones nuevas en
+GitHub (se puede desactivar en *Ajustes avanzados › Rendimiento*). Las carpetas portables se pueden mover a cualquier sitio, también a un disco externo. El instalador
 instala solo para tu usuario (no pide administrador) y ShotSync se desinstala desde *Aplicaciones* de Windows.
+
+**Versiones nuevas:** cuando hay una versión más nueva, una barra en la ventana lo avisa. La copia instalada con
+el instalador de Windows se actualiza sola (**Descargar** → **Actualizar**); las demás abren la página para
+descargarla.
+
+**Linux:** Qt necesita las librerías habituales de escritorio, entre ellas `libva` (vídeo), que ya vienen en
+cualquier Linux de escritorio.
 
 **Windows:** el programa no está firmado, así que la primera vez Windows puede decir «Windows protegió tu PC».
 Pulsa **Más información** → **Ejecutar de todas formas**.
@@ -200,6 +214,7 @@ shotsync/
   playback/          the players: audio graph, open decoders, the editor's viewer, the preview window
   launcher/          the start of the program window (python -m shotsync.launcher)
   applog.py          the log file (errors and warnings)
+  updates.py         new versions on GitHub (the program window asks at most once a day)
   locale/es.json     Spanish translation of the messages
   vendor/aaf2        bundled pyaaf2
 tests/

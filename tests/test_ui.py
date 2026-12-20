@@ -82,6 +82,7 @@ def app(tmp_path_factory):
     from shotsync.ui import prefs
 
     prefs.settings().setValue("cuda/offered", True)  # (the first-time CUDA question would stop the tests)
+    prefs.settings().setValue("updates/check", False)  # (the tests never ask GitHub)
     from shotsync.ui import theme
 
     theme.apply(application)
@@ -1040,3 +1041,44 @@ def test_cuda_is_offered_once_the_first_time(window, monkeypatch):
         assert len(asked) == 1  # (only once)
     finally:
         window.settings.setValue("cuda/offered", True)
+
+
+def test_a_new_version_is_shown_on_its_bar(window, monkeypatch):
+    """A newer release on GitHub: its bar under the top bar (also after a change of language); "Download" opens
+    its page (a copy not installed with the installer); "Skip this version" hides it until a newer one."""
+    from shotsync import __version__, updates
+    from shotsync.ui.analysis import updating
+
+    opened = []
+    monkeypatch.setattr(updating.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    monkeypatch.setattr(updates, "installed", lambda: False)
+    k = updates.parse(__version__)
+    newer = "v{}.{}.{}".format(k[0][0], k[0][1], k[0][2] + 1)
+    rs = [{"tag_name": newer, "html_url": "https://example.org/rel", "assets": []}]
+    try:
+        window.found_update([{"tag_name": "v" + __version__, "assets": []}], manual=False)
+        assert window.update_bar.isHidden()
+        window.found_update(rs, manual=False)
+        assert not window.update_bar.isHidden() and newer[1:] in window.update_text.text()
+        lang = i18n_language()
+        window.set_language("es" if lang == "en" else "en")
+        assert not window.update_bar.isHidden() and newer[1:] in window.update_text.text()
+        window.set_language(lang)
+        window.update_btns[1].click()
+        assert opened == ["https://example.org/rel"]
+        window.update_btns[2].click()
+        assert window.update_bar.isHidden() and window.settings.value("updates/skip") == newer[1:]
+        window.found_update(rs, manual=False)
+        assert window.update_bar.isHidden()  # (skipped)
+        window.found_update(rs, manual=True)
+        assert not window.update_bar.isHidden()  # ("Check now" shows it anyway)
+    finally:
+        window.settings.remove("updates/skip")
+        window.update_found = None
+        window.show_update()
+
+
+def i18n_language():
+    from shotsync.ui import i18n
+
+    return i18n.language()
