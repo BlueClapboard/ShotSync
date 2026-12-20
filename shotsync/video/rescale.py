@@ -503,7 +503,12 @@ def continue_offsets(segments: list, source: Video, reference: Video, ratio: flo
     offset. A next segment with another offset whose picture also matches at the current offset is not a
     change (e.g. slowly scrolling credits, where a frame looks almost the same as the next one and another
     offset can score a little higher by chance): the current segment takes its frames. The next segment only
-    starts where the current offset stops matching. A source frame is never used twice."""
+    starts where the current offset stops matching. A source frame is never used twice.
+
+    Then the same backwards (_continue_back): each segment goes on before its start while its picture matches,
+    and a frame that another segment has is taken only where it looks more like the reference at this offset:
+    each source frame goes where it looks most like the reference (e.g. titles with the same frame and
+    background, where a short segment took the frames of another title that the right segment needs)."""
     segs = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
     out, joined, moved = [], 0, 0
     total = max(len(segs), 1)
@@ -575,7 +580,76 @@ def continue_offsets(segments: list, source: Video, reference: Video, ratio: flo
                 "  {0} offset changes placed by looking closer where both offsets matched (nearly still picture)"
             ).format(moved)
         )
-    return out
+    return _continue_back(out, source, reference, ratio)
+
+
+def _continue_back(segments: list, source: Video, reference: Video, ratio: float) -> list:
+    """Walking the film from the end, each segment is continued frame by frame before its start (the comparisons
+    1-4 of this module) while its frames match at its offset. Over a frame that a segment before it has (its
+    reference frame, or its source frame placed elsewhere), it goes on only where that frame looks MORE like the
+    reference at its offset than where the other one puts it (all the comparisons, on equal terms); the other
+    one loses it from its edge, and disappears if it loses all. It stops at the first frame that does not
+    match, or that the other one places better: each source frame goes where it looks most like the reference.
+    A source frame is never used twice."""
+    segs = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
+    if len(segs) < 2:
+        return segs
+    taken = removed = 0
+    k = len(segs) - 1
+    while k >= 0:
+        events.progress(_t("continuing the offsets of the segments"), 1 - k / len(segs))
+        R = segs[k]
+        tf, sf = _Frames(reference), _Frames(source)
+        mR = _Matcher(reference, source, tf, sf, ratio, R.offset_frames, R.n(R.a0, ratio), 1)
+        others = {}  # matcher of a segment before, made when needed
+
+        def matcher(L):
+            if id(L) not in others:
+                others[id(L)] = _Matcher(reference, source, tf, sf, ratio, L.offset_frames, L.n(L.a1, ratio), -1)
+            return others[id(L)]
+
+        after = segs[k + 1 :]
+        n = R.n(R.a0, ratio) - 1
+        while n >= 0:
+            a = mR.a(n)
+            if not (0 <= a < R.a0) or any(t.a0 <= a <= t.a1 for t in after):
+                break
+            s = mR.score(n)
+            if s < mR.U:
+                break
+            # the segments before that have this reference frame or this source frame: only from their edge
+            # (the end), and only where this offset places the frame better
+            rivals = [L for L in segs[:k]
+                      if L.a1 >= L.a0 and (L.n(L.a0, ratio) <= n <= L.n(L.a1, ratio) or L.a0 <= a <= L.a1)]  # fmt: skip
+            if rivals:
+                if any(not (L.n(L.a1, ratio) == n or L.a1 == a) for L in rivals):
+                    break  # inside another segment, not at its edge: it would have to be cut in two
+                full = mR.score(n, True)
+                if any(matcher(L).score(L.n(L.a1, ratio), True) >= full for L in rivals):
+                    break  # there the other offset is as good or better: it keeps it
+                for L in rivals:
+                    L.a1 -= 1
+                    taken += 1
+            R.a0 = a
+            n = R.n(R.a0, ratio) - 1
+        tf.forget()
+        sf.forget()
+        before = len(segs)
+        segs = [t for t in segs if t.a1 >= t.a0]
+        removed += before - len(segs)
+        k = next(i for i, t in enumerate(segs) if t is R) - 1  # (R only grows: it is still there)
+    if taken:
+        log.info(
+            _t(
+                "  {0} frames taken by the segment after them going backwards: they look more like the reference at its offset ({1} segments left without frames)"
+            ).format(taken, removed)
+        )
+    return sort_segments_ref(segs, ratio)
+
+
+def sort_segments_ref(segments: list, ratio: float) -> list:
+    """In reference order, without empty ones."""
+    return sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
 
 
 SIGNIFICANCE = 0.01  # chance below which a difference between two offsets is not taken as luck (see _change_point)

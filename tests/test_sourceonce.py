@@ -16,10 +16,10 @@ def videos(seed=1, mix=None):
     mix: {source frame: (reference frame, weight)} makes those source frames partly look like other frames
     (titles with the same frame and background)."""
     rng = np.random.default_rng(seed)
-    ref = rng.normal(size=(N, 32)).astype(np.float32)
-    src = np.zeros((N, 32), np.float32)
+    ref = rng.normal(size=(N, 256)).astype(np.float32)
+    src = np.zeros((N, 256), np.float32)
     for a in range(N):
-        src[a] = ref[a + 50] if a + 50 < N else rng.normal(size=32)
+        src[a] = ref[a + 50] if a + 50 < N else rng.normal(size=256)
         if mix and a in mix:
             f, w = mix[a]
             src[a] = (1 - w) * src[a] + w * ref[f]
@@ -50,3 +50,51 @@ def test_the_same_picture_in_both_places_goes_by_the_order_of_the_film():
     reference.signatures[350:381] = reference.signatures[50:81]  # (the same picture there)
     out = source_used_once([start, middle, late], source, reference, 1.0)
     assert late not in out and start in out and middle in out
+
+
+def _plain_scores(monkeypatch):
+    """The comparisons of video/rescale with the signatures only (no video files to read)."""
+    from shotsync import state
+    from shotsync.video import rescale
+
+    monkeypatch.setattr(state.run, "match_threshold", 0.7, raising=False)
+
+    def score(self, n, full=False):
+        a = self.a(n)
+        if not (0 <= a < len(self.S) and 0 <= n < len(self.T)):
+            return -2.0
+        return float(self.S.signatures[a] @ self.T.signatures[n])
+
+    monkeypatch.setattr(rescale._Matcher, "score", score)
+    return rescale
+
+
+def test_going_backwards_the_right_segment_takes_the_frames_of_a_wrong_one(monkeypatch):
+    """A short segment of a similar title holds source frames that the long right segment needs: going backwards
+    the right one takes them (they look more like the reference at its offset) and goes on over the gap before
+    it while its picture matches; the wrong one disappears."""
+    rescale = _plain_scores(monkeypatch)
+    source, reference = videos(mix={a: (a - 30, 0.4) for a in range(60, 81)})
+    wrong = Segment(60, 80, -30.0, shots=2)  # (reference 30-50: another title)
+    right = Segment(120, 340, 50.0, shots=105)  # (reference 170-390; its frames before are in the gap)
+    out = rescale._continue_back([wrong, right], source, reference, 1.0)
+    assert out == [right] and right.a0 == 0  # (back to the first source frame: reference 50)
+
+
+def test_going_backwards_a_right_segment_keeps_its_frames(monkeypatch):
+    """Two right segments in a row (a change of offset): the one after goes backwards only over frames that look
+    more like the reference at its offset; the one before keeps its own."""
+    rescale = _plain_scores(monkeypatch)
+    rng = np.random.default_rng(3)
+    ref = rng.normal(size=(N, 256)).astype(np.float32)
+    src = rng.normal(size=(N, 256)).astype(np.float32)
+    src[:150] = ref[50:200]  # (source 0-149 at offset +50)
+    src[150:300] = ref[220:370]  # (source 150-299 at offset +70: a change of edit)
+    norm = lambda x: x / np.linalg.norm(x, axis=1, keepdims=True)
+    mk = lambda s: Video(path=None, fps=25.0, frames=np.zeros((N, 2, 2), np.uint8), signatures=norm(s),
+                         valid=np.ones(N, bool))  # fmt: skip
+    source, reference = mk(src), mk(ref)
+    first = Segment(0, 149, 50.0, shots=10)  # (reference 50-199)
+    second = Segment(160, 250, 70.0, shots=10)  # (reference 230-320: source 150-159 also belongs here)
+    out = rescale._continue_back([first, second], source, reference, 1.0)
+    assert out == [first, second] and first.a1 == 149 and second.a0 == 150
