@@ -48,14 +48,7 @@ from .utils import (
 )
 from .utils import duration as media_duration
 from .video.alignment import _prefetched, confirm_gap, global_alignment
-from .video.engine import (
-    differences,
-    fill_different_picture,
-    merge_segments,
-    sort_segments,
-    source_used_once,
-    video_engine,
-)
+from .video.engine import differences, merge_segments, sort_segments, source_used_once, video_engine
 from .video.motion import refine_by_motion
 from .video.reader import (
     active_area,
@@ -526,13 +519,6 @@ def run() -> None:
                         "  {0} joins between source ranges moved to the nearest quietest point ({1} in silence)"
                     ).format(len(state.run.splices), n_quiet)
                 )
-        # a different picture between two that match (the same film, its audio marked to review): the picture of
-        # the left one goes on over it, with no hole (the audio has already been decided)
-        n_fill = fill_different_picture(segments, segs, ratio, reference.fps)
-        if n_fill:
-            diffs = differences(segments, source, reference, ratio)
-            log.info(_t("  {0} different pictures between two matching ranges filled with the picture of the clip before them (to review)")
-                     .format(n_fill))  # fmt: skip
         events.emit(
             "video",
             final=True,

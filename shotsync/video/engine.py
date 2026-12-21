@@ -499,28 +499,6 @@ def merge_segments(segments: list, ratio: float, source: Video = None, reference
     return res
 
 
-def fill_different_picture(segments: list, segs: list, ratio: float, fps: float) -> int:
-    """A picture that does not match between two segments that do, taken as the same film (its audio is marked
-    DIFFERENT_PICTURE, to review): the left segment goes on over it with its own offset, over the source frames
-    between the two, so the picture has no hole there (the right one keeps its own offset). Its last frames
-    never go over the right segment: if the source lost frames there, what is missing is left just before the
-    right one. Returns how many it filled."""
-    from ..audio.sync import DIFFERENT_PICTURE
-
-    marked = [(g.start, g.end) for g in segs if g.method == DIFFERENT_PICTURE[1]]
-    filled = 0
-    for L, R in zip(segments, segments[1:]):
-        g0, g1 = (L.n(L.a1, ratio) + 1) / fps, R.n(R.a0, ratio) / fps
-        if g1 <= g0 or not any(a < g1 - 1e-6 and b > g0 + 1e-6 for a, b in marked):
-            continue
-        a1 = L.a1
-        while a1 + 1 < R.a0 and L.n(a1 + 1, ratio) < R.n(R.a0, ratio):
-            a1 += 1
-        if a1 > L.a1:
-            L.a1, filled = a1, filled + 1
-    return filled
-
-
 def _kept_apart(u, t, ratio: float, source: Video, reference: Video) -> bool:
     """_gap_differs, leaving the range in state.run.edit_gaps (the audio does not treat it as an unverified
     range: see main)."""

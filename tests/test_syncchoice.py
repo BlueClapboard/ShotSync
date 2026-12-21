@@ -120,29 +120,6 @@ def test_the_audio_goes_on_through_a_different_picture():
     assert run(10.0007, "image") == [10.0, 10.0007]  # (not measured on the right)
 
 
-def test_a_different_picture_is_filled_with_the_clip_before_it():
-    """Two clips of picture stay (each with its own offset), but the left one goes on over the different picture
-    (marked to review in its audio), with no hole; never over the right one. Without the mark, nothing changes."""
-    from shotsync.audio.sync import DIFFERENT_PICTURE
-    from shotsync.video.engine import fill_different_picture
-    from shotsync.video.segments import Segment
-
-    def run(lost, marked=True):
-        L = Segment(0, 99, 0.0, 1, 0.9)
-        R = Segment(100 + 96 - lost, 300, float(lost), 1, 0.9)  # (the source lost `lost` frames in between)
-        how = DIFFERENT_PICTURE if marked else ("waveform", "x")
-        segs = [AudioSegment(100 / FPS, 196 / FPS, 10.0, measured=how[0], method=how[1])]
-        n = fill_different_picture([L, R], segs, 1.0, FPS)
-        return n, L, R
-
-    n, L, R = run(1)  # (one frame lost: the reference frame just before R is left without source picture)
-    assert n == 1 and L.a1 == R.a0 - 1 and L.offset_frames == 0.0 and R.a0 == 195 and L.n(L.a1, 1.0) == 194
-    n, L, R = run(-1)  # (one frame more: it stops where the right one starts)
-    assert n == 1 and L.n(L.a1, 1.0) == R.n(R.a0, 1.0) - 1 and L.a1 == 195
-    n, L, R = run(1, marked=False)
-    assert n == 0 and L.a1 == 99
-
-
 def test_nothing_to_measure_takes_the_offset_of_its_own_segment():
     """A clip with nothing in common to measure takes the audio-picture difference of the waveform clip of its own
     picture segment (one audio offset per segment: no cut inside it), not of the previous clip of another segment."""
