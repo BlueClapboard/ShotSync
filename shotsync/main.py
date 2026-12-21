@@ -67,6 +67,7 @@ from .video.rescale import changes_at_cuts, continue_offsets, extend_segments
 from .video.segments import different_length_shots, trim_segment_starts
 from .video.shots import detect_shots
 from .video.timing import FILM_RATES, forced_speed, global_anchors, time_scale
+from .video.unmatched import fill_unmatched_shots
 
 
 def chosen_subs(text: str | None):
@@ -435,6 +436,12 @@ def run() -> None:
                 segments = continue_offsets(segments, source, reference, ratio)
         # the offset changes only at a cut: a change inside a shot goes to one of its cuts (whole shot)
         segments = changes_at_cuts(segments, source, reference, ratio)
+        # reference shots left without picture: looked for in the free source (and their offset goes on next to them)
+        with _step(_t("looking for the picture of the shots without it")):
+            before = len(segments)
+            segments = fill_unmatched_shots(segments, source, reference, ratio)
+            if len(segments) != before:
+                segments = sort_segments(source_used_once(segments, source, reference, ratio), ratio)
         log.info(
             _t("  {0} synced segments, {1} shots matched").format(
                 len(segments), sum(t.shots for t in segments)

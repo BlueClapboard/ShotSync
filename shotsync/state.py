@@ -41,6 +41,7 @@ class RunState:
     reframed: set = field(default_factory=set)  # reference shots matched thanks to correcting the framing
     edit_gaps: list = field(default_factory=list)  # (n0, n1) reference frames between two segments with the same
     # offset kept apart because the picture there is clearly different (an edit difference, see merge_segments)
+    chance_level: float | None = None  # what a wrong offset wins by chance in a shot (global alignment)
     audio_copies: dict = field(
         default_factory=dict
     )  # (video, track) -> that audio track copied while reading
