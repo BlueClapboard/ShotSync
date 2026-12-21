@@ -379,7 +379,7 @@ class EQMatchDialog(QDialog):
             if row == "reference":
                 return f"{T('Range')} A2 · {tc(a, fps)} – {tc(b, fps)}", [("reference", a, b, 0.0)]
             parts = []
-            for c0, c1, _mm, A, *_r in m.d["audio"]:
+            for c0, c1, _mm, A in m.d["audio"]:
                 lo, hi = max(a, c0), min(b, c1)
                 if hi - lo > 0.05:
                     parts.append(("source", lo, hi, A))

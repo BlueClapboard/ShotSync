@@ -497,9 +497,17 @@ def run() -> None:
                         "\n  {0} synced segments -> {1} after merging those with the same offset on both sides of an unverified range"
                     ).format(before, len(segments))
                 )
-        # an edit difference (a clearly different picture between two segments with the same offset) stays apart
-        # in the picture, but its range is treated like any picture that does not match between two that do: the
-        # same film, unless the source audio jumps across it (see audio.sync.unverified_gaps, audio_continues)
+        if analyse_audio and state.run.edit_gaps:
+            # an edit difference (a clearly different picture between two segments with the same offset) is not
+            # an unverified range: its source audio goes. Short (up to --splice-max) the source audio on both
+            # sides is spliced at the quietest point (splice_joins); longer, the reference audio plays there
+            fps = reference.fps
+            gaps = [(n0 / fps, (n1 + 1) / fps) for n0, n1 in state.run.edit_gaps]
+            segs = [
+                g
+                for g in segs
+                if not (g.measured == "unverified" and any(g.start >= a - 1e-3 and g.end <= b + 1e-3 for a, b in gaps))
+            ]
         if analyse_audio:
             segs = one_offset_per_segment(segs, segments, reference.fps)
             segs = refine_offsets(segs)

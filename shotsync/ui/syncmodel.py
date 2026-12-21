@@ -12,8 +12,6 @@ from . import i18n
 from .i18n import T
 from .options import DIFF_KINDS
 
-DIFFERENT_PICTURE_METHOD = "different picture between two matching ranges"  # (audio.sync.DIFFERENT_PICTURE)
-
 PHASES = {"read": "Reading the videos…", "video": "Matching the shots…",
           "refine": "Refining the cuts and finding the differences…", "audio": "Measuring the audio…",
           "output": "Writing the outputs…"}  # fmt: skip
@@ -142,7 +140,7 @@ class SyncModel:
                 pic.append(("unverified", x[0], x[1], f"{t(x[0])} – {t(x[1])} · {T('Unconfirmed source audio')}"))
         if self.audio_final or self.audio:
             pos, parts = 0.0, []
-            for a, b, m, A, *_ in sorted(self.audio, key=lambda x: x[0]):
+            for a, b, m, A in sorted(self.audio, key=lambda x: x[0]):
                 if self.audio_final and a - pos > 0.02:
                     parts.append([pos, a, "referenceaudio", None])
                 parts.append([a, b, MEASURED.get(m, ("ok", m))[0], jround(A * 1000)])
@@ -274,20 +272,16 @@ class SyncModel:
                 continue
             items.append(item)
         merged = []
-        for a, b, m, *rest in sorted(self.audio, key=lambda x: x[0]):
+        for a, b, m, *_ in sorted(self.audio, key=lambda x: x[0]):
             if m == "waveform":
                 continue
-            how = rest[1] if len(rest) > 1 else ""  # (the method: a different picture between two that match)
             last = merged[-1] if merged else None
-            if last and last["m"] == m and last["how"] == how and a - last["b"] < 0.05:
+            if last and last["m"] == m and a - last["b"] < 0.05:
                 last["b"] = b
             else:
-                merged.append({"a": a, "b": b, "m": m, "how": how})
+                merged.append({"a": a, "b": b, "m": m})
         for x in merged:
-            if x["m"] == "unverified" and x["how"] == DIFFERENT_PICTURE_METHOD:
-                items.append({"a": x["a"], "b": x["b"], "cls": "unverified", "type": T("Different picture between two matching stretches"),
-                              "what": T("The picture does not match here, but it matches before and after it: taken as the same film, with the source audio ({0}). Check it", dur(x["b"] - x["a"]))})  # fmt: skip
-            elif x["m"] == "unverified":
+            if x["m"] == "unverified":
                 items.append({"a": x["a"], "b": x["b"], "cls": "unverified", "type": T("Unconfirmed source audio"),
                               "what": T("Neither the picture nor the audio can check this stretch; the source audio is placed with the same offset as before and after it ({0}). Listen to it", dur(x["b"] - x["a"]))})  # fmt: skip
             else:
