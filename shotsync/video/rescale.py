@@ -178,8 +178,6 @@ class _Matcher:
         self._nothing = {}  # (frame, zone) -> matches_nothing, computed once
         self._scores = {}  # (frame, full) -> score, and (frame, zone) -> undecided: the same comparison is not
         self._undecided = {}  # repeated (matches_beyond looks ahead again from each frame)
-        self._elsewhere, self._other = {}, {}  # (frame, zone) -> matches_elsewhere; source frame -> its matcher
-        self._follows = {}  # (shot, other offset) -> _shot_follows
         self.edge, self.inward = (
             edge,
             inward,
@@ -237,51 +235,7 @@ class _Matcher:
         if _active(T, n).std() < TRANSITION_MIN_CONTRAST or _active(S, a).std() < TRANSITION_MIN_CONTRAST:
             return self.score(n) < self.U
         s = self.score(n, True)
-        doubtful = self.U - TRANSITION_CLEAR_MISMATCH <= s < self.U and not self.matches_elsewhere(n)
-        return doubtful or (s < self.U and self.matches_nothing(n))
-
-    def matches_elsewhere(self, n: int) -> bool:
-        """Reference frame n belongs to another place of the free zone: the offset of the source frame most alike
-        to it there makes its whole reference shot (from cut to cut, the frames with picture; a shot is not split)
-        look more like the reference than this offset does, with a mean at the threshold (all the comparisons), as
-        when a segment takes a shot from another (_takes_shot). E.g. a logo that the other version shows a little
-        earlier. A frame that only looks like another identical one elsewhere (an empty title card, a still) does
-        not: its shot does not follow that other offset. Without a zone: False."""
-        if self.zone is None:
-            return False
-        key = (n, self.zone)
-        if key not in self._elsewhere:
-            lo, hi = max(self.zone[0], 0), min(self.zone[1], len(self.S) - 1)
-            a, S, T = self.a(n), self.S, self.T
-            got = False
-            if hi >= lo and 0 <= n < len(T) and T.valid[n]:
-                xs = np.arange(lo, hi + 1)
-                xs = xs[S.valid[lo : hi + 1] & (xs != a)]
-                if len(xs):
-                    b = int(xs[int(np.argmax(S.signatures[xs] @ T.signatures[n]))])
-                    if b not in self._other:
-                        d = n - self.ratio * b  # (the offset that puts source frame b at reference frame n)
-                        m = _Matcher(T, S, self.tf, self.sf, self.ratio, d, self.edge, self.inward)
-                        m.fit = self._scale()  # (the same size difference of the film: compared on equal terms)
-                        self._other[b] = m
-                    got = self._shot_follows(n, self._other[b])
-            self._elsewhere[key] = got
-        return self._elsewhere[key]
-
-    def _shot_follows(self, n: int, other) -> bool:
-        """Does the whole reference shot of frame n (hard cuts) look more like the reference at the offset of
-        `other` than at this one, with a mean at the threshold there?"""
-        T = self.T
-        cuts = np.asarray(T.cuts if T.cuts is not None else [], int)
-        i = int(np.searchsorted(cuts, n, side="right"))
-        s0, e = (int(cuts[i - 1]) if i > 0 else 0), (int(cuts[i]) if i < len(cuts) else len(T)) - 1
-        key = (s0, e, other.d)
-        if key not in self._follows:
-            xs = [x for x in range(s0, e + 1) if T.valid[x]]
-            so = [other.score(x, True) for x in xs]
-            mine = [self.score(x, True) for x in xs]
-            self._follows[key] = bool(xs) and sum(so) > sum(mine) and sum(so) / len(so) >= self.U
-        return self._follows[key]
+        return self.U - TRANSITION_CLEAR_MISMATCH <= s < self.U or (s < self.U and self.matches_nothing(n))
 
     def matches_nothing(self, n: int) -> bool:
         """Reference frame n looks like no source frame of the free zone (the normal comparison), but its own
@@ -712,12 +666,18 @@ def _continue_back(segments: list, source: Video, reference: Video, ratio: float
 
         after = segs[k + 1 :]
         n = R.n(R.a0, ratio) - 1
+        checked = set()  # (the reference shots already judged as a whole)
         while n >= 0:
             a = mR.a(n)
             if not (0 <= a < R.a0) or any(t.a0 <= a <= t.a1 for t in after):
                 break
             # the free source zone before R: down to the segment before it in the source
             mR.zone = (max([t.a1 for t in segs[:k] if t.a0 <= t.a1 < R.a0], default=-1) + 1, R.a0 - 1)
+            shot = _shot_of(reference, n)
+            if shot not in checked:
+                checked.add(shot)
+                if _shot_elsewhere(mR, shot, n):
+                    break  # the reference shot it reaches goes better with another offset of the free zone
             s = mR.score(n)
             if s < mR.U and not (mR.undecided(n) and mR.matches_beyond(n, -1)):
                 break  # it does not match (a frame with nothing to compare is passed if the picture matches past it)
@@ -756,6 +716,47 @@ def _continue_back(segments: list, source: Video, reference: Video, ratio: float
             ).format(taken, removed)
         )
     return sort_segments_ref(segs, ratio)
+
+
+def _shot_of(reference: Video, n: int) -> tuple:
+    """The reference shot of frame n, from cut to cut (first and last frame)."""
+    cuts = np.asarray(reference.cuts if reference.cuts is not None else [], int)
+    i = int(np.searchsorted(cuts, n, side="right"))
+    return (int(cuts[i - 1]) if i > 0 else 0), (int(cuts[i]) if i < len(cuts) else len(reference)) - 1
+
+
+def _shot_elsewhere(m: _Matcher, shot: tuple, n: int) -> bool:
+    """Going backwards, the segment of matcher m reaches the reference shot `shot` (up to frame n, the part it
+    would take): does that part go better with another offset of the free zone (m.zone), as the matching of
+    shots judges a shot (a shot is not split)? The other offset is the one most of its frames point to (each
+    frame with picture: the offset of the free source frame most alike to it); it goes there if its frames
+    look more like the reference at that offset than at this one, with a mean at the threshold (all the
+    comparisons). E.g. a logo that the other version shows a little earlier: the segment does not take it.
+    A shot whose frames point everywhere (empty title cards, stills alike all over) has no other place."""
+    T, S = m.T, m.S
+    if m.zone is None:
+        return False
+    lo, hi = max(m.zone[0], 0), min(m.zone[1], len(S) - 1)
+    xs = [x for x in range(shot[0], n + 1) if T.valid[x]]
+    if hi < lo or not xs:
+        return False
+    zs = np.arange(lo, hi + 1)
+    zs = zs[S.valid[lo : hi + 1]]
+    if not len(zs):
+        return False
+    best = zs[np.argmax(S.signatures[zs] @ T.signatures[xs].T, axis=0)]
+    offsets, votes = np.unique(np.round(np.asarray(xs) - m.ratio * best).astype(int), return_counts=True)
+    d = float(offsets[np.argmax(votes)])
+    if abs(d - m.d) < 0.5:
+        return False  # most of them point to this offset
+    other = _Matcher(T, S, m.tf, m.sf, m.ratio, d, m.edge, m.inward)
+    other.fit = m._scale()  # (the same size difference of the film: compared on equal terms)
+    inside = [x for x in xs if 0 <= other.a(x) < len(S) and lo <= other.a(x) <= hi]
+    if not inside:
+        return False
+    so = [other.score(x, True) for x in inside]
+    mine = [m.score(x, True) for x in inside]
+    return sum(so) > sum(mine) and sum(so) / len(so) >= m.U
 
 
 def _takes_shot(R, L, mR: _Matcher, mL: _Matcher, n: int, reference: Video, ratio: float):
