@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import weakref
+from collections import OrderedDict
 from dataclasses import dataclass
 
 import cv2
@@ -112,11 +113,14 @@ def _window_signatures(v: Video, f: int, img: np.ndarray, mode: str) -> dict:
     owner, got = _WINDOWS.pop(key, (None, None))
     if owner is None or owner() is not v:  # not computed yet (or for another video that had the same id)
         owner, got = weakref.ref(v), {}
-        for z in FRAMING_ZOOMS[1:]:
-            for fx in FRAMING_POSITIONS:
-                for fy in FRAMING_POSITIONS:
-                    w = _window(img, z, fx, fy)
-                    got[(z, fx, fy)] = (_image_signature(w, mode)[0], _detail_signature(w))
+        keys = [(z, fx, fy) for z in FRAMING_ZOOMS[1:] for fx in FRAMING_POSITIONS for fy in FRAMING_POSITIONS]
+        wins = [_window(img, z, fx, fy) for z, fx, fy in keys]
+        # four windows at a time, as the channels of one image: the same resize and blur on each channel (the
+        # same values as one by one, fewer calls)
+        for c0 in range(0, len(wins), 4):
+            sigs = _signatures_of(wins[c0 : c0 + 4], mode)
+            for k, sig in enumerate(sigs):
+                got[keys[c0 + k]] = sig
         while len(_WINDOWS) >= WINDOW_FRAMES_KEPT:
             _WINDOWS.pop(next(iter(_WINDOWS)))
     _WINDOWS[key] = (owner, got)  # the most recently used, last
@@ -198,15 +202,62 @@ def _framing_similarity(source: Video, fa: int, reference: Video, fn: int, enc) 
         return 1.0 if (not source.valid[fa] and not reference.valid[fn]) else 0.0
     which, z, fx, fy = enc[:4]
     detail = len(enc) > 4 and enc[4]
-    A, B = _active(source, fa), _active(reference, fn)
-    if z != 1:
-        if which == "a":
-            B = _window(B, z, fx, fy)
-        else:
-            A = _window(A, z, fx, fy)
-    if detail:
-        return float(_detail_signature(A) @ _detail_signature(B))
-    return float(_image_signature(A, source.mode)[0] @ _image_signature(B, reference.mode)[0])
+    win = (z, fx, fy) if z != 1 else None
+    sa = _side_signature(source, fa, win if which == "n" else None, detail)
+    sb = _side_signature(reference, fn, win if which == "a" else None, detail)
+    return float(sa @ sb)
+
+
+# Signatures of a frame with a framing window (or none), kept for the last ones used: a shot is compared with
+# several offsets and the frames of one version are the same each time. The same values, computed once.
+_SIDES = OrderedDict()
+SIDES_KEPT = 8000  # signatures kept (each one ~5 KB)
+
+
+def _side_signature(v: Video, f: int, win, detail: bool) -> np.ndarray:
+    """The signature (normal, or of the detail) of frame f of v, seen through the window win = (z, fx, fy) or
+    whole (None), as _framing_similarity compares it."""
+    key = (id(v), f, win, detail)
+    got = _SIDES.get(key)
+    if got is not None and got[0]() is v:
+        _SIDES.move_to_end(key)
+        return got[1]
+    img = _active(v, f)
+    if win is not None:
+        img = _window(img, *win)
+    sig = _detail_signature(img) if detail else _image_signature(img, v.mode)[0]
+    _SIDES[key] = (weakref.ref(v), sig)
+    if len(_SIDES) > SIDES_KEPT:
+        _SIDES.popitem(last=False)
+    return sig
+
+
+def _unit(p: np.ndarray) -> np.ndarray:
+    """p minus its mean, normalised (as _image_signature and _detail_signature do)."""
+    p = p - p.mean()
+    return p / max(float(np.linalg.norm(p)), 1e-6)
+
+
+def _signatures_of(wins: list, mode: str) -> list:
+    """(normal signature, detail signature) of each of up to four images of the same size, computed together as
+    the channels of one image: the same values as _image_signature and _detail_signature one by one."""
+    blk = np.stack([w.astype(np.float32, copy=False) for w in wins], axis=-1)
+    if mode == "center":
+        h, w = blk.shape[:2]
+        side = min(h, w)
+        oy, ox = (h - side) // 2, (w - side) // 2
+        sq, size = np.ascontiguousarray(blk[oy : oy + side, ox : ox + side]), (16, 16)
+    else:
+        sq, size = blk, (24, 14)
+    a = cv2.GaussianBlur(cv2.resize(sq, size, interpolation=cv2.INTER_AREA), (3, 3), 0)
+    d = cv2.resize(blk, DETAIL_SIZE, interpolation=cv2.INTER_AREA)
+    d = cv2.GaussianBlur(d, (0, 0), 0.7) - cv2.GaussianBlur(d, (0, 0), DETAIL_BLUR)
+    if a.ndim == 2:
+        a, d = a[:, :, None], d[:, :, None]
+    return [
+        (_unit(np.ascontiguousarray(a[:, :, k]).ravel()), _unit(np.ascontiguousarray(d[:, :, k]).ravel()))
+        for k in range(len(wins))
+    ]
 
 
 def _shot_framing(source: Video, reference: Video, pn, d: float, a_de, samples_):
