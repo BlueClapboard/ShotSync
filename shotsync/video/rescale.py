@@ -179,6 +179,7 @@ class _Matcher:
         self._scores = {}  # (frame, full) -> score, and (frame, zone) -> undecided: the same comparison is not
         self._undecided = {}  # repeated (matches_beyond looks ahead again from each frame)
         self._elsewhere, self._other = {}, {}  # (frame, zone) -> matches_elsewhere; source frame -> its matcher
+        self._follows = {}  # (shot, other offset) -> _shot_follows
         self.edge, self.inward = (
             edge,
             inward,
@@ -240,9 +241,12 @@ class _Matcher:
         return doubtful or (s < self.U and self.matches_nothing(n))
 
     def matches_elsewhere(self, n: int) -> bool:
-        """Reference frame n has another source frame of the free zone that matches it (the one most alike to it
-        there, with all the comparisons, at the threshold): it is not doubtful at this offset, it belongs to that
-        other place (e.g. a logo that the other version shows a little earlier). Without a zone: False."""
+        """Reference frame n belongs to another place of the free zone: the offset of the source frame most alike
+        to it there makes its whole reference shot (from cut to cut, the frames with picture; a shot is not split)
+        look more like the reference than this offset does, with a mean at the threshold (all the comparisons), as
+        when a segment takes a shot from another (_takes_shot). E.g. a logo that the other version shows a little
+        earlier. A frame that only looks like another identical one elsewhere (an empty title card, a still) does
+        not: its shot does not follow that other offset. Without a zone: False."""
         if self.zone is None:
             return False
         key = (n, self.zone)
@@ -260,9 +264,24 @@ class _Matcher:
                         m = _Matcher(T, S, self.tf, self.sf, self.ratio, d, self.edge, self.inward)
                         m.fit = self._scale()  # (the same size difference of the film: compared on equal terms)
                         self._other[b] = m
-                    got = self._other[b].score(n, True) >= self.U
+                    got = self._shot_follows(n, self._other[b])
             self._elsewhere[key] = got
         return self._elsewhere[key]
+
+    def _shot_follows(self, n: int, other) -> bool:
+        """Does the whole reference shot of frame n (hard cuts) look more like the reference at the offset of
+        `other` than at this one, with a mean at the threshold there?"""
+        T = self.T
+        cuts = np.asarray(T.cuts if T.cuts is not None else [], int)
+        i = int(np.searchsorted(cuts, n, side="right"))
+        s0, e = (int(cuts[i - 1]) if i > 0 else 0), (int(cuts[i]) if i < len(cuts) else len(T)) - 1
+        key = (s0, e, other.d)
+        if key not in self._follows:
+            xs = [x for x in range(s0, e + 1) if T.valid[x]]
+            so = [other.score(x, True) for x in xs]
+            mine = [self.score(x, True) for x in xs]
+            self._follows[key] = bool(xs) and sum(so) > sum(mine) and sum(so) / len(so) >= self.U
+        return self._follows[key]
 
     def matches_nothing(self, n: int) -> bool:
         """Reference frame n looks like no source frame of the free zone (the normal comparison), but its own
