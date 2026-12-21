@@ -178,6 +178,7 @@ class _Matcher:
         self._nothing = {}  # (frame, zone) -> matches_nothing, computed once
         self._scores = {}  # (frame, full) -> score, and (frame, zone) -> undecided: the same comparison is not
         self._undecided = {}  # repeated (matches_beyond looks ahead again from each frame)
+        self._elsewhere, self._other = {}, {}  # (frame, zone) -> matches_elsewhere; source frame -> its matcher
         self.edge, self.inward = (
             edge,
             inward,
@@ -235,7 +236,33 @@ class _Matcher:
         if _active(T, n).std() < TRANSITION_MIN_CONTRAST or _active(S, a).std() < TRANSITION_MIN_CONTRAST:
             return self.score(n) < self.U
         s = self.score(n, True)
-        return self.U - TRANSITION_CLEAR_MISMATCH <= s < self.U or (s < self.U and self.matches_nothing(n))
+        doubtful = self.U - TRANSITION_CLEAR_MISMATCH <= s < self.U and not self.matches_elsewhere(n)
+        return doubtful or (s < self.U and self.matches_nothing(n))
+
+    def matches_elsewhere(self, n: int) -> bool:
+        """Reference frame n has another source frame of the free zone that matches it (the one most alike to it
+        there, with all the comparisons, at the threshold): it is not doubtful at this offset, it belongs to that
+        other place (e.g. a logo that the other version shows a little earlier). Without a zone: False."""
+        if self.zone is None:
+            return False
+        key = (n, self.zone)
+        if key not in self._elsewhere:
+            lo, hi = max(self.zone[0], 0), min(self.zone[1], len(self.S) - 1)
+            a, S, T = self.a(n), self.S, self.T
+            got = False
+            if hi >= lo and 0 <= n < len(T) and T.valid[n]:
+                xs = np.arange(lo, hi + 1)
+                xs = xs[S.valid[lo : hi + 1] & (xs != a)]
+                if len(xs):
+                    b = int(xs[int(np.argmax(S.signatures[xs] @ T.signatures[n]))])
+                    if b not in self._other:
+                        d = n - self.ratio * b  # (the offset that puts source frame b at reference frame n)
+                        m = _Matcher(T, S, self.tf, self.sf, self.ratio, d, self.edge, self.inward)
+                        m.fit = self._scale()  # (the same size difference of the film: compared on equal terms)
+                        self._other[b] = m
+                    got = self._other[b].score(n, True) >= self.U
+            self._elsewhere[key] = got
+        return self._elsewhere[key]
 
     def matches_nothing(self, n: int) -> bool:
         """Reference frame n looks like no source frame of the free zone (the normal comparison), but its own
