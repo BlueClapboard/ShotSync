@@ -712,13 +712,29 @@ def _continue_back(segments: list, source: Video, reference: Video, ratio: float
     return sort_segments_ref(segs, ratio)
 
 
+def shot_changes(reference: Video) -> np.ndarray:
+    """Reference frames where a shot changes (sorted): the hard cuts and, from the shot detection
+    (video.shots), every frame of a dissolve or a fade between two shots and the first frame of the next one.
+    The offset may change at any of them (a dissolve or a fade is a change of shot as much as a cut)."""
+    got = getattr(reference, "_shot_changes", None)
+    if got is None:
+        frames = set(int(c) for c in (reference.cuts if reference.cuts is not None else []))
+        shots = getattr(reference, "shots", None) or []
+        for p, q in zip(shots, shots[1:]):
+            if q.transition_in in ("dissolve", "fade"):
+                frames.update(range(p.end + 1, q.start + 1))
+        got = np.asarray(sorted(frames), int)
+        reference._shot_changes = got
+    return got
+
+
 def _takes_shot(R, L, mR: _Matcher, mL: _Matcher, n: int, reference: Video, ratio: float):
     """Going backwards, segment R reaches the last shot of segment L (a shot is not split): the frames of that
     shot (inside L) are compared with all the comparisons at both offsets, and the whole shot goes to R only if
     its total similarity is higher there and its picture matches at R's offset (mean at the threshold). L has
     either reference frame n (R would put another source frame there) or the source frame R needs next (L puts
     it elsewhere). Returns (R's new first source frame, L's new last source frame) or None: L keeps it."""
-    cuts = np.asarray(reference.cuts if reference.cuts is not None else [], int)
+    cuts = shot_changes(reference)
     e, lo = L.n(L.a1, ratio), L.n(L.a0, ratio)
     k = int(np.searchsorted(cuts, e, side="right"))
     s0 = max(int(cuts[k - 1]) if k > 0 else 0, lo)  # the first reference frame of L's last shot
@@ -794,13 +810,13 @@ def _change_point(mL: _Matcher, mR: _Matcher, z0: int, z1: int) -> int:
 
 
 def changes_at_cuts(segments: list, source: Video, reference: Video, ratio: float) -> list:
-    """The offset changes only at a cut of the reference: where two segments in a row change offset inside a
+    """The offset changes only at a change of shot of the reference (a cut, a dissolve or a fade): where two segments in a row change offset inside a
     shot (e.g. the tape lost a frame in the middle of a nearly still shot, or a stretch moved by the motion),
     the whole shot goes with the offset whose frames look more like the reference in total (all the
     comparisons), as in the matching of shots (video.engine): a shot is not split. The frame that is left over
     in one version stays out, at the edge of the shot where it does not match. A source frame is never used
     twice."""
-    cuts = np.asarray(reference.cuts if reference.cuts is not None else [], int)
+    cuts = shot_changes(reference)
     segs = sorted([t for t in segments if t.a1 >= t.a0], key=lambda t: t.n(t.a0, ratio))
     moved = 0
     for k in range(len(segs) - 1):
