@@ -63,19 +63,22 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
     # both sides and less than PERCEPTION_S apart: the source audio goes on through it (only the picture lost or
     # gained frames, as a tape whose picture fails), so it stays a single clip with a single offset, the one of
     # the clip it continues (measured again over the whole clip by refine_offsets). No cut in sound that goes on.
+    # When the picture of both sides is also less than PERCEPTION_S apart, it goes on in a single clip as well.
     order = sorted(segments, key=lambda t: t.n(t.a0))
     for L, R in zip(order, order[1:]):
         g0, g1 = (L.n(L.a1) + 1) / fps, R.n(R.a0) / fps
         between = [g for g in segs if g.start >= g0 - 1e-6 and g.end <= g1 + 1e-6]
         if not (any(g.method == DIFFERENT_PICTURE[1] for g in between)
                 and getattr(L, "_A_waveform", False) and getattr(R, "_A_waveform", False)
-                and abs(L._A_audio - R._A_audio) < PERCEPTION_S):  # fmt: skip
+                and abs(L._A_audio - R._A_audio) < PERCEPTION_S
+                and abs(L.offset_frames - R.offset_frames) / fps < PERCEPTION_S):  # fmt: skip
             continue
         v0, v1 = R.n(R.a0) / fps, (R.n(R.a1) + 1) / fps
         for g in segs:
             if g.start >= v0 - 1e-6 and g.end <= v1 + 1e-6:
                 g.A = L._A_audio
         R._A_audio = L._A_audio
+        R._continues = L  # (its picture goes on in the same clip too: video.engine.join_continued)
     # Between two segments, the audio that is almost at the offset of a neighbouring segment (up to 2 frames
     # and a half: a dropped or repeated frame or two, an unverified range) takes that segment's offset: this way it forms a single
     # audio clip with it. Whatever is at a clearly different offset (other music, another scene found only by

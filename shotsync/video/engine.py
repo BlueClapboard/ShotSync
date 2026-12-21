@@ -486,14 +486,40 @@ def merge_segments(segments: list, ratio: float, source: Video = None, reference
             longs = getattr(u, "_parts", [(u.a1 - u.a0 + 1, u.offset_frames)]) + [
                 (t.a1 - t.a0 + 1, t.offset_frames)
             ]
-            n_u, n_t = u.a1 - u.a0 + 1, t.a1 - t.a0 + 1
-            u.confidence = (u.confidence * n_u + t.confidence * n_t) / (n_u + n_t)
-            u.shots += t.shots
-            u.a1 = t.a1
-            u.interleaved = getattr(u, "interleaved", []) + getattr(t, "interleaved", [])
-            u.different_length = getattr(u, "different_length", []) + getattr(t, "different_length", [])
+            _join(u, t)
             u.offset_frames = max(longs)[1]
             u._parts = longs
+        else:
+            res.append(t)
+    return res
+
+
+def _join(u, t) -> None:
+    """Segment t goes on in segment u (what lies between them included)."""
+    n_u, n_t = u.a1 - u.a0 + 1, t.a1 - t.a0 + 1
+    u.confidence = (u.confidence * n_u + t.confidence * n_t) / (n_u + n_t)
+    u.shots += t.shots
+    u.a1 = t.a1
+    u.interleaved = getattr(u, "interleaved", []) + getattr(t, "interleaved", [])
+    u.different_length = getattr(u, "different_length", []) + getattr(t, "different_length", [])
+
+
+def join_continued(segments: list, ratio: float) -> list:
+    """A picture that does not match between two segments that do, where the source audio goes on through it
+    and the offsets of both sides are less than a viewer notices apart (see audio.sync.one_offset_per_segment:
+    t._continues): the picture goes on in a single clip too, with the offset of the one it continues, the
+    range between them included (the damaged picture, unverified). What its last frames would place over the
+    next segment, it leaves to it."""
+    res, into = [], {}  # (a segment already joined to another: id -> the one it went into)
+    for k, t in enumerate(segments):
+        u = res[-1] if res else None
+        c = getattr(t, "_continues", None)
+        if u is not None and c is not None and into.get(id(c), c) is u:
+            into[id(t)] = u
+            nxt = segments[k + 1] if k + 1 < len(segments) else None
+            _join(u, t)
+            while nxt is not None and u.a1 > u.a0 and u.n(u.a1, ratio) >= nxt.n(nxt.a0, ratio):
+                u.a1 -= 1
         else:
             res.append(t)
     return res

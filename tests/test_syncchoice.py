@@ -118,3 +118,31 @@ def test_the_audio_goes_on_through_a_different_picture():
     assert run(10.0007) == [10.0]  # (0.7 ms: the same sound, one clip)
     assert run(10.3) == [10.0, 10.3]  # (300 ms: it jumps)
     assert run(10.0007, "image") == [10.0, 10.0007]  # (not measured on the right)
+
+
+def test_the_picture_goes_on_too_when_the_audio_does():
+    """With the audio going on through a different picture and both pictures less than 45 ms apart, the picture
+    goes on in a single clip too (offset of the one it continues); its last frames never go over the next one.
+    A picture jump that can be noticed (2 frames: 80 ms) keeps both apart, and the audio too."""
+    from shotsync.audio.sync import DIFFERENT_PICTURE, one_offset_per_segment
+    from shotsync.video.engine import join_continued
+    from shotsync.video.segments import Segment
+
+    def run(jump_frames):
+        L = Segment(0, 99, 0.0, 1, 0.9)
+        R = Segment(100 + 96 - jump_frames, 300, float(jump_frames), 1, 0.9)  # (the source lost jump_frames)
+        N = Segment(301 + 50, 400, 50.0 - 0, 1, 0.9)
+        N.offset_frames = float(R.n(300) + 1 - N.a0)  # (the next one starts right after R in the reference)
+        clips = [
+            AudioSegment(0.0, 100 / FPS, 10.0, measured="waveform", visual=True),
+            AudioSegment(100 / FPS, R.n(R.a0) / FPS, 10.0, measured=DIFFERENT_PICTURE[0], method=DIFFERENT_PICTURE[1]),
+            AudioSegment(R.n(R.a0) / FPS, (R.n(300) + 1) / FPS, 10.0004, measured="waveform", visual=True),
+        ]
+        one_offset_per_segment(clips, [L, R, N], FPS)
+        return join_continued([L, R, N], 1.0)
+
+    one = run(-1)  # (the source has one frame more: its end would go over the next one)
+    assert len(one) == 2 and one[0].a1 < one[0].a0 + 1000 and one[0].n(one[0].a1, 1.0) < one[1].n(one[1].a0, 1.0)
+    assert one[0].offset_frames == 0.0
+    assert len(run(1)) == 2 and run(1)[0].a1 == 300
+    assert len(run(2)) == 3  # (80 ms: noticed)

@@ -48,7 +48,14 @@ from .utils import (
 )
 from .utils import duration as media_duration
 from .video.alignment import _prefetched, confirm_gap, global_alignment
-from .video.engine import differences, merge_segments, sort_segments, source_used_once, video_engine
+from .video.engine import (
+    differences,
+    join_continued,
+    merge_segments,
+    sort_segments,
+    source_used_once,
+    video_engine,
+)
 from .video.motion import refine_by_motion
 from .video.reader import (
     active_area,
@@ -495,6 +502,12 @@ def run() -> None:
         # same film, unless the source audio jumps across it (see audio.sync.unverified_gaps, audio_continues)
         if analyse_audio:
             segs = one_offset_per_segment(segs, segments, reference.fps)
+            before = len(segments)
+            segments = join_continued(segments, ratio)
+            if len(segments) < before:
+                diffs = differences(segments, source, reference, ratio)
+                log.info(_t("  {0} different pictures between two matching ranges go on in the same clip (the audio goes on)")
+                         .format(before - len(segments)))  # fmt: skip
             segs = refine_offsets(segs)
             # source audio nothing uses, placed in its gap of the reference if it matches there (in film order)
             ma = state.run.measure_audio
