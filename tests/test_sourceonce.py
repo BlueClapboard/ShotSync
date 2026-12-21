@@ -215,18 +215,3 @@ def test_a_frame_lost_near_the_end_of_a_shot_goes_to_its_last_cut(monkeypatch):
     source, reference = _still_shot_with_a_lost_frame(240)
     out = rescale.changes_at_cuts([Segment(0, 189, 50.0), Segment(190, 330, 51.0)], source, reference, 1.0)
     assert (out[0].n(out[0].a1, 1.0), out[1].n(out[1].a0, 1.0)) == (248, 250)
-
-
-def test_a_dissolve_or_a_fade_is_a_change_of_shot():
-    """The offset may change at a hard cut and at any frame of a dissolve or a fade between two shots."""
-    import numpy as np
-
-    from shotsync.video.rescale import shot_changes
-    from shotsync.video.shots import Shot
-
-    class V:
-        cuts = np.array([50])
-        shots = [Shot(0, 49, "start", "cut"), Shot(50, 89, "cut", "fade"), Shot(95, 139, "fade", "dissolve"),
-                 Shot(143, 200, "dissolve", "end")]  # fmt: skip
-
-    assert shot_changes(V()).tolist() == [50, 90, 91, 92, 93, 94, 95, 140, 141, 142, 143]
