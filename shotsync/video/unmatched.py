@@ -3,12 +3,14 @@ in the part of the source that no segment uses, and an offset found that way goe
 they match it as well.
 
 1. A reference shot with picture and no source frame on it (no segment touches it) looks for its picture in the
-   free source between the segment before it and the one after it: each frame of the shot votes for the source
-   frame most alike to it there (the small picture, at least the match threshold); the offset most of them point
-   to is compared over the whole shot with the careful comparison of the analysis (framing, detail, higher
-   resolution: rescale._Matcher). If its mean reaches the threshold of a frame, the shot gets a segment with that
-   offset. E.g. a logo that the other version shows a little earlier, whose cuts do not fall in the same place
-   in both versions (the shot matching needs them to).
+   free source between the segment before it and the one after it: each frame of the shot points to the source
+   frame most alike to it there (the small picture, at least the match threshold), and every offset they point to
+   is compared over the whole shot with the careful comparison of the analysis (framing, detail, higher
+   resolution: rescale._Matcher). Of those whose mean reaches the threshold of a frame, the one with the most total
+   matching; within a chance level of it, the closest to the offsets of the segments next to it (the order of the
+   film: a logo that the source shows twice). The shot gets a segment with that offset. E.g. a logo that the
+   other version shows a little earlier, whose cuts do not fall in the same place in both versions (the shot
+   matching needs them to).
 2. That offset goes on in the shots next to it, one by one, while each one matches it (mean at the threshold) and
    its own offset does not beat it by more than what a wrong offset wins by chance in a shot of this film (the
    chance level of the global alignment): changing offset needs evidence, a cut alone is not enough (a cut that is
@@ -135,14 +137,22 @@ def fill_unmatched_shots(segments: list, source: Video, reference: Video, ratio:
         votes = Counter(
             round(float(fn - ratio * (lo + b)), 3) for fn, b, v in zip(fs, best, top) if v >= state.run.match_threshold
         )
-        if not votes:
+        # every place its frames point to is compared over the whole shot (in a nearly still picture or a logo
+        # that the source shows twice the votes spread); the places that match it, by their total; within a chance
+        # level of the best one, the closest to the offsets of the segments next to it (the order of the film)
+        near = [t.offset_frames for t in prev[-1:] + nxt[:1]]
+        tried = []
+        for d in votes:
+            sc = fine(k, d)
+            if sc is not None and sc.mean() >= U:
+                tried.append((float((sc - U).sum()), d, sc))
+        if not tried:
             continue
-        d, n = votes.most_common(1)[0]
-        if n < 2:
-            continue
-        sc = fine(k, d)
-        if sc is None or sc.mean() < U:
-            continue
+        top_gain = max(g for g, _, _ in tried)
+        _, d, sc = min(
+            (x for x in tried if x[0] >= top_gain - chance),
+            key=lambda x: min((abs(x[1] - o) for o in near), default=0.0),
+        )
         a0, a1 = max(lo, a_of(s, d)), min(hi, a_of(e, d))
         if a1 < a0:
             continue
