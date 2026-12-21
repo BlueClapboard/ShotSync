@@ -108,8 +108,10 @@ def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0
     offset is the one at the middle of the clip.
 
     A clip with nothing in common to measure (INHERITED_METHOD) takes again, with the final offsets, its picture
-    offset plus the audio-picture difference of the previous clip validated by the waveform (or of the next one,
-    if there is none before it): the source audio keeps the delay it has in that part of the film. A range
+    offset plus the audio-picture difference of the nearest clip validated by the waveform of its own picture
+    segment (one audio offset per segment: no cut inside the segment); with none, of
+    the previous clip validated by the waveform (or of the next one, if there is none before it): the source audio
+    keeps the delay it has in that part of the film. A range
     between two segments with the same offset (unverified, or confirmed by the picture) then takes again the
     offset of the clip it continues, the one before it with the same picture offset: the source audio goes
     on (it took that offset when it was made, before this)."""
@@ -125,13 +127,20 @@ def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0
             cands = ([left[-1]] if left else []) + ([right[0]] if right else [])
         k = next((k for k in cands if vis[k][3] is None or abs(g.A - vis[k][3]) <= near), None)
         g.A_picture = None if k is None else c - f_speed * (c - vis[k][2])
-    ok = sorted(((g.start + g.end) / 2, g.A - g.A_picture) for g in segs
+        g._picture_segment = k
+    ok = sorted(((g.start + g.end) / 2, g.A - g.A_picture, g._picture_segment) for g in segs
                 if g.measured == "waveform" and g.A_picture is not None)  # fmt: skip
     for g in segs:
         if g.method == INHERITED_METHOD and g.A_picture is not None and ok:
             c = (g.start + g.end) / 2
-            before = [dv for cv, dv in ok if cv < c]
-            g.A = g.A_picture + (before[-1] if before else next(dv for cv, dv in ok if cv >= c))
+            own = [(abs(cv - c), cv, dv) for cv, dv, kv in ok if kv == g._picture_segment]
+            if own:
+                _, cv, dv = min(own)
+                g.A = g.A_picture + dv
+                g.inherited = "previous" if cv < c else "next"
+                continue
+            before = [dv for cv, dv, _kv in ok if cv < c]
+            g.A = g.A_picture + (before[-1] if before else next(dv for cv, dv, _kv in ok if cv >= c))
             g.inherited = "previous" if before else "next"
     gap_methods = {method for _measured, method in GAP_LABELS.values()} | {DIFFERENT_PICTURE[1]}
     order = sorted(segs, key=lambda g: g.start)

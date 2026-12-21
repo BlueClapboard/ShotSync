@@ -141,3 +141,16 @@ def test_a_different_picture_is_filled_with_the_clip_before_it():
     assert n == 1 and L.n(L.a1, 1.0) == R.n(R.a0, 1.0) - 1 and L.a1 == 195
     n, L, R = run(1, marked=False)
     assert n == 0 and L.a1 == 99
+
+
+def test_nothing_to_measure_takes_the_offset_of_its_own_segment():
+    """A clip with nothing in common to measure takes the audio-picture difference of the waveform clip of its own
+    picture segment (one audio offset per segment: no cut inside it), not of the previous clip of another segment."""
+    segs_v = [Seg(0, 249, 10.0, 10.05), Seg(250, 749, 11.0, 11.01)]
+    clips = [
+        AudioSegment(0.0, 10.0, 10.05, measured="waveform", visual=True),  # (another segment: +50 ms)
+        AudioSegment(10.0, 14.0, 11.05, measured="image", method=INHERITED_METHOD, visual=True),
+        AudioSegment(14.0, 30.0, 11.01, measured="waveform", visual=True),  # (its own segment: +10 ms)
+    ]
+    out = picture_offsets(clips, segs_v, FPS)
+    assert abs(out[1].A - out[2].A) < 1e-9 and out[1].inherited == "next"
