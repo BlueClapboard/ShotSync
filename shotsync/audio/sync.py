@@ -28,12 +28,7 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
     report; the project gets a single clip per segment.
 
     Segments in a row with exactly the same picture offset (split only by a picture that differs between them:
-    the film lost or gained nothing there) share one audio offset, taken over all of them together.
-    Segments in a row with different picture offsets share the audio offset of the first one when the audio of
-    both was measured by the waveform and each one's measured offset falls within the spread of the other one's
-    measurements (the middle 80 % of its windows): the sound goes on, only the picture lost or gained frames.
-    Not when one of them could not be measured (its offset only inherited). Both are then measured again
-    together (refine_offsets)."""
+    the film lost or gained nothing there) share one audio offset, taken over all of them together."""
     if not segs:
         return segs
     inside_of = {}
@@ -79,7 +74,6 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
             g.A = A
         for t in grp:
             t._A_audio = A
-            t._A_waveform = any(g.measured == "waveform" for g in inside)
     # Between two segments, the audio that is almost at the offset of a neighbouring segment (up to 2 frames
     # and a half: a dropped or repeated frame or two, an unverified range) takes that segment's offset: this way it forms a single
     # audio clip with it. Whatever is at a clearly different offset (other music, another scene found only by
@@ -98,56 +92,7 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
         near = [A for A in candidates if abs(A - g.A) <= 2.5 / fps]
         if near:
             g.A = min(near, key=lambda A: abs(A - g.A))
-    return _audio_goes_on(segs, groups, inside_of)
-
-
-def _audio_goes_on(segs: list, groups: list, inside_of: dict) -> list:
-    """Groups of segments in a row with different picture offsets whose audio keeps the same offset (see
-    one_offset_per_segment): the second one takes the audio offset of the first one, and its first clip is
-    measured again together with the clips before it (_joins_prev)."""
-    ma = state.run.measure_audio
-    x_src, x_ref, sr, noise = ma.get("x_src"), ma.get("x_ref"), ma.get("sr", 8000), ma.get("noise", 0.0)
-    if x_src is None or len(groups) < 2:
-        return segs
-
-    def clips_of(grp):
-        spans = [inside_of[id(t)] for t in grp]
-        return [g for g in segs if any(g.start >= v0 - 1e-6 and g.end <= v1 + 1e-6 for v0, v1 in spans)]
-
-    def measured(grp):
-        """The audio offsets measured in the windows of the waveform clips of grp (absolute), or None."""
-        cl = [g for g in clips_of(grp) if g.measured == "waveform"]
-        if not cl:
-            return None
-        res = measure_clips(x_src, x_ref, sr, [(g.start, g.end, g.A) for g in cl], noise)
-        e = np.concatenate([g.A + np.asarray(r["e"]) for g, r in zip(cl, res) if "e" in r] or [np.zeros(0)])
-        return e if len(e) >= 2 else None
-
-    for L, R in zip(groups, groups[1:]):
-        AL, AR = getattr(L[0], "_A_audio", None), getattr(R[0], "_A_audio", None)
-        if AL is None or AR is None or AL == AR or not (L[0]._A_waveform and R[0]._A_waveform):
-            continue
-        eL, eR = measured(L), measured(R)
-        if eL is None or eR is None:
-            continue
-        lL, hL = np.quantile(eL, [0.1, 0.9])
-        lR, hR = np.quantile(eR, [0.1, 0.9])
-        if not (lR <= AL <= hR and lL <= AR <= hL):
-            continue  # the audio jumps too: each keeps its own
-        cl = clips_of(R)
-        for g in cl:
-            g.A = AL
-        for g in segs:  # (the audio between them, at the offset of one of them, goes with them)
-            if inside_of[id(L[-1])][1] - 1e-6 <= g.start and g.end <= inside_of[id(R[0])][0] + 1e-6 and g.A == AR:
-                g.A = AL
-        first = min(cl, key=lambda g: g.start, default=None)
-        if first is not None:
-            first._joins_prev = True
-        for t in R:
-            t._A_audio = AL
     return segs
-
-
 
 
 def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0) -> list:
@@ -261,7 +206,7 @@ def refine_offsets(segs: list):
     segs = sorted(segs, key=lambda g: g.start)
     chunks, act = [], [segs[0]]
     for g in segs[1:]:
-        if abs(g.A - act[-1].A) < 1e-9 and (g.start <= act[-1].end + 1e-6 or getattr(g, "_joins_prev", False)):
+        if abs(g.A - act[-1].A) < 1e-9 and g.start <= act[-1].end + 1e-6:
             act.append(g)
         else:
             chunks.append(act)

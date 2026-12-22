@@ -97,29 +97,3 @@ def test_segments_with_the_same_picture_offset_share_one_audio_offset():
     out = one_offset_per_segment(clips, segs_v, FPS)
     assert len({round(g.A, 9) for g in out}) == 1
 
-
-def test_the_audio_goes_on_across_a_picture_jump(monkeypatch):
-    """Different picture offsets: the second segment takes the audio offset of the first one when both were
-    measured and each offset falls within the spread of the other one's measurements; not when they are apart, nor
-    when one could not be measured."""
-    import numpy as np
-
-    from shotsync import state
-    from shotsync.audio import sync
-
-    def run(A_right, right="waveform"):
-        segs_v = [Seg(0, 99, 10.0, None), Seg(101, 300, 10.0 + 1 / FPS, None)]
-        clips = [
-            AudioSegment(0.0, 100 / FPS, 10.0, measured="waveform", visual=True),
-            AudioSegment(101 / FPS, 301 / FPS, A_right, measured=right, visual=True),
-        ]
-        spread = np.linspace(-0.004, 0.004, 9)  # (each side's windows: ±4 ms around its own offset)
-        monkeypatch.setattr(sync, "measure_clips", lambda xs, xr, sr, cl, noise, parallel=True: [
-            {"measured": 9, "windows": 9, "e": spread} for _ in cl])  # fmt: skip
-        monkeypatch.setattr(state.run, "measure_audio", {"x_src": np.zeros(1), "x_ref": np.zeros(1), "sr": 8000})
-        out = sync.one_offset_per_segment(clips, segs_v, FPS)
-        return sorted({round(g.A, 6) for g in out})
-
-    assert run(10.0007) == [10.0]  # (0.7 ms: within the spread, one offset)
-    assert run(10.03) == [10.0, 10.03]  # (30 ms: outside the spread of both)
-    assert run(10.0007, "image") == [10.0, 10.0007]  # (one side only inherited)
