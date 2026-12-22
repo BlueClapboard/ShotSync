@@ -53,6 +53,7 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
         self._scene_key = None
         self._ph_x = None  # where the playhead was drawn
         self.tool, self.snap = "select", True
+        self.audio_units = False  # (the edges of the audio clips on samples instead of frames: Alt, the other one)
         self.drag = None
         self.mouse = None
         self.edge = self.cut_at = self.track_sel = self.xf_hover = None

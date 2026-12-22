@@ -1398,10 +1398,11 @@ class EditModel:
         frags = self.groups[i]["frags"]
         return frags[-1] if side == "end" else frags[0]
 
-    def snap_time(self, t: float, obj=None, snap: bool = False, px_per_s: float = 1.0, near_px: float = 8.0) -> float:
+    def snap_time(self, t: float, obj=None, snap: bool = False, px_per_s: float = 1.0, near_px: float = 8.0,
+                  sample: bool = False) -> float:  # fmt: skip
         """Where a dragged edge lands: on a cut, the playhead or another edge within ``near_px`` when snapping,
-        else on a frame."""
-        frame = jround(t * self.fps) / self.fps
+        else on a frame (``sample``, an edge of the audio in audio units: on a sample)."""
+        frame = jround(t * SAMPLE_RATE) / SAMPLE_RATE if sample else jround(t * self.fps) / self.fps
         if not snap:
             return frame
         cands = [self.pos]

@@ -162,8 +162,9 @@ class TimelineMouse:
             return {**common, "kind": "slip", "i": i}
         return None
 
-    def _drag_to(self, d: dict, x: float, ctrl: bool) -> None:
+    def _drag_to(self, d: dict, x: float, ctrl: bool, alt: bool = False) -> None:
         m = self.m
+        sample = self.audio_units != alt  # (an edge of the audio: on a sample in audio units; Alt, the other one)
 
         def move():
             idx = d["idx"]
@@ -183,7 +184,7 @@ class TimelineMouse:
         def edge():
             row, i, side = d["row"], d["i"], d["side"]
             obj = m._obj_at(row, i, side)
-            t = m.snap_time(self.t(x), obj, self.snap, self.px_per_s())
+            t = m.snap_time(self.t(x), obj, self.snap, self.px_per_s(), sample=sample and row != "picture")
             m.edge_to(row, i, side, t, roll=ctrl, ripple=d["ripple"])
             now = m.span(row, i)[0 if side == "start" else 1]
             kind = T("Ripple") + " " if d["ripple"] else T("Roll") + " " if ctrl else ""
@@ -229,7 +230,7 @@ class TimelineMouse:
 
         def bedge():
             f = 1 / m.fps
-            t = max(d["lo"] + f, min(d["hi"] - f, m.snap_time(self.t(x), None, self.snap, self.px_per_s())))
+            t = max(d["lo"] + f, min(d["hi"] - f, m.snap_time(self.t(x), None, self.snap, self.px_per_s(), sample=sample)))
             m.blank_edge_to(d["t0"], d["right"], t)
             d["label"] = T("Reference audio") + " " + self._delta_text("source", (t - d["t0"]) * (1 if d["right"] else -1))
 
@@ -456,7 +457,7 @@ class TimelineMouse:
                     self.selection_changed.emit()
             elif d.get("kind"):
                 if d["moved"]:
-                    self._drag_to(d, x, bool(mods & Qt.ControlModifier))
+                    self._drag_to(d, x, bool(mods & Qt.ControlModifier), bool(mods & Qt.AltModifier))
             elif d["moved"]:  # an empty place with the other tools: the view moves
                 span = self.b - self.a
                 self.a = self.view_a(d["a"] - (x - d["x"]) / self.track_width() * span, span)

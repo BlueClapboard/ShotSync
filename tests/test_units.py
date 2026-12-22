@@ -84,3 +84,29 @@ def test_spanish_catalogue() -> None:
 def test_parser_options() -> None:
     args = build_parser().parse_args(["a.mkv", "b.mkv", "--project-format", "otio", "--lang", "es"])
     assert args.project_format == "otio" and args.lang == "es" and args.waveform_sync
+
+
+def test_audio_edges_between_frames_are_counted_for_the_project():
+    """An edge of the audio moved by samples (the editor's audio units) falls between frames: the project warns,
+    as it places its clips on whole frames; a clip starting with the source audio itself does not count."""
+    from shotsync.audio.sync import AudioSegment
+    from shotsync.main import off_frame_edges
+
+    fps = 25.0
+    on = [AudioSegment(0.0, 4.0, 0.0), AudioSegment(4.0, 8.0, 0.0)]
+    assert off_frame_edges(on, [[8.0, 9.0]], fps) == 0
+    assert off_frame_edges([AudioSegment(0.0056, 4.0, 0.0056)], [], fps) == 0  # (where the source audio begins)
+    moved = [AudioSegment(0.0, 4.0 + 1 / 48000, 0.0), AudioSegment(4.0 + 1 / 48000, 8.0, 0.0)]
+    assert off_frame_edges(moved, [[8.0, 9.01]], fps) == 2
+
+
+def test_an_audio_edge_lands_on_a_sample_in_audio_units():
+    """Without snapping, a dragged edge lands on a frame, or on a sample in the audio units."""
+    from types import SimpleNamespace
+
+    from shotsync.ui.editmodel import SAMPLE_RATE, EditModel
+
+    m = SimpleNamespace(fps=25.0)
+    t = 1.0 + 0.3 / 25
+    assert EditModel.snap_time(m, t) == 1.0
+    assert abs(EditModel.snap_time(m, t, sample=True) - round(t * SAMPLE_RATE) / SAMPLE_RATE) < 1e-12

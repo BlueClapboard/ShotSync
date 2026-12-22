@@ -63,6 +63,15 @@ from .video.timing import FILM_RATES, forced_speed, global_anchors, time_scale
 from .video.unmatched import fill_unmatched_shots
 
 
+
+def off_frame_edges(segs: list, blank_ranges: list, fps: float) -> int:
+    """How many edges of the audio (its clips, and the silences left in the editor) fall between two frames (moved
+    by samples in the editor's audio units): a project places its clips on whole frames. A clip that starts with the
+    source audio itself (its first frame) is not counted: the project starts it on its first whole frame anyway."""
+    edges = {round(g.end, 6) for g in segs} | {round(float(t), 6) for r in blank_ranges for t in r}
+    edges |= {round(g.start, 6) for g in segs if g.start - g.A >= 1 / fps}  # (not where the source audio begins)
+    return sum(1 for t in edges if abs(t * fps - round(t * fps)) > 0.5 * fps / 48000)
+
 def chosen_subs(text: str | None):
     """--mkv-subs / --srt-subs: which subtitles (ids s<n>, f<n>, t<n>) are wanted. Not given: all of them."""
     if text is None:
@@ -972,6 +981,13 @@ def run() -> None:
                 # the effects of the final audio (its levels, fades and crossfades), worked out as for building it
                 log.info(_t("  working out the audio effects for the project..."))
                 build_audio(segs, reference, args, audio_speed, reference_gain, None)
+            off = off_frame_edges(segs, state.run.blank_ranges, reference.fps)
+            if off:
+                log.warning(
+                    _t(
+                        "  WARNING: {0} audio edges fall between frames: the project places them on the nearest frame (the exported audio keeps them exact)"
+                    ).format(off)
+                )
             try:
                 xml = export_project(
                     args.project,

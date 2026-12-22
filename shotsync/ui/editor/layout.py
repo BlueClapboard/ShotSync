@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import icons, theme
+from .. import icons, prefs, theme
 from ..i18n import T
 from ..timeline import ZoomBar
 from ..widgets import Segmented, svg_icon
@@ -189,13 +189,13 @@ class EditorLayout:
         pl.addLayout(row)
         # the corner of the timeline: the time of the playhead (type a time + Enter) and snap
         corner = QWidget(self.timeline)
-        corner.setGeometry(0, 0, 164, 26)
+        corner.setGeometry(0, 0, theme.LABEL_WIDTH, 26)
         corner.setStyleSheet("background:#1d1d1d;")
         cl = QHBoxLayout(corner)
         cl.setContentsMargins(2, 0, 0, 0)
-        cl.setSpacing(6)
+        cl.setSpacing(4)
         self.tc_box = QLineEdit()
-        self.tc_box.setFixedWidth(116)
+        self.tc_box.setFixedWidth(104)
         self.tc_box.setToolTip(T("Playhead position: type a time and press Enter"))
         self.tc_box.setStyleSheet("QLineEdit { background:transparent; border:1px solid transparent; border-radius:4px; color:#2d8ceb;"
                                   " font-size:16px; font-weight:500; padding:1px 4px; min-height:0; }"
@@ -214,6 +214,16 @@ class EditorLayout:
                                     "QPushButton:checked { border-color:#2d8ceb; }")  # fmt: skip
         self.snap_btn.clicked.connect(self._toggle_snap)
         cl.addWidget(self.snap_btn)
+        self.units_btn = QPushButton()
+        self.units_btn.setCheckable(True)
+        self.units_btn.setFixedSize(26, 22)
+        self.units_btn.setFocusPolicy(Qt.NoFocus)
+        self.units_btn.setIcon(svg_icon(icons.AUDIO_UNITS, 14, "#8a8a8a", "#2d8ceb"))
+        self.units_btn.setIconSize(QSize(14, 14))
+        self.units_btn.setToolTip(T(icons.AUDIO_UNITS_TIP))
+        self.units_btn.setStyleSheet(self.snap_btn.styleSheet())
+        self.units_btn.clicked.connect(self._toggle_units)
+        cl.addWidget(self.units_btn)
         cl.addStretch(1)
         legend = QHBoxLayout()
         legend.setContentsMargins(204 - 10, 8, 0, 6)
@@ -223,6 +233,7 @@ class EditorLayout:
             legend.addWidget(swatch(key, T(text)))
         legend.addStretch(1)
         pl.addLayout(legend)
+        self.timeline.audio_units = prefs.settings().value("editor/audio_units", "false") in (True, "true")
         self._tool_state()
         return panel
 
@@ -231,11 +242,20 @@ class EditorLayout:
         for t, b in self.tool_buttons.items():
             b.setChecked(self.timeline.tool == t)
         self.snap_btn.setChecked(self.timeline.snap)
+        self.units_btn.setChecked(self.timeline.audio_units)
 
     def _toggle_snap(self) -> None:
         self.timeline.snap = not self.timeline.snap
         self._tool_state()
         self.toast.show_text(T("Snap on" if self.timeline.snap else "Snap off"))
+        self.timeline.setFocus()
+
+    def _toggle_units(self) -> None:
+        self.timeline.audio_units = not self.timeline.audio_units
+        prefs.settings().setValue("editor/audio_units", "true" if self.timeline.audio_units else "false")
+        self._tool_state()
+        self.toast.show_text(T("Audio units: the audio edges move by samples" if self.timeline.audio_units
+                               else "Video units: the edges move by frames"))  # fmt: skip
         self.timeline.setFocus()
 
     def _tc_typed(self) -> None:

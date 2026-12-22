@@ -422,5 +422,6 @@
  "  audio effects in the project: levels, fades and crossfades (not the equalization)": "  efectos de audio en el proyecto: niveles, fundidos y fundidos cruzados (no la ecualización)",
  "  WARNING: {0} audio clips need more than +{1:.0f} dB (up to +{2:.1f} dB), but some editors only accept +{1:.0f} dB as clip level: they are set to +{1:.0f} dB; raise the rest in the editor": "  AVISO: {0} clips de audio necesitan más de +{1:.0f} dB (hasta +{2:.1f} dB), pero algunos programas de edición solo aceptan +{1:.0f} dB como nivel de clip: se ponen a +{1:.0f} dB; sube el resto en el programa de edición",
  "looking for the picture of the shots without it": "buscar la imagen de los planos sin ella",
- "  {0} reference shots without picture found it in the free source; {1} shots next to them go on with that offset": "  {0} planos de la referencia sin imagen la encuentran en la fuente libre; {1} planos de al lado siguen con ese desfase"
+ "  {0} reference shots without picture found it in the free source; {1} shots next to them go on with that offset": "  {0} planos de la referencia sin imagen la encuentran en la fuente libre; {1} planos de al lado siguen con ese desfase",
+ "  WARNING: {0} audio edges fall between frames: the project places them on the nearest frame (the exported audio keeps them exact)": "  AVISO: {0} bordes de audio caen entre fotogramas: el proyecto los coloca en el fotograma más cercano (el audio exportado los mantiene exactos)"
 }

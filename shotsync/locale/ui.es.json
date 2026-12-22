@@ -691,5 +691,10 @@
  "The installer could not be opened": "No se ha podido abrir el instalador",
  "Version {0}": "Versión {0}",
  "Check for updates at start": "Buscar actualizaciones al arrancar",
- "Check now": "Buscar ahora"
+ "Check now": "Buscar ahora",
+ "Audio units: the edges of the audio clips move by samples, not by frames (Alt while dragging: the other one)": "Unidades de audio: los bordes de los clips de audio se mueven por muestras, no por fotogramas (Alt al arrastrar: al revés)",
+ "Audio units: the audio edges move by samples": "Unidades de audio: los bordes del audio se mueven por muestras",
+ "Video units: the edges move by frames": "Unidades de vídeo: los bordes se mueven por fotogramas",
+ "Audio edge by samples (by frames in audio units)": "Borde de audio por muestras (por fotogramas en unidades de audio)",
+ "Alt + drag the edge": "Alt + arrastrar el borde"
 }
