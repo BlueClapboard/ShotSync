@@ -81,3 +81,24 @@ def test_nothing_to_measure_takes_the_offset_of_its_own_segment():
     ]
     out = picture_offsets(clips, segs_v, FPS)
     assert abs(out[1].A - out[2].A) < 1e-9 and out[1].inherited == "next"
+
+
+def test_measured_segments_with_the_same_audio_offset_are_joined():
+    """Two segments in a row with measured audio whose offsets differ by nothing once the difference is rounded to
+    hundredths of a second share one offset, whatever their picture offsets; a clear difference keeps both, and so
+    does a side that only inherited its offset or a hole the splice does not close."""
+    from shotsync.audio.sync import one_offset_per_segment
+
+    def run(A_right, right="waveform", jump=0, splice_max=0.5):
+        segs_v = [Seg(0, 99, 10.0, None), Seg(101, 300, 10.0 + jump / FPS, None)]
+        clips = [
+            AudioSegment(0.0, 100 / FPS, 10.0, measured="waveform", visual=True),
+            AudioSegment(101 / FPS, 301 / FPS, A_right, measured=right, visual=True),
+        ]
+        return sorted({round(g.A, 6) for g in one_offset_per_segment(clips, segs_v, FPS, splice_max)})
+
+    assert run(10.0006) == [10.0]  # (0.6 ms, the same picture offset)
+    assert run(10.0007, jump=1) == [10.0]  # (0.7 ms, the picture lost a frame)
+    assert run(10.0098, jump=1) == [10.0, 10.0098]  # (9.8 ms: 0.01 s)
+    assert run(10.0006, right="image") == [10.0, 10.0006]  # (one side only inherited)
+    assert run(10.0006, splice_max=0.0) == [10.0, 10.0006]  # (a hole the splice does not close)

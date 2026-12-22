@@ -509,7 +509,7 @@ def run() -> None:
                 if not (g.measured == "unverified" and any(g.start >= a - 1e-3 and g.end <= b + 1e-3 for a, b in gaps))
             ]
         if analyse_audio:
-            segs = one_offset_per_segment(segs, segments, reference.fps)
+            segs = one_offset_per_segment(segs, segments, reference.fps, args.splice_max)
             segs = refine_offsets(segs)
             # source audio nothing uses, placed in its gap of the reference if it matches there (in film order)
             ma = state.run.measure_audio
