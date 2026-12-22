@@ -182,9 +182,9 @@ def spectrum_profile(path, track: int, speed: float, label: str):
 def measure_baseline(segs: list, args, speed: float) -> dict | None:
     """The overall baseline, measured once in the analysis over all the material both audios share: the gain
     (dB) that makes the reference audio as loud as the source audio (integrated loudness, BS.1770) and the ceiling
-    (LUFS short-term: the loudest part of the source audio, 95th percentile), with the loudest sample of the source
-    audio (source_peak_db) and how much it is lowered as a whole because it clips (source_trim_db, see
-    extraction.source_trim): the gain and the ceiling are those of the source audio lowered. None if it cannot be
+    (LUFS short-term: the loudest moment of the source audio, compared with the loudest moment of each range), with
+    the loudest sample of the source audio (source_peak_db) and how much it is lowered as a whole because it clips
+    (source_trim_db, see extraction.source_trim): the gain and the ceiling are those of the source audio lowered. None if it cannot be
     measured. The two videos are read one after the other (at the same time, from the same disk, it is slower)."""
     common = sorted((g.start, g.end, g.A) for g in segs if g.A is not None and g.end > g.start)
     if not common:
@@ -211,7 +211,7 @@ def measure_baseline(segs: list, args, speed: float) -> dict | None:
     g = _integrated_difference(np.concatenate(l_src) if l_src else empty, np.concatenate(l_ref) if l_ref else empty)
     st = np.concatenate(short) if short else empty
     st = st[st > -70]
-    ceiling = float(np.percentile(st, 95)) if len(st) >= 10 else None
+    ceiling = float(st.max()) if len(st) >= 10 else None
     if g is None:
         return None
     return {"gain_db": round(float(np.clip(g, -30, 30)), 3), "ceiling": None if ceiling is None else round(ceiling, 3),

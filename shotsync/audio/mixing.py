@@ -510,15 +510,15 @@ def build_audio(
                     )
                 )
                 log.info(msg.format(abs(g_overall)))
-            # ceiling: the loudest the source audio gets in the film (95th percentile of its short-term
-            # loudness). The reference audio of an unmatched range does not go above it.
+            # ceiling: the loudest the source audio gets in the film (the loudest moment of its short-term
+            # loudness). The reference audio of an unmatched range (its loudest moment too) does not go above it.
             short = np.concatenate(short_t) if short_t else empty
             short = short[short > -70]
-            ceiling = float(np.percentile(short, 95)) if len(short) >= 10 else None
+            ceiling = float(short.max()) if len(short) >= 10 else None
             if ceiling is not None:
                 log.info(
                     _t(
-                        "  ceiling for the reference audio: {0:.1f} LUFS short-term (the loudest part of the source audio, 95th percentile)"
+                        "  ceiling for the reference audio: {0:.1f} LUFS short-term (the loudest moment of the source audio)"
                     ).format(ceiling)
                 )
 

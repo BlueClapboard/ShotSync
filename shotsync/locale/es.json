@@ -37,7 +37,7 @@
  "  audio in the project: reference audio {0} · source audio {1}": "  audio en el proyecto: audio de la referencia {0} · audio de la fuente {1}",
  "  audio offset refined in {0} of {1} clips: mean offset {2:.1f} ms -> {3:.1f} ms": "  desfase del audio afinado en {0} de {1} clips: desfase medio {2:.1f} ms -> {3:.1f} ms",
  "  capturing the analogue source). They are not edit cuts: the audio ignores them if it is continuous.": "  capturar la fuente analógica). No son cortes del montaje: el audio los ignora si es continuo.",
- "  ceiling for the reference audio: {0:.1f} LUFS short-term (the loudest part of the source audio, 95th percentile)": "  techo para el audio de la referencia: {0:.1f} LUFS a corto plazo (lo más fuerte del audio de la fuente, percentil 95)",
+ "  ceiling for the reference audio: {0:.1f} LUFS short-term (the loudest moment of the source audio)": "  techo para el audio de la referencia: {0:.1f} LUFS a corto plazo (el momento más fuerte del audio de la fuente)",
  "  comparing in '{0}' mode": "  comparando en modo '{0}'",
  "  continuing from frame {0} (without starting over)...": "  se sigue desde el fotograma {0} (sin volver a empezar)...",
  "  continuing from there, decoding on a single thread...": "  se sigue desde ahí decodificando en un solo hilo...",
