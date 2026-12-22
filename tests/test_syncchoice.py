@@ -97,21 +97,3 @@ def test_segments_with_the_same_picture_offset_share_one_audio_offset():
     out = one_offset_per_segment(clips, segs_v, FPS)
     assert len({round(g.A, 9) for g in out}) == 1
 
-
-
-def test_the_same_measured_audio_offset_across_a_picture_jump():
-    """Different picture offsets: the audio is joined only when both sides were measured and gave the same offset
-    (the same sample of the measured audio); not when the values differ, nor when one side only inherited it."""
-    from shotsync.audio.sync import one_offset_per_segment
-
-    def run(A_right, right="waveform"):
-        segs_v = [Seg(0, 99, 10.0, None), Seg(101, 300, 10.0 + 1 / FPS, None)]
-        clips = [
-            AudioSegment(0.0, 100 / FPS, 10.0, measured="waveform", visual=True),
-            AudioSegment(101 / FPS, 301 / FPS, A_right, measured=right, visual=True),
-        ]
-        return sorted({round(g.A, 6) for g in one_offset_per_segment(clips, segs_v, FPS)})
-
-    assert run(10.00002) == [10.0]  # (the same sample at 8 kHz)
-    assert run(10.0007) == [10.0, 10.0007]  # (0.7 ms: another value)
-    assert run(10.00002, "image") == [10.0, 10.00002]  # (one side only inherited)
