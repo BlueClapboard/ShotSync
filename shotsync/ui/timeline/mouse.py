@@ -228,9 +228,8 @@ class TimelineMouse:
                 where = T("centred") if not shift else T("{0} ms after the cut", f"{shift:+d}")
                 d["label"] = f"{T('Crossfade')} {ms} ms · {where}"
 
-        def bedge():
-            f = 1 / m.fps
-            t = max(d["lo"] + f, min(d["hi"] - f, m.snap_time(self.t(x), None, self.snap, self.px_per_s(), sample=sample)))
+        def bedge():  # (up to the end of the silence, or of the reference audio: one fills the other whole)
+            t = max(d["lo"], min(d["hi"], m.snap_time(self.t(x), None, self.snap, self.px_per_s(), sample=sample)))
             m.blank_edge_to(d["t0"], d["right"], t)
             d["label"] = T("Reference audio") + " " + self._delta_text("source", (t - d["t0"]) * (1 if d["right"] else -1))
 

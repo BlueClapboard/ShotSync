@@ -364,6 +364,8 @@ def test_the_reference_audio_grows_into_a_silence():
     m.derive()
     m.blank_edge_to(mid, False, mid - 0.25)
     assert any(abs(g[0] - (mid - 0.25)) < 1e-9 and not g[2] for g in m.d["a1gaps"])
+    m.blank_edge_to(mid, False, a)  # (the reference audio fills the whole silence, however short)
+    assert any(abs(g[0] - a) < 1e-9 and abs(g[1] - b) < 1e-9 and not g[2] for g in m.d["a1gaps"])
 
 
 def test_a_reference_audio_clip_moved_and_slipped():
