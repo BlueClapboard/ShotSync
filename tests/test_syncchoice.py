@@ -81,19 +81,3 @@ def test_nothing_to_measure_takes_the_offset_of_its_own_segment():
     ]
     out = picture_offsets(clips, segs_v, FPS)
     assert abs(out[1].A - out[2].A) < 1e-9 and out[1].inherited == "next"
-
-
-def test_segments_with_the_same_picture_offset_share_one_audio_offset():
-    """Two segments in a row with exactly the same picture offset (a picture between them differs) share one audio
-    offset, taken over both."""
-    from shotsync.audio.sync import one_offset_per_segment
-
-    segs_v = [Seg(0, 99, 10.0, None), Seg(101, 300, 10.0, None)]
-    clips = [
-        AudioSegment(0.0, 100 / FPS, 10.0005, measured="waveform", visual=True),
-        AudioSegment(100 / FPS, 101 / FPS, 10.0, measured="image", visual=True),
-        AudioSegment(101 / FPS, 301 / FPS, 10.0001, measured="waveform", visual=True),
-    ]
-    out = one_offset_per_segment(clips, segs_v, FPS)
-    assert len({round(g.A, 9) for g in out}) == 1
-

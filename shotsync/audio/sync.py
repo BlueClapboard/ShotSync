@@ -25,13 +25,9 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
     median, weighted by duration and reliability, of the waveform-validated offsets inside the segment
     (if there are none, of all those that fall inside). The audio that continues outside the segment
     (audio only) keeps its own. The labels of each part (validated, unverified range...) are kept for the
-    report; the project gets a single clip per segment.
-
-    Segments in a row with exactly the same picture offset (split only by a picture that differs between them:
-    the film lost or gained nothing there) share one audio offset, taken over all of them together."""
+    report; the project gets a single clip per segment."""
     if not segs:
         return segs
-    inside_of = {}
     for t in segments:
         v0, v1 = t.n(t.a0) / fps, (t.n(t.a1) + 1) / fps
         new_items = []
@@ -50,18 +46,7 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
                     )
                 )
         segs = new_items
-        inside_of[id(t)] = (v0, v1)
-    # segments in a row with exactly the same picture offset: one group, one audio offset
-    order_t = sorted(segments, key=lambda t: t.n(t.a0))
-    groups = []
-    for t in order_t:
-        if groups and groups[-1][-1].offset_frames == t.offset_frames:
-            groups[-1].append(t)
-        else:
-            groups.append([t])
-    for grp in groups:
-        spans = [inside_of[id(t)] for t in grp]
-        inside = [g for g in segs if any(g.start >= v0 - 1e-6 and g.end <= v1 + 1e-6 for v0, v1 in spans)]
+        inside = [g for g in segs if g.start >= v0 - 1e-6 and g.end <= v1 + 1e-6]
         if not inside:
             continue
         base = [g for g in inside if g.measured == "waveform"] or inside
@@ -72,8 +57,7 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
         A = float(As[order][np.searchsorted(accum, accum[-1] / 2)])
         for g in inside:
             g.A = A
-        for t in grp:
-            t._A_audio = A
+        t._A_audio = A
     # Between two segments, the audio that is almost at the offset of a neighbouring segment (up to 2 frames
     # and a half: a dropped or repeated frame or two, an unverified range) takes that segment's offset: this way it forms a single
     # audio clip with it. Whatever is at a clearly different offset (other music, another scene found only by
@@ -93,6 +77,8 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
         if near:
             g.A = min(near, key=lambda A: abs(A - g.A))
     return segs
+
+
 
 
 def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0) -> list:
