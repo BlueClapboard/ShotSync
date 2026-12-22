@@ -81,3 +81,27 @@ def test_nothing_to_measure_takes_the_offset_of_its_own_segment():
     ]
     out = picture_offsets(clips, segs_v, FPS)
     assert abs(out[1].A - out[2].A) < 1e-9 and out[1].inherited == "next"
+
+
+def test_the_audio_of_a_segment_follows_a_short_sound_past_its_edge():
+    """Past the edge of a segment, the two waveforms compared directly in short pieces: the edge moves while they
+    still match at its offset (a sound that goes on less than a window), stops at the first piece that does not,
+    and never takes source audio that another segment uses."""
+    import numpy as np
+
+    from shotsync.audio.sync import EDGE_STEP, _direct_tail
+
+    sr, A = 8000, 2.0
+    rng = np.random.default_rng(3)
+    x_ref = rng.standard_normal(40 * sr).astype(np.float32)
+    x_src = rng.standard_normal(40 * sr).astype(np.float32)  # (nothing in common...)
+    t, more = 20.0, 0.5
+    x_src[: int((t + more - A) * sr)] = x_ref[int(A * sr) : int((t + more) * sr)]  # (... but up to 0.5 s past t)
+    margin = 80
+    end = _direct_tail(x_src, x_ref, sr, A, t, 30.0, True, 0.2, margin)
+    assert abs(end - (t + 2 * EDGE_STEP)) < 1e-9  # (the two pieces that match)
+    used = [(t + EDGE_STEP - A, 30.0)]  # (another segment uses the source audio from there)
+    assert abs(_direct_tail(x_src, x_ref, sr, A, t, 30.0, True, 0.2, margin, used) - (t + EDGE_STEP)) < 1e-9
+    assert _direct_tail(x_src, x_ref, sr, A, t, t + 0.3, True, 0.2, margin) == t + EDGE_STEP  # (up to its limit)
+    start = _direct_tail(x_src, x_ref, sr, A, 10.0, 0.0, False, 0.2, margin)  # (towards the start, all of it)
+    assert abs(start - A) < EDGE_STEP + 1e-9

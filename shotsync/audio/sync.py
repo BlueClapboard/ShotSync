@@ -357,7 +357,7 @@ def segments_from_video(segments: list, reference: Video, with_unverified: bool 
 # offset plus the audio-picture difference of the previous segment validated by the waveform. If the source
 # audio drifts by a clear factor over the whole film, its speed is corrected first (see audio_drift);
 # 2. the segment audio is extended before and after its picture only while the waveform keeps matching at THAT
-# offset;
+# offset (in 6 s windows, then the two waveforms compared directly in short pieces, _direct_tail);
 # 3. between two segments with the same offset (unverified range), the source audio continues (flagged as
 # UNVERIFIED).
 # Source audio is not searched on its own, without a matching picture: whatever no segment (or its extension)
@@ -619,6 +619,9 @@ def audio_engine(
     same = 0.5 / fps
     log.info(_t("  audio noise level of this video (reliability of a wrong offset): {0:.1f}").format(noise))
     log.info(_t("  ... and of the 2 s chunks that place the edges of the audio outside the picture: {0:.1f}").format(noise_edge))
+    # ... and of the direct comparison of short pieces that follows the audio past those edges (_direct_tail)
+    noise_direct = _direct_noise(x_src, x_ref, jobs, long, sr, total, int(0.5 / fps * sr))
+    log.info(_t("  ... and of the short pieces that follow the audio past those edges: {0:.2f}").format(noise_direct))
     state.run.measure_audio["noise"] = noise
     state.run.measure_audio["noise_edge"] = noise_edge
 
@@ -769,6 +772,21 @@ def audio_engine(
 
     cuts = [p.start / fps for p in getattr(reference, "shots", []) if p.start > 0]
     ext = [(extend(k, False), extend(k, True)) for k in range(len(vis))]
+    # past those edges, the audio of each segment is followed in short pieces while the waveforms themselves
+    # still match at its offset (a sound that goes on less than a whole window), without taking source audio
+    # that another segment uses
+    margin = int(same * sr)
+    for k in range(len(vis)):
+        for towards_end in (True, False):
+            e0, e1 = ext[k]
+            used = [(ext[j][0] - A_segment[j], ext[j][1] - A_segment[j]) for j in range(len(vis)) if j != k]
+            if towards_end:
+                limit = vis[k + 1][0] if k + 1 < len(vis) else total
+                e1 = _direct_tail(x_src, x_ref, sr, A_segment[k], e1, limit, True, noise_direct, margin, used)
+            else:
+                limit = vis[k - 1][1] if k > 0 else 0.0
+                e0 = _direct_tail(x_src, x_ref, sr, A_segment[k], e0, limit, False, noise_direct, margin, used)
+            ext[k] = (e0, e1)
     segs = []
     for k, (v0, v1, _) in enumerate(vis):
         for b in (b for b in blocks if b["segment"] == k):
@@ -920,6 +938,69 @@ def audio_drift(per_segment, A_segment, vis, total_duration: float, noise: float
             + _t(" ms per minute)")
         )
     return g, ""
+
+
+EDGE_STEP = 0.25  # (s) the step of _precise_edge; past an edge, the length of each piece of _direct_tail
+
+
+def _direct(x_src: np.ndarray, x_ref: np.ndarray, p: int, q: int, n: int, margin: int):
+    """The two waveforms compared directly, sample by sample: the normalised correlation of n samples of the
+    reference at p with the source at q, the best within ±margin samples (the same offset). None if either is
+    silent (as in the windows) or out of the audio."""
+    if p < 0 or p + n > len(x_ref) or q - margin < 0 or q + n + margin > len(x_src):
+        return None
+    ref = x_ref[p : p + n]
+    seg = x_src[q - margin : q + n + margin]
+    if np.std(ref) < 1e-4 or np.std(seg) < 1e-4:
+        return None
+    c = np.correlate(seg, ref, "valid")
+    e = np.sqrt(np.convolve(seg * seg, np.ones(n), "valid")) * np.linalg.norm(ref) + 1e-12
+    return float((c / e).max())
+
+
+def _direct_noise(x_src, x_ref, jobs, long: int, sr: int, total: float, margin: int) -> float:
+    """What _direct reaches by chance in this film, as _noise_level: pieces of EDGE_STEP spread over the film
+    (the middle of the windows) compared with the source shifted far from any plausible offset (a third of the
+    film); the 99th percentile (with enough of them; otherwise the highest)."""
+    if not jobs:
+        return 1.0
+    n, shift = int(EDGE_STEP * sr), total / 3
+    vals = []
+    for p, cands in jobs[:: max(1, len(jobs) // NOISE_WINDOWS)]:
+        c = p + long // 2
+        d = cands[0][1]
+        for s in (shift, -shift):
+            v = _direct(x_src, x_ref, c, c - int(round((d + s) * sr)), n, margin)
+            if v is not None:
+                vals.append(v)
+                break
+    if not vals:
+        return 1.0
+    return float(np.quantile(vals, 0.99) if len(vals) >= 100 else max(vals))
+
+
+def _direct_tail(x_src, x_ref, sr: int, A: float, t: float, limit: float, towards_end: bool, noise: float,
+                 margin: int, used=()) -> float:  # fmt: skip
+    """Past the edge t of the audio of a segment (towards the end or the start, up to limit), the waveforms
+    compared directly (_direct) in pieces of EDGE_STEP at offset A: while each piece is above the noise of this
+    comparison in the film, the edge moves past it; a silent piece does not decide and the search continues; the
+    first one that does not match stops it, and so does source audio that another segment uses (used: its
+    ranges in the source, in s). Returns the new edge (t if nothing matches)."""
+    n, edge = int(EDGE_STEP * sr), t
+    while True:
+        a = t if towards_end else t - EDGE_STEP
+        b = a + EDGE_STEP
+        if (towards_end and b > limit + 1e-9) or (not towards_end and a < limit - 1e-9):
+            break
+        if any(a - A < u1 - 1e-9 and b - A > u0 + 1e-9 for u0, u1 in used):
+            break
+        v = _direct(x_src, x_ref, int(round(a * sr)), int(round((a - A) * sr)), n, margin)
+        if v is not None and v <= noise:
+            break
+        t = b if towards_end else a
+        if v is not None:
+            edge = t
+    return edge
 
 
 def _noise_level(x_src, x_ref, jobs, long: int, max_lag: int, sr: int, total: float) -> float:
