@@ -83,22 +83,40 @@ def test_nothing_to_measure_takes_the_offset_of_its_own_segment():
     assert abs(out[1].A - out[2].A) < 1e-9 and out[1].inherited == "next"
 
 
-def test_measured_segments_with_the_same_audio_offset_are_joined():
-    """Two segments in a row with measured audio whose offsets differ by nothing once the difference is rounded to
-    hundredths of a second share one offset, whatever their picture offsets; a clear difference keeps both, and so
-    does a side that only inherited its offset or a hole the splice does not close."""
+
+def test_measured_segments_the_measurement_cannot_tell_apart_are_joined():
+    """Two segments in a row with measured audio share one offset when each offset falls inside the range of the
+    other's windows (the error of the measurement) and that range is narrower than a frame; a lost frame, a side
+    that only inherited its offset or a hole the splice does not close keeps both."""
+    import numpy as np
+
+    from shotsync import state
     from shotsync.audio.sync import one_offset_per_segment
 
-    def run(A_right, right="waveform", jump=0, splice_max=0.5):
-        segs_v = [Seg(0, 99, 10.0, None), Seg(101, 300, 10.0 + jump / FPS, None)]
-        clips = [
-            AudioSegment(0.0, 100 / FPS, 10.0, measured="waveform", visual=True),
-            AudioSegment(101 / FPS, 301 / FPS, A_right, measured=right, visual=True),
-        ]
-        return sorted({round(g.A, 6) for g in one_offset_per_segment(clips, segs_v, FPS, splice_max)})
+    sr = 8000
+    x_ref = np.random.default_rng(1).standard_normal(70 * sr).astype(np.float32)
 
-    assert run(10.0006) == [10.0]  # (0.6 ms, the same picture offset)
-    assert run(10.0007, jump=1) == [10.0]  # (0.7 ms, the picture lost a frame)
-    assert run(10.0098, jump=1) == [10.0, 10.0098]  # (9.8 ms: 0.01 s)
-    assert run(10.0006, right="image") == [10.0, 10.0006]  # (one side only inherited)
-    assert run(10.0006, splice_max=0.0) == [10.0, 10.0006]  # (a hole the splice does not close)
+    def run(A_right, right="waveform", splice_max=0.5, wobble=3):
+        # the source audio: the reference one A earlier, jumping at the cut, wobbling a few samples every 2 s
+        # (as the measurement of a real film: its windows do not all give the same)
+        A_left, cut = 1.0, 25.0
+        t = np.arange(70 * sr) / sr
+        jitter = np.random.default_rng(2).integers(-wobble, wobble + 1, 36)[(t // 2).astype(int)] / sr
+        idx = np.round((t + np.where(t < cut - A_left, A_left, A_right) + jitter) * sr).astype(int)
+        x_src = x_ref[np.clip(idx, 0, len(x_ref) - 1)]
+        state.run.measure_audio = {"x_src": x_src, "x_ref": x_ref, "sr": sr, "noise": 0.0}
+        segs_v = [Seg(0, 624, A_left, None), Seg(626, 1499, A_left, None)]
+        clips = [
+            AudioSegment(2.0, 625 / FPS, A_left, measured="waveform", visual=True),
+            AudioSegment(626 / FPS, 1500 / FPS, A_right, measured=right, visual=True),
+        ]
+        try:
+            return sorted({round(g.A, 6) for g in one_offset_per_segment(clips, segs_v, FPS, splice_max)})
+        finally:
+            state.run.measure_audio = {}
+
+    assert run(1.0 + 1 / sr) == [1.0]  # (one sample: the measurement cannot tell them apart)
+    assert run(1.0 + 1 / FPS) == [1.0, 1.04]  # (a lost frame)
+    assert run(1.0 + 1 / sr, right="image") == [1.0, 1.000125]  # (one side only inherited)
+    assert run(1.0 + 1 / sr, splice_max=0.0) == [1.0, 1.000125]  # (a hole the splice does not close)
+    assert run(1.0 + 1 / sr, wobble=sr // 25) == [1.0, 1.000125]  # (an error wider than a frame: cannot tell)
