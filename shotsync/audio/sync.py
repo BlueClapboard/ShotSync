@@ -20,20 +20,12 @@ from .extraction import audio_info, extract_audio, extract_measure_and_loudness,
 from .measure import _measure_one, envelope, measure_windows
 
 
-def one_offset_per_segment(segs: list, segments: list, fps: float, splice_max: float = 0.0):
+def one_offset_per_segment(segs: list, segments: list, fps: float):
     """Each synced segment carries a single source audio clip: one offset for the whole segment. It is the
     median, weighted by duration and reliability, of the waveform-validated offsets inside the segment
     (if there are none, of all those that fall inside). The audio that continues outside the segment
     (audio only) keeps its own. The labels of each part (validated, unverified range...) are kept for the
-    report; the project gets a single clip per segment.
-
-    Two segments in a row whose audio was measured by the waveform on both sides share one offset, the first
-    one's, and are measured again together (refine_offsets), when the measurement cannot tell them apart: the
-    offset of each one falls inside the range of the windows of the other (measure_clips: low..high, the error of
-    the measurement in that segment), and that range is narrower than one frame (the least that can be missing:
-    wider, a lost frame could not be told from the error, and they are not joined). Not when one of them could not
-    be measured (its offset only inherited, or under two windows), nor when other audio or a hole the splice does
-    not close (splice_max, as in mixing.splice_joins) lies between them: they would stay two clips anyway."""
+    report; the project gets a single clip per segment."""
     if not segs:
         return segs
     for t in segments:
@@ -66,7 +58,6 @@ def one_offset_per_segment(segs: list, segments: list, fps: float, splice_max: f
         for g in inside:
             g.A = A
         t._A_audio = A
-        t._A_measured = any(g.measured == "waveform" for g in inside)
     # Between two segments, the audio that is almost at the offset of a neighbouring segment (up to 2 frames
     # and a half: a dropped or repeated frame or two, an unverified range) takes that segment's offset: this way it forms a single
     # audio clip with it. Whatever is at a clearly different offset (other music, another scene found only by
@@ -85,36 +76,6 @@ def one_offset_per_segment(segs: list, segments: list, fps: float, splice_max: f
         near = [A for A in candidates if abs(A - g.A) <= 2.5 / fps]
         if near:
             g.A = min(near, key=lambda A: abs(A - g.A))
-    # two measured segments in a row that the measurement cannot tell apart (each offset inside the other's error)
-    ma = state.run.measure_audio
-    x_src, x_ref, sr = ma.get("x_src"), ma.get("x_ref"), ma.get("sr", 8000)
-    order_t = sorted(segments, key=lambda t: t.n(t.a0)) if x_src is not None and x_ref is not None else []
-    chain0 = {}
-    for L, R in zip(order_t, order_t[1:]):
-        AL, AR = getattr(L, "_A_audio", None), getattr(R, "_A_audio", None)
-        if AL is None or AR is None or AL == AR or not (L._A_measured and R._A_measured):
-            continue
-        l0, l1, r1 = chain0.get(id(L), L.n(L.a0) / fps), (L.n(L.a1) + 1) / fps, (R.n(R.a1) + 1) / fps
-        moved = [g for g in segs if g.start >= l1 - 1e-6 and g.end <= r1 + 1e-6 and abs(g.A - AR) < 1e-12]
-        ends = [g.end for g in segs if g.end <= l1 + 1e-6 and abs(g.A - AL) < 1e-12]
-        if not moved or not ends:
-            continue
-        e_l, s_r = max(ends), min(g.start for g in moved)
-        between = [g for g in segs if g.start >= e_l - 1e-6 and g.end <= s_r + 1e-6 and g.end - g.start > 1e-9]
-        if between or s_r - e_l > splice_max + 0.5 / fps + 1e-6:
-            continue  # (other audio between them, or a hole the splice does not close: they stay two clips)
-        e_r = max(g.end for g in moved)
-        mL, mR = measure_clips(x_src, x_ref, sr, [(l0, e_l, AL), (s_r, e_r, AR)], ma.get("noise", 0.0))
-        if "low" not in mL or "low" not in mR:
-            continue  # (under two windows on one side: nothing to compare)
-        same = mL["low"] <= AR - AL <= mL["high"] and mR["low"] <= AL - AR <= mR["high"]
-        if not same or mL["high"] - mL["low"] >= 1 / fps or mR["high"] - mR["low"] >= 1 / fps:
-            continue
-        for g in moved:
-            g.A = AL
-        min(moved, key=lambda g: g.start)._joins_prev = True  # (measured again with the clips before it)
-        R._A_audio = AL
-        chain0[id(R)] = l0
     return segs
 
 
@@ -231,7 +192,7 @@ def refine_offsets(segs: list):
     segs = sorted(segs, key=lambda g: g.start)
     chunks, act = [], [segs[0]]
     for g in segs[1:]:
-        if abs(g.A - act[-1].A) < 1e-9 and (g.start <= act[-1].end + 1e-6 or getattr(g, "_joins_prev", False)):
+        if abs(g.A - act[-1].A) < 1e-9 and g.start <= act[-1].end + 1e-6:
             act.append(g)
         else:
             chunks.append(act)
