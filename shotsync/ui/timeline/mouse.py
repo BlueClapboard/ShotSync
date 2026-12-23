@@ -50,8 +50,8 @@ class TimelineMouse:
             return
         if clip != getattr(self, "_tip_clip", None):
             self._tip_clip = clip
-            text = T("Continuous audio: the sound does not jump at the {0} cuts of the picture in this stretch.", n) if n > 1 else \
-                T("Continuous audio: the sound does not jump at the cut of the picture in this stretch.")  # fmt: skip
+            text = T("Continuous audio: the sound does not jump at the {0} cuts of the picture in this clip.", n) if n > 1 else \
+                T("Continuous audio: the sound does not jump at the cut of the picture in this clip.")  # fmt: skip
             QToolTip.showText(self.mapToGlobal(QPoint(int(x), int(y))), text, self)
 
     def _hover(self, pos) -> None:
