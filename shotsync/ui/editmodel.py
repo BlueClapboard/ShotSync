@@ -1400,7 +1400,8 @@ class EditModel:
 
     def picture_only_cuts(self, a: float, b: float) -> list:
         """The cuts of the picture (between two segments in a row: the middle of the frames between them) that
-        fall inside the audio clip a..b: there the picture changes and the sound goes on as it was."""
+        fall inside the audio clip a..b: there the picture changes and the sound goes on as it was (the text over
+        the clip, mouse._picture_only_tip)."""
         segs = sorted(self.d["segments"], key=lambda s: s[0])
         f = 1 / self.fps
         return [(s0[1] + s1[0]) / 2 for s0, s1 in zip(segs, segs[1:]) if a + f / 2 < (s0[1] + s1[0]) / 2 < b - f / 2]

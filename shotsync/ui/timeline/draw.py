@@ -547,7 +547,6 @@ class TimelineDrawing:
                 g.fillRect(QRectF(q0, c["y"], max(q1 - q0, 1), 3), rgba("rgba(239,90,82,.7)"))
             if d["audio_edited"][i]:
                 g.fillRect(QRectF(c["x0"] + 1, r["y"] + 1.5, max(c["x1"] - c["x0"] - 2, 1), 2), QColor("#f2f2f2"))
-            self.draw_picture_only_cuts(g, a, b, r)
             if w.mm is not None:
                 k = self.audio_speed / (w.speed or self.audio_speed)
                 self.draw_wave(g, c, w, max(a, self.a), min(b, self.b), A, k, "rgba(230,240,235,.72)", gain + self.source_trim)
@@ -556,18 +555,6 @@ class TimelineDrawing:
             g.setFont(self.font_label)
             g.setPen(QColor(theme.MUTED))
             g.drawText(QPointF(LABEL + 10, r["y"] + r["h"] - 10), T("No saved audio to draw the waveform (analyse again)."))
-
-    def draw_picture_only_cuts(self, g, a: float, b: float, r: dict) -> None:
-        """A small mark on top of the audio clip at each cut of the picture inside it: there only the picture
-        changes, the sound goes on (its text: when the mouse is over it, mouse._hover)."""
-        y = r["y"] + 1.5
-        g.setPen(Qt.NoPen)
-        g.setBrush(QColor("#cfd6e0"))
-        for t in self.m.picture_only_cuts(a, b):
-            if not self.a <= t <= self.b:
-                continue
-            x = self.x(t)
-            g.drawPolygon(QPolygonF([QPointF(x - 4, y), QPointF(x + 4, y), QPointF(x, y + 6)]))
 
     def draw_eq_mark(self, g, p0: float, p1: float, r: dict) -> None:
         """«EQ» on a reference audio range that has an equalization (EQ Match, or the automatic one)."""

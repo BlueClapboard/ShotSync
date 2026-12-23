@@ -36,22 +36,22 @@ class TimelineMouse:
     """The mouse on the timeline: dragging edges, clips, fades and the playhead, the selection box, the headers, the menu."""
 
     def _picture_only_tip(self, x: float, y: float, on_audio: bool) -> None:
-        """The text of the mark of a cut of the picture inside an audio clip (draw_picture_only_cuts), with the
-        mouse on it: on the strip on top of the clip, within a few pixels."""
-        hit = None
-        if on_audio and y <= self.rows()["source"]["y"] + 1.5 + 8:
+        """With the mouse on an audio clip of the source that goes on under cuts of the picture: a text that says
+        so (how many; there only the picture changes)."""
+        clip = None
+        if on_audio:
             t = self.t(x)
             clip = next(((a, b) for a, b, *_r in self.m.d["audio"] if a <= t < b), None)
-            if clip:
-                hit = next((c for c in self.m.picture_only_cuts(*clip) if abs(self.x(c) - x) <= 5), None)
-        if hit is None:
-            if getattr(self, "_tip_cut", None) is not None:
+        n = len(self.m.picture_only_cuts(*clip)) if clip else 0
+        if not n:
+            if getattr(self, "_tip_clip", None) is not None:
                 QToolTip.hideText()
-                self._tip_cut = None
+                self._tip_clip = None
             return
-        if hit != getattr(self, "_tip_cut", None):
-            self._tip_cut = hit
-            text = T("Cut of the picture only ({0}): the sound goes on as it was.", tc(hit, self.m.fps))
+        if clip != getattr(self, "_tip_clip", None):
+            self._tip_clip = clip
+            text = T("Continuous audio: the sound does not jump at the {0} cuts of the picture in this stretch.", n) if n > 1 else \
+                T("Continuous audio: the sound does not jump at the cut of the picture in this stretch.")  # fmt: skip
             QToolTip.showText(self.mapToGlobal(QPoint(int(x), int(y))), text, self)
 
     def _hover(self, pos) -> None:
