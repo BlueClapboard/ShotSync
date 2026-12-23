@@ -287,11 +287,15 @@ class EditorTools:
             how = {"waveform": "validated by the waveform", "image": "picture only", "unverified": "unverified"}.get(kind, kind)
             G = m.groups[i]
             not_validated = sum(x["end"] - x["start"] for x in G["frags"] if x.get("measured") != "waveform") if len(G["frags"]) > 1 else 0
+            total = sum(x["end"] - x["start"] for x in G["frags"])
+            if not_validated and total > not_validated + 1e-6:  # (validated in part: how much of it)
+                how_text = T("{0} % validated by the waveform", min(99, max(1, round(100 * (1 - not_validated / total)))))
+            else:
+                how_text = T(how)
             info = self.data.get("audio_info") or []
             conf = info[i][0] if i < len(info) and info[i] else 0
             gain = m.d["audio_gain"][i]
-            text = (f"{T('Audio clip')} · {tc(a, fps)} – {tc(b, fps)} · {T(how)}"
-                    + (f" ({T('{0} s not validated', f'{not_validated:.1f}')})" if not_validated else "")
+            text = (f"{T('Audio clip')} · {tc(a, fps)} – {tc(b, fps)} · {how_text}"
                     + (f" · {T('reliability')} {float(conf):.1f}" if conf else "")
                     + (f" · {T('gain')} {gain:+g} dB" if gain else "")
                     + (f" · {self._trim_text()}" if self.source_trim else "")

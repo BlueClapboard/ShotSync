@@ -418,7 +418,6 @@
  "{0} options enabled": "{0} activadas",
  "{0} points": "{0} puntos",
  "{0} s in the reference": "{0} s en la referencia",
- "{0} s not validated": "{0} s sin validar",
  "{0} segments": "{0} segmentos",
  "{0} shots": "{0} planos",
  "{0} subtitles": "{0} subtítulos",
@@ -700,5 +699,6 @@
  "Segment / audio clip": "Segmento / clip de audio",
  "inherited from the clips on both sides ({0} ms)": "heredada de los clips de ambos lados ({0} ms)",
  "Continuous audio: the sound does not jump at the {0} cuts of the picture in this stretch.": "Audio seguido: el sonido no salta en los {0} cortes de imagen de este tramo.",
- "Continuous audio: the sound does not jump at the cut of the picture in this stretch.": "Audio seguido: el sonido no salta en el corte de imagen de este tramo."
+ "Continuous audio: the sound does not jump at the cut of the picture in this stretch.": "Audio seguido: el sonido no salta en el corte de imagen de este tramo.",
+ "{0} % validated by the waveform": "{0} % validado por forma de onda"
 }
