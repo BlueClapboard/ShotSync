@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtWidgets import QToolTip
 
 from ..editmodel import REFS, Item
 from ..i18n import T
@@ -34,11 +35,31 @@ def razor_cursor():
 class TimelineMouse:
     """The mouse on the timeline: dragging edges, clips, fades and the playhead, the selection box, the headers, the menu."""
 
+    def _picture_only_tip(self, x: float, y: float, on_audio: bool) -> None:
+        """The text of the mark of a cut of the picture inside an audio clip (draw_picture_only_cuts), with the
+        mouse on it: on the strip on top of the clip, within a few pixels."""
+        hit = None
+        if on_audio and y <= self.rows()["source"]["y"] + 1.5 + 8:
+            t = self.t(x)
+            clip = next(((a, b) for a, b, *_r in self.m.d["audio"] if a <= t < b), None)
+            if clip:
+                hit = next((c for c in self.m.picture_only_cuts(*clip) if abs(self.x(c) - x) <= 5), None)
+        if hit is None:
+            if getattr(self, "_tip_cut", None) is not None:
+                QToolTip.hideText()
+                self._tip_cut = None
+            return
+        if hit != getattr(self, "_tip_cut", None):
+            self._tip_cut = hit
+            text = T("Cut of the picture only ({0}): the sound goes on as it was.", tc(hit, self.m.fps))
+            QToolTip.showText(self.mapToGlobal(QPoint(int(x), int(y))), text, self)
+
     def _hover(self, pos) -> None:
         """The cursor and what the tool would do where the mouse is."""
         self.edge = self.cut_at = self.track_sel = self.xf_hover = None
         self.hover_clip = -1
         if pos is None:
+            self._picture_only_tip(0, 0, False)
             self.setCursor(Qt.ArrowCursor)
             if self.height_hover:
                 self.height_hover = None
@@ -60,6 +81,7 @@ class TimelineMouse:
             it = self.m.item_at(row, self.t(x))
             if it and it.kind in ("segment", "clip") and not self.locked(row):
                 self.cut_at = (it, self.m.snap_time(self.t(x), it.obj, self.snap, self.px_per_s()))
+        self._picture_only_tip(x, y, tracks and row == "source")
         if tracks and row == "source" and self.tool == "select":
             t = self.t(x)
             self.hover_clip = next((k for k, (a, b, *_r) in enumerate(self.m.d["audio"]) if a <= t < b), -1)

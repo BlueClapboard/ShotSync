@@ -698,5 +698,6 @@
  "Audio edge by samples (by frames in audio units)": "Borde de audio por muestras (por fotogramas en unidades de audio)",
  "Alt + drag the edge": "Alt + arrastrar el borde",
  "Segment / audio clip": "Segmento / clip de audio",
- "inherited from the clips on both sides ({0} ms)": "heredada de los clips de ambos lados ({0} ms)"
+ "inherited from the clips on both sides ({0} ms)": "heredada de los clips de ambos lados ({0} ms)",
+ "Cut of the picture only ({0}): the sound goes on as it was.": "Corte solo de imagen ({0}): el sonido sigue igual."
 }

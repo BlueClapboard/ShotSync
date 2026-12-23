@@ -110,3 +110,17 @@ def test_an_audio_edge_lands_on_a_sample_in_audio_units():
     t = 1.0 + 0.3 / 25
     assert EditModel.snap_time(m, t) == 1.0
     assert abs(EditModel.snap_time(m, t, sample=True) - round(t * SAMPLE_RATE) / SAMPLE_RATE) < 1e-12
+
+
+def test_the_cuts_of_the_picture_inside_an_audio_clip_are_marked():
+    """The cuts between two segments in a row that fall inside an audio clip (only the picture changes there):
+    the middle of the frames between them; not the ones at its edges or outside it."""
+    from types import SimpleNamespace
+
+    from shotsync.ui.editmodel import EditModel
+
+    f = 1 / 25
+    m = SimpleNamespace(fps=25.0, d={"segments": [(20.0 + f, 30.0, 1.0), (0.0, 10.0, 1.0), (10.0 + f, 20.0, 1.04)]})
+    assert [round(t, 3) for t in EditModel.picture_only_cuts(m, 0.0, 30.0)] == [10.02, 20.02]
+    assert [round(t, 3) for t in EditModel.picture_only_cuts(m, 10.0 + f, 30.0)] == [20.02]
+    assert EditModel.picture_only_cuts(m, 0.0, 10.0) == []

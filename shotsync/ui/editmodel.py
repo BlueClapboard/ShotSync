@@ -1398,6 +1398,13 @@ class EditModel:
         frags = self.groups[i]["frags"]
         return frags[-1] if side == "end" else frags[0]
 
+    def picture_only_cuts(self, a: float, b: float) -> list:
+        """The cuts of the picture (between two segments in a row: the middle of the frames between them) that
+        fall inside the audio clip a..b: there the picture changes and the sound goes on as it was."""
+        segs = sorted(self.d["segments"], key=lambda s: s[0])
+        f = 1 / self.fps
+        return [(s0[1] + s1[0]) / 2 for s0, s1 in zip(segs, segs[1:]) if a + f / 2 < (s0[1] + s1[0]) / 2 < b - f / 2]
+
     def snap_time(self, t: float, obj=None, snap: bool = False, px_per_s: float = 1.0, near_px: float = 8.0,
                   sample: bool = False) -> float:  # fmt: skip
         """Where a dragged edge lands: on a cut, the playhead or another edge within ``near_px`` when snapping,
