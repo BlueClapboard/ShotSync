@@ -29,7 +29,7 @@ from .player import HIDDEN, Player
 MODES = ("side", "pip", "wipe", "overlay", "diff")
 LABELS = {
     "en": ("SOURCE", "REFERENCE", "Loading…", "No source picture"),
-    "es": ("ORIGEN", "DESTINO", "Cargando…", "Sin imagen del origen"),
+    "es": ("FUENTE", "REFERENCIA", "Cargando…", "Sin imagen de la fuente"),
 }
 ACTIVE = {}  # active picture area of each video (without black bars), measured once per file
 FRAMING = {}  # where the source sits on the reference frame, per pair of videos
