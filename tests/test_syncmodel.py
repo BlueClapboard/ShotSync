@@ -60,3 +60,14 @@ def test_segments_include_the_audio_with_no_picture():
     assert blocks[1][2] == 1.2345  # (the offset of the audio there)
     assert [x[4] for x in m.segment_bars(0)] == ["1", "3"]
     assert [x[4] for x in m.segment_bars(1)] == ["1", "2", "3"]
+
+
+def test_the_overlay_frames_the_audio_clips_as_the_editor_joins_them():
+    """In "Overlay" the audio lane frames its own clips: pieces in a row with the same offset are one clip (one
+    audio clip under several picture segments); a change of offset or a gap starts another."""
+    m = SyncModel()
+    m.load({"ok": True, **SAVED, "segments": [[0, 10.0, 1.0], [10.04, 20.0, 1.0], [20.04, 30.0, 1.04]],
+            "audio": [[0, 10.02, "waveform", 1.0], [10.02, 20.02, "image", 1.0], [20.02, 30.0, "image", 1.04],
+                      [32.0, 40.0, "waveform", 1.04]]})  # fmt: skip
+    assert m.audio_blocks() == [(0, 20.02), (20.02, 30.0), (32.0, 40.0)]
+    assert len([b for b in m.segment_blocks() if b[3]]) == 3

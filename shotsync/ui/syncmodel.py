@@ -163,6 +163,17 @@ class SyncModel:
             blocks.append((a, b, A, False))
         return sorted(blocks, key=lambda x: x[0])
 
+    def audio_blocks(self) -> list:
+        """The clips of the source audio as the editor joins them: pieces in a row (touching) with the same
+        offset are one clip. Each: (a, b)."""
+        out = []
+        for a, b, _m, A in sorted(self.audio, key=lambda x: x[0]):
+            if out and abs(a - out[-1][1]) < 1e-3 and A is not None and out[-1][2] is not None and abs(A - out[-1][2]) <= 1e-6:
+                out[-1][1] = max(out[-1][1], b)
+            else:
+                out.append([a, b, A])
+        return [(a, b) for a, b, _A in out]
+
     def segment_bars(self, lane: int = 0) -> list:
         """The "Segments" view: each segment as a numbered block, in its lanes (``lane`` 0 picture, 1 audio)."""
         out = []

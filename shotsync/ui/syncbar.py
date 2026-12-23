@@ -147,17 +147,18 @@ class SyncBar(QWidget):
                     if a0 <= t <= b0:
                         g.fillRect(QRectF(self.x(t) - 1, r.top(), 2, r.height()), QColor(color))
                 g.restore()
-            if self.mode == "overlay":  # each segment framed over both lanes
+            if self.mode == "overlay":  # each segment framed in the picture lane, each audio clip in the audio lane
                 g.setRenderHint(QPainter.Antialiasing, True)
                 pen = QPen(QColor(255, 255, 255, 64), 1.5)
                 g.setPen(pen)
                 g.setBrush(Qt.NoBrush)
-                bottom = self.lane_rect(1).bottom()
-                for a, b, _off, picture in m.segment_blocks():  # (the audio with no picture: only its lane)
-                    top = self.lane_rect(0 if picture else 1).top()
-                    if b > a0 and a < b0:
-                        x0, x1 = self.x(max(a, a0)), self.x(min(b, b0))
-                        g.drawRoundedRect(QRectF(x0, top, max(x1 - x0, 2), bottom - top), 6, 6)
+                pic = [(a, b) for a, b, _off, picture in m.segment_blocks() if picture]
+                for lane, boxes in ((0, pic), (1, m.audio_blocks())):
+                    r = self.lane_rect(lane)
+                    for a, b in boxes:
+                        if b > a0 and a < b0:
+                            x0, x1 = self.x(max(a, a0)), self.x(min(b, b0))
+                            g.drawRoundedRect(QRectF(x0, r.top(), max(x1 - x0, 2), r.height()), 6, 6)
                 g.setRenderHint(QPainter.Antialiasing, False)
             # the axis
             g.setPen(QColor("#7d8492"))
@@ -383,7 +384,7 @@ class SyncPanel(QFrame):
                 it.widget().deleteLater()
         sync = [("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("referenceaudio", "Reference audio"),
                 ("unverified", "Unconfirmed source audio"), ("diff", "Edit difference")]  # fmt: skip
-        items = {"sync": sync, "overlay": sync + [("box", "Segment")], "segments": [("seg", "Segment (number)"), ("gap", "No segment")]}
+        items = {"sync": sync, "overlay": sync + [("box", "Segment / audio clip")], "segments": [("seg", "Segment (number)"), ("gap", "No segment")]}
         for sw, text in items[key]:
             self.legend.addWidget(legend_item(sw, T(text)))
         self.legend.addStretch(1)

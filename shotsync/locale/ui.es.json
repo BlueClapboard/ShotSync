@@ -696,5 +696,6 @@
  "Audio units: the audio edges move by samples": "Unidades de audio: los bordes del audio se mueven por muestras",
  "Video units: the edges move by frames": "Unidades de vídeo: los bordes se mueven por fotogramas",
  "Audio edge by samples (by frames in audio units)": "Borde de audio por muestras (por fotogramas en unidades de audio)",
- "Alt + drag the edge": "Alt + arrastrar el borde"
+ "Alt + drag the edge": "Alt + arrastrar el borde",
+ "Segment / audio clip": "Segmento / clip de audio"
 }
