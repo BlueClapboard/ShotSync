@@ -278,8 +278,8 @@ class EditorTools:
             a, b, off = m.d["segments"][i]
             seg = s.obj
             of, shots, conf, frames = seg["offset_frames"], seg.get("shots") or 0, seg.get("confidence") or 0, seg["a1"] - seg["a0"] + 1
-            text = (f"{T('Segment')} {i + 1} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {off:+.3f} s ({of:+g} {T('frame' if abs(of) == 1 else 'frames')}) · "
-                    f"{T('{0} shots', shots)} · {T('{0} frames', frames)} · {T('confidence')} {float(conf):.2f}"
+            text = (f"{T('Segment')} {i + 1} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {self._num(off, '+.3f')} s ({self._num(of, '+g')} {T('frame' if abs(of) == 1 else 'frames')}) · "
+                    f"{T('{0} shots', shots)} · {T('{0} frames', frames)} · {T('confidence')} {self._num(float(conf), '.2f')}"
                     + (f" · {T('edited')}" if m.d["segments_edited"][i] else ""))  # fmt: skip
         elif s.kind == "clip":
             i = m.group_index(s.obj)
@@ -297,29 +297,29 @@ class EditorTools:
             conf = sum(float(x["confidence"]) * (x["end"] - x["start"]) for x in sure) / span if span > 0 else 0
             gain = m.d["audio_gain"][i]
             text = (f"{T('Audio clip')} · {tc(a, fps)} – {tc(b, fps)} · {how_text}"
-                    + (f" · {T('reliability')} {float(conf):.1f}" if conf else "")
-                    + (f" · {T('gain')} {gain:+g} dB" if gain else "")
+                    + (f" · {T('reliability')} {self._num(float(conf), '.1f')}" if conf else "")
+                    + (f" · {T('gain')} {self._num(gain, '+g')} dB" if gain else "")
                     + (f" · {self._trim_text()}" if self.source_trim else "")
                     + (f" · {st}" if (st := self._sync_text(G)) else "")
                     + (f" · {T('edited')}" if m.d["audio_edited"][i] else ""))  # fmt: skip
         elif s.kind == "gap":
             what = ("Silence here" if s.blank else "Reference audio here") if s.track == "audio" else "No synced picture here"
             gg = m.gap_gain(s) if s.track == "audio" and not s.blank else 0
-            text = f"{T(what)} · {tc(s.a, fps)} – {tc(s.b, fps)} · {s.b - s.a:.2f} s"
+            text = f"{T(what)} · {tc(s.a, fps)} – {tc(s.b, fps)} · {self._num(s.b - s.a, '.2f')} s"
             D = m.gap_offset(s) if s.track == "audio" and not s.blank else 0.0
             if abs(D) > 1e-9:  # (a reference audio clip moved, or what plays in it slipped: audio/refpieces)
-                text += f" · {T('offset')} {D * 1000:+.1f} ms"
+                text += f" · {T('offset')} {self._num(D * 1000, '+.1f')} ms"
             if s.track == "audio" and not s.blank and self.level_ref:
                 text += " · " + self._level_text(s)
             elif gg:
-                text += f" · {T('level over the automatic one')} {gg:+g} dB"
+                text += f" · {T('level over the automatic one')} {self._num(gg, '+g')} dB"
             if s.track == "audio" and not s.blank:
                 text += " · " + self._eq_text(s)
         elif s.kind == "xfade":
             from ...audio import fadecurve
 
             b = m.xfade_of(s)
-            text = (f"{T('Crossfade')} · {tc(b['t0'], fps)} · {b['ms']:g} ms"
+            text = (f"{T('Crossfade')} · {tc(b['t0'], fps)} · {self._num(b['ms'], 'g')} ms"
                     + (f" · {T('automatic')}: {b['auto']} ms" if b.get("user") else f" ({T('automatic')})")
                     + f" · {T(fadecurve.NAMES[b.get('curve', fadecurve.DEFAULT)])}") if b else ""  # fmt: skip
         elif s.kind == "fade":
