@@ -150,6 +150,77 @@ def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0
     return segs
 
 
+EXTENDED_METHODS = ("segment audio extended before its picture (the waveform still matches)",
+                    "segment audio extended after its picture (the waveform still matches)")  # fmt: skip
+
+
+def _best_offset(x_src, x_ref, sr: int, a: float, b: float, center: float, half: float, with_score: bool = False):
+    """The offset (s) at which the source audio of the range a..b of the reference matches it best, between
+    center - half and center + half: the two waveforms compared directly (normalised correlation, sample by
+    sample; with_score: (offset, that correlation)). None if either is silent or out of the audio."""
+    p, n, M = int(round(a * sr)), int(round((b - a) * sr)), int(np.ceil(half * sr))
+    q0 = p - int(round(center * sr))
+    if n < 2 or p < 0 or p + n > len(x_ref) or q0 - M < 0 or q0 + n + M > len(x_src):
+        return None
+    ref, seg = x_ref[p : p + n], x_src[q0 - M : q0 + n + M]
+    if np.std(ref) < 1e-4 or np.std(seg) < 1e-4:
+        return None
+    c = np.correlate(seg, ref, "valid") / (np.sqrt(np.convolve(seg * seg, np.ones(n), "valid")) * np.linalg.norm(ref) + 1e-12)
+    k = int(np.argmax(c))
+    return (center - (k - M) / sr, float(c[k])) if with_score else center - (k - M) / sr
+
+
+def unify_clips(segs: list, fps: float) -> list:
+    """The last step of the audio: what will be one clip is measured as one.
+
+    After the joins (splice_joins: the clips as the editor will show them), and before them again (main): the
+    joins between the clips that are left go to their quietest point with the offsets measured here.
+
+    1. An extension of the audio of a segment (outside its picture) between two clips goes with the one whose
+       offset matches better what is measured in it (not with the segment that reached it first: both may
+       accept it, within half a frame), and takes exactly its offset: it is that clip's audio, going on. What
+       is measured in it: its pieces of EDGE_STEP compared directly (_best_offset) above the noise of that
+       comparison in the film (noise_direct), their median. With none above it (too quiet, too short), it
+       goes with the segment it extends.
+    2. Every clip that results (pieces in a row with the same offset, as the editor joins them: also those that
+       took the offset of a measured neighbour, picture_offsets) is measured again whole by the waveform
+       (refine_offsets): its value is the one of all of it."""
+    x_src, x_ref, sr = (
+        state.run.measure_audio.get("x_src"),
+        state.run.measure_audio.get("x_ref"),
+        state.run.measure_audio.get("sr", 8000),
+    )
+    noise_direct = state.run.measure_audio.get("noise_direct", 1.0)
+    if x_src is None or x_ref is None or not segs:
+        return segs
+    segs = sorted(segs, key=lambda g: g.start)
+    for i, g in enumerate(segs):
+        if g.method not in EXTENDED_METHODS:
+            continue
+        sides = [s for s in (segs[i - 1] if i > 0 else None, segs[i + 1] if i + 1 < len(segs) else None)
+                 if s is not None and s.method not in EXTENDED_METHODS and min(abs(s.end - g.start), abs(s.start - g.end)) < 1e-6]  # fmt: skip
+        if not sides:
+            continue
+        after = g.method == EXTENDED_METHODS[1]  # (the segment it extends: the clip before it, or the one after)
+        owner = next((s for s in sides if (abs(s.end - g.start) < 1e-6) == after), sides[0])
+        if len(sides) == 2 and abs(sides[0].A - sides[1].A) > 1e-9:
+            c, half = (sides[0].A + sides[1].A) / 2, abs(sides[0].A - sides[1].A) / 2 + 0.5 / fps
+            found = []
+            t = g.start
+            while t + EDGE_STEP <= g.end + 1e-9:
+                r = _best_offset(x_src, x_ref, sr, t, t + EDGE_STEP, c, half, with_score=True)
+                if r is not None and r[1] > noise_direct:
+                    found.append(r[0])
+                t += EDGE_STEP
+            g.A = min(sides, key=lambda s: abs(s.A - float(np.median(found)))).A if found else owner.A
+        else:
+            g.A = owner.A
+    segs = refine_offsets(segs)
+    for g in segs:
+        g.A_wave = g.A
+    return segs
+
+
 def measure_clips(x_src: np.ndarray, x_ref: np.ndarray, sr: int, clips, noise: float, parallel: bool = True) -> list:
     """How far each clip (start, end, A) is from the waveform of the reference audio: the waveform measured
     (sample-accurate) in windows spread over the clip (AUDIO_WINDOW, every AUDIO_STEP, ±0.5 s), only those above
@@ -638,6 +709,7 @@ def audio_engine(
     log.info(_t("  ... and of the short pieces that follow the audio past those edges: {0:.2f}").format(noise_direct))
     state.run.measure_audio["noise"] = noise
     state.run.measure_audio["noise_edge"] = noise_edge
+    state.run.measure_audio["noise_direct"] = noise_direct
 
     # The windows of each segment are kept: they give its offset, the reference audio gain and the drift.
     per_segment = [[] for _ in vis]
