@@ -828,7 +828,7 @@ class EditModel:
     def ref_slip(self, gap: Item, dD: float) -> float:
         """What plays in a reference audio clip moves by dD (s), the clip stays (the tool Y, Alt+arrows).
         Returns its offset now. (In a drag: from the model as it was at its start.)"""
-        D = self.gap_offset(gap) + self.unit_round(dD)
+        D = self.gap_offset(gap) + dD
         self._set_offset(gap.a, gap.b, D)
         self.derive()
         self.sel = Item("gap", track="audio", a=gap.a, b=gap.b)

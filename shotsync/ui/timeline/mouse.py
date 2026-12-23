@@ -225,7 +225,7 @@ class TimelineMouse:
             return r  # (where it lands plays, it is not left silent: EditModel.drag)
 
         def refslip():
-            D = m.ref_slip(d["gap"], self.t(x) - d["tx"])
+            D = m.ref_slip(d["gap"], m.unit_round(self.t(x) - d["tx"]))  # (the keys: their own step)
             d["label"] = self._delta_text("source", D - d["D0"], "Slip") + f" · {T('offset')} {D * 1000:+.1f} ms"
 
         def fade():
