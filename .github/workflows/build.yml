@@ -1,7 +1,9 @@
 # Builds the portable version of ShotSync for each system (Python, the libraries (PySide6 included), ffmpeg/ffprobe and
 # MKVToolNix inside one folder), runs the tests with it and, for a version tag (v1.2.3), publishes the zips
 # in the Releases of the repository (and the Windows installer, made with Inno Setup from the same folder); a tag
-# with a "-" (v2.0.0-beta.1) is published as a pre-release.
+# with a "-" (v2.0.0-beta.1) is published as a pre-release. Each system is published as soon as it is built and
+# tested, so one system that cannot be built (no runner free) does not hold back the others. Started by hand
+# (workflow_dispatch) with a tag, it publishes in that tag's release (the files of a system that failed before).
 name: Build
 
 on:
@@ -10,6 +12,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release to publish the files in (e.g. v2.0.0-beta.1); empty: publish nothing"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -196,17 +203,13 @@ jobs:
             ${{ env.SETUP }}
           if-no-files-found: error
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
         with:
-          path: zips
-          merge-multiple: true
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: zips/*
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: |
+            ${{ env.ZIP }}
+            ${{ env.SETUP }}
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}  # (v2.0.0-beta.1: a test version)
+          prerelease: ${{ contains(inputs.release_tag || github.ref_name, '-') }}  # (v2.0.0-beta.1: a test version)
