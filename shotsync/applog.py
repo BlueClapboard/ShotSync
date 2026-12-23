@@ -9,10 +9,15 @@ read-only, and the portable version stays clean):
 It never grows past 1 MB (then it becomes shotsync.log.1, the one before is deleted): at most 2 MB in all.
 What it writes: a line with the versions when the program starts, every error that is not caught (with its
 traceback, from any thread), Qt's warnings, the jobs that end with an error (the command and the last lines of
-its output) and the warnings of the program (warn())."""
+its output) and the warnings of the program (warn()).
+
+A crash of the process itself (Qt or another native library: nothing in Python gets to write) leaves where each
+thread was in crash-<process>.log, next to it (faulthandler); the next start copies it into the log and deletes
+it."""
 
 from __future__ import annotations
 
+import faulthandler
 import logging
 import os
 import platform
@@ -25,6 +30,7 @@ from . import __version__
 
 log = logging.getLogger("shotsync.app")
 _started = False
+_crash_file = None  # (kept open: faulthandler writes to it when the process crashes)
 
 
 def folder() -> Path:
@@ -72,7 +78,45 @@ def start() -> None:
 
     sys.excepthook = on_error
     threading.excepthook = on_thread_error
+    _crashes()
     _qt_messages()
+
+
+def _alive(pid: int) -> bool:
+    """Whether another process with that number is running (POSIX; on Windows the open file says it: it cannot be
+    deleted while its process runs)."""
+    if sys.platform == "win32":
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _crashes() -> None:
+    """What the crash of a run left in its crash-<process>.log goes into the log (one file per process: the
+    launcher, the analysis and the editor run at the same time); then faulthandler writes in this process's
+    own file if it crashes. The files of the runs that ended well (empty) are deleted."""
+    global _crash_file
+    for old in folder().glob("crash-*.log"):
+        try:
+            pid = int(old.stem.split("-", 1)[1])
+            if pid == os.getpid() or (not old.stat().st_size and _alive(pid)):
+                continue
+            if old.stat().st_size:
+                text = old.read_text(encoding="utf-8", errors="replace")[-20000:]
+                log.error("A previous run crashed (where each thread was):\n%s", text.rstrip())
+            old.unlink()
+        except (OSError, ValueError):
+            continue  # (on Windows: its process is still running)
+    try:
+        _crash_file = open(folder() / f"crash-{os.getpid()}.log", "w", encoding="utf-8")  # noqa: SIM115
+        faulthandler.enable(_crash_file, all_threads=True)
+    except (OSError, RuntimeError):
+        _crash_file = None
 
 
 def _versions() -> None:
