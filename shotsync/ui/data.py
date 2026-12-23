@@ -556,16 +556,19 @@ def _decode_window(p: Path, track: int, speed: float, begin: float, length: floa
     seek = max(0.0, t0 - 2.0)
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{seek:.3f}", "-copyts", "-i", str(p), "-map", f"0:a:{track}", "-vn",
            "-af", f"atrim=start={t0:.6f}:duration={length + 0.01:.6f},asetpts=PTS-STARTPTS",
-           "-ac", "1", "-f", "s16le", "-"]  # fmt: skip
+           "-ac", "1", "-f", "f32le", "-"]  # fmt: skip
+    # (in floating point, as the audio of the analysis that the waveform from afar comes from: mixed down to
+    # integers, ffmpeg lowers a track of several channels so that the mix cannot clip, 5.1 about three times)
     try:
-        raw = np.frombuffer(subprocess.run(cmd, capture_output=True, timeout=30).stdout, np.int16)
+        raw = np.frombuffer(subprocess.run(cmd, capture_output=True, timeout=30).stdout, np.float32)
     except (OSError, subprocess.SubprocessError):
         return b""
     if not len(raw):
         return b""
     n = int(length * speed * SAMPLES_RATE)
     pos = np.arange(n) / (SAMPLES_RATE * speed) * sr  # where each output sample falls in the decoded piece
-    return np.interp(pos, np.arange(len(raw)), raw.astype(np.float32)).astype(np.int16).tobytes()
+    y = np.interp(pos, np.arange(len(raw)), raw) * 32767
+    return np.clip(np.round(y), -32767, 32767).astype(np.int16).tobytes()
 
 
 TILES = {}
