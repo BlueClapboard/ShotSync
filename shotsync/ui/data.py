@@ -318,7 +318,6 @@ def analysis_model(path: str, reference: str, source: str = "", source_track=0, 
         "segments_info": [
             [t["offset_frames"], t.get("shots", 0), t.get("confidence", 0), t.get("frames", 0)] for t in d["segments"]
         ],
-        "audio_info": [[g.get("confidence", 0)] for g in d["audio"]],
         "source_path": d["source"].get("path", ""),
         "reference_path": d["reference"].get("path", ""),
         "audio_speed": float(d.get("audio_speed") or d.get("speed") or 1.0),

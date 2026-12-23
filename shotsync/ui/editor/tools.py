@@ -292,8 +292,9 @@ class EditorTools:
                 how_text = T("{0} % validated by the waveform", min(99, max(1, round(100 * (1 - not_validated / total)))))
             else:
                 how_text = T(how)
-            info = self.data.get("audio_info") or []
-            conf = info[i][0] if i < len(info) and info[i] else 0
+            sure = [x for x in G["frags"] if x.get("measured") == "waveform" and x.get("confidence")]
+            span = sum(x["end"] - x["start"] for x in sure)  # (its own measured pieces, weighted by how long each is)
+            conf = sum(float(x["confidence"]) * (x["end"] - x["start"]) for x in sure) / span if span > 0 else 0
             gain = m.d["audio_gain"][i]
             text = (f"{T('Audio clip')} · {tc(a, fps)} – {tc(b, fps)} · {how_text}"
                     + (f" · {T('reliability')} {float(conf):.1f}" if conf else "")
