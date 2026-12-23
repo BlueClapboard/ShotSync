@@ -306,10 +306,14 @@ class TimelineDrawing:
         if px_s / fps >= 240:
             self.draw_ruler_samples(g, W, px_s)
             return
-        steps = [1 / fps, 2 / fps, 5 / fps, 10 / fps, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600]
-        step = next((s for s in steps if s * px_s >= 90), 3600)
-        t = math.ceil(self.a / step) * step
-        while t <= self.b + 1e-9:
+        # the marks on round timecodes (frames of the nominal rate, as tc writes them: 0:02:00:00, not the frame of
+        # 120 s of clock, 0:01:59:21 at 23.976)
+        nom = round(fps)
+        steps = [1, 2, 5, 10, nom // 2] + [nom * s for s in (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600)]
+        step = next((s for s in steps if s / fps * px_s >= 90), steps[-1])
+        n = math.ceil(self.a * fps / step - 1e-9) * step
+        while n / fps <= self.b + 1e-9:
+            t = n / fps
             x = round(self.x(t)) + 0.5
             g.setPen(QPen(QColor("#4a4a4a"), 1))
             g.drawLine(QPointF(x, RULER - 6), QPointF(x, RULER))
@@ -317,7 +321,7 @@ class TimelineDrawing:
             w = fm.horizontalAdvance(label)
             g.setPen(QColor("#9a9a9a"))
             g.drawText(QPointF(min(max(x - w / 2, LABEL), W - 8 - w), RULER / 2 + 2), label)
-            t += step
+            n += step
         if px_s / fps >= 6:  # single frames when they are wider than 6 px
             g.setPen(QPen(QColor("#2c313a"), 1))
             n = math.ceil(self.a * fps)
