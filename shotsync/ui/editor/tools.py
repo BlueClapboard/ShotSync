@@ -290,7 +290,7 @@ class EditorTools:
             info = self.data.get("audio_info") or []
             conf = info[i][0] if i < len(info) and info[i] else 0
             gain = m.d["audio_gain"][i]
-            text = (f"{T('Audio clip')} · {tc(a, fps)} – {tc(b, fps)} · {T('offset')} {A * 1000:.2f} ms · {T(how)}"
+            text = (f"{T('Audio clip')} · {tc(a, fps)} – {tc(b, fps)} · {T(how)}"
                     + (f" ({T('{0} s not validated', f'{not_validated:.1f}')})" if not_validated else "")
                     + (f" · {T('reliability')} {float(conf):.1f}" if conf else "")
                     + (f" · {T('gain')} {gain:+g} dB" if gain else "")
