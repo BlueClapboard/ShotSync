@@ -50,16 +50,18 @@ def swatch(key: str, text: str) -> QWidget:
     return w
 
 
-def parse_tc(text: str, fps: float):
-    """A time typed in the corner: h:mm:ss:ff as the ruler counts it, or digits only (hhmmssff)."""
+def parse_tc(text: str, fps: float, samples: bool = False):
+    """A time typed in the corner: h:mm:ss:ff as the ruler counts it, or digits only (hhmmssff); samples (the
+    audio units): h:mm:ss:sssss, the samples since that second began (digits only: hhmmsssssss)."""
     import re
 
     text = str(text).strip()
     if not text:
         return None
     if text.isdigit():
-        p = text.rjust(8, "0")
-        parts = [p[:-6], p[-6:-4], p[-4:-2], p[-2:]]
+        w = 5 if samples else 2
+        p = text.rjust(6 + w, "0")
+        parts = [p[: -4 - w], p[-4 - w : -2 - w], p[-2 - w : -w], p[-w:]]
     else:
         parts = re.split(r"[:;.,]", text)
     try:
@@ -70,6 +72,8 @@ def parse_tc(text: str, fps: float):
         n.insert(0, 0.0)
     h, m, sec, f = n[-4:]
     nom = round(fps)
+    if samples:
+        return ((h * 60 + m) * 60 + sec) * nom / fps + f / 48000
     return (((h * 60 + m) * 60 + sec) * nom + f) / fps
 
 

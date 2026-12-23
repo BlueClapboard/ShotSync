@@ -10,6 +10,12 @@ import pytest
 
 from shotsync.ui.editmodel import EditModel, Item
 
+
+@pytest.fixture(autouse=True)
+def audio_units(monkeypatch):
+    """These edits were recorded with the audio moving by samples: the editor's audio units."""
+    monkeypatch.setattr(EditModel, "sample_units", True)
+
 WEB = Path(__file__).parent / "fixtures" / "web_editor.json"
 FPS = 24000 / 1001
 
@@ -468,3 +474,13 @@ def test_the_unverified_picture_stays_when_its_audio_is_moved():
     m.move({"source": [i]}, 1.5)
     m.derive()
     assert m.model["audio"][4]["start"] == 45.5 and m.unverified_picture_ranges() == before
+
+
+def test_in_the_video_units_the_audio_moves_by_frames(monkeypatch):
+    """In the video units a move or a slip of the audio goes by whole frames; in the audio units, by samples."""
+    m = EditModel.__new__(EditModel)
+    m.fps = 24000 / 1001
+    monkeypatch.setattr(EditModel, "sample_units", False)
+    assert abs(m.unit_round(0.03) * m.fps - 1) < 1e-9
+    monkeypatch.setattr(EditModel, "sample_units", True)
+    assert abs(m.unit_round(0.03) - 0.03) < 1e-12

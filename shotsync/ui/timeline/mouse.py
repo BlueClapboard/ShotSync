@@ -187,6 +187,7 @@ class TimelineMouse:
     def _drag_to(self, d: dict, x: float, ctrl: bool, alt: bool = False) -> None:
         m = self.m
         sample = self.audio_units != alt  # (an edge of the audio: on a sample in audio units; Alt, the other one)
+        m.sample_units = sample  # (and its moves and slips)
 
         def move():
             idx = d["idx"]
@@ -514,6 +515,7 @@ class TimelineMouse:
         x, y = e.position().x(), e.position().y()
         if getattr(self, "_edge_timer", None) is not None:
             self._edge_timer.stop()
+        self.m.sample_units = self.audio_units
         if self._scrub:
             self._scrub = False
             self.seek.emit(self.m.pos)  # the exact picture where the mouse let go

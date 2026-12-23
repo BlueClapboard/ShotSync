@@ -31,6 +31,15 @@ def rgba(css: str) -> QColor:
     return QColor(css)
 
 
+def tc_samples(s: float, fps: float) -> str:
+    """Timecode in the audio units: h:mm:ss as tc counts them, then the samples (SR) since that second began."""
+    s = max(0.0, s or 0.0)
+    nom = round(fps)
+    sec = math.floor(s * fps + 1e-6) // nom
+    k = max(0, round((s - sec * nom / fps) * SR))
+    return f"{sec // 3600}:{sec // 60 % 60:02d}:{sec % 60:02d}:{k:05d}"
+
+
 def tc(s: float, fps: float) -> str:
     """Timecode as the ruler counts it: h:mm:ss:ff, frames of the nominal rate."""
     s = max(0.0, s or 0.0)

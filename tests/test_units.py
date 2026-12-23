@@ -124,3 +124,20 @@ def test_the_cuts_of_the_picture_inside_an_audio_clip_are_marked():
     assert [round(t, 3) for t in EditModel.picture_only_cuts(m, 0.0, 30.0)] == [10.02, 20.02]
     assert [round(t, 3) for t in EditModel.picture_only_cuts(m, 10.0 + f, 30.0)] == [20.02]
     assert EditModel.picture_only_cuts(m, 0.0, 10.0) == []
+
+
+def test_the_time_in_the_audio_units_counts_samples():
+    """In the audio units the time is h:mm:ss as the timecode counts them, then the samples since that second
+    began; a time typed that way goes back to the same place."""
+    import pytest
+
+    pytest.importorskip("PySide6")
+    from shotsync.ui.editor import widgets
+    from shotsync.ui.timeline.common import tc, tc_samples
+
+    fps = 24000 / 1001
+    t = 125250 / fps + 1000 / 48000  # (1:26:58 frame 18, plus 1000 samples)
+    assert tc(t, fps) == "1:26:58:18"
+    text = tc_samples(t, fps)
+    assert text.startswith("1:26:58:") and len(text.split(":")[-1]) == 5
+    assert abs(widgets.parse_tc(text, fps, samples=True) - t) < 1 / 48000

@@ -234,6 +234,8 @@ class EditorLayout:
         legend.addStretch(1)
         pl.addLayout(legend)
         self.timeline.audio_units = prefs.settings().value("editor/audio_units", "false") in (True, "true")
+        self.model.sample_units = self.timeline.audio_units
+        self._tc_font()
         self._tool_state()
         return panel
 
@@ -250,16 +252,25 @@ class EditorLayout:
         self.toast.show_text(T("Snap on" if self.timeline.snap else "Snap off"))
         self.timeline.setFocus()
 
+    def _tc_font(self) -> None:
+        """The time in the corner: smaller in the audio units, where it carries five digits of samples."""
+        css = self.tc_box.styleSheet()
+        size = "font-size:12px" if self.timeline.audio_units else "font-size:16px"
+        self.tc_box.setStyleSheet(css.replace("font-size:16px", size).replace("font-size:12px", size))
+
     def _toggle_units(self) -> None:
         self.timeline.audio_units = not self.timeline.audio_units
+        self.model.sample_units = self.timeline.audio_units
         prefs.settings().setValue("editor/audio_units", "true" if self.timeline.audio_units else "false")
+        self._tc_font()
+        self._times()
         self._tool_state()
-        self.toast.show_text(T("Audio units: the audio edges move by samples" if self.timeline.audio_units
-                               else "Video units: the edges move by frames"))  # fmt: skip
+        self.toast.show_text(T("Audio units: the audio moves by samples" if self.timeline.audio_units
+                               else "Video units: everything moves by frames"))  # fmt: skip
         self.timeline.setFocus()
 
     def _tc_typed(self) -> None:
-        t = parse_tc(self.tc_box.text(), self.model.fps)
+        t = parse_tc(self.tc_box.text(), self.model.fps, self.timeline.audio_units)
         if t is not None:
             self.timeline._go(max(0.0, min(self.model.duration, t)))
         self.timeline.setFocus()

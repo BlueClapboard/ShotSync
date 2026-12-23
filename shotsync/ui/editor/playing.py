@@ -9,7 +9,7 @@ from PySide6.QtCore import QTimer
 
 from .. import i18n, prefs, theme
 from ..i18n import T
-from ..timeline import tc
+from ..timeline import SR, tc, tc_samples
 
 
 class EditorPlayback:
@@ -117,11 +117,12 @@ class EditorPlayback:
         self._pace()
 
     def _times(self) -> None:
-        now = tc(self.model.pos, self.model.fps)
+        tcf = tc_samples if self.timeline.audio_units else tc  # (the audio units: samples instead of frames)
+        now = tcf(self.model.pos, self.model.fps)
         if not self.tc_box.hasFocus() and self.tc_box.text() != now:
             self.tc_box.setText(now)
         st = self.src_state
-        src = tc(st[0], self.analysis["source"]["fps"]) if st and st[0] >= 0 else "–"
+        src = tcf(st[0], self.analysis["source"]["fps"]) if st and st[0] >= 0 else "–"
         text = (f"<b style='color:{theme.TEXT}'>{T('SOURCE')}</b>&nbsp;&nbsp;{src}&nbsp;&nbsp;&nbsp;&nbsp;"
                 f"<b style='color:{theme.TEXT}'>{T('REFERENCE')}</b>&nbsp;&nbsp;{now}")  # fmt: skip
         if self.times.text() != text:  # (only when a frame changes, not every 4 ms)
@@ -216,8 +217,9 @@ class EditorPlayback:
     def step(self, k: int) -> None:
         self.stop_rev()
         f = 1 / self.model.fps
+        u = 1 / SR if self.timeline.audio_units else f  # (a sample in the audio units)
         self.pause()
-        self.model.pos = max(0.0, min(self.model.duration - f, self.model.pos + k * f))
+        self.model.pos = max(0.0, min(self.model.duration - f, round((self.model.pos + k * u) / u) * u))
         if self.player:
             self.player.seek(self.model.pos)
         self.timeline.follow()
@@ -225,8 +227,7 @@ class EditorPlayback:
         self._times()
 
     def _frame(self, t: float) -> float:
-        fps = self.model.fps
-        return max(0.0, min(self.model.duration - 1 / fps, int(t * fps + 1e-6) / fps))
+        return self.timeline.frame(t)
 
     def start_rev(self) -> None:
         """J: backwards at normal speed, without sound (the picture every 100 ms)."""

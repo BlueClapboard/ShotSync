@@ -6,7 +6,7 @@ SETTINGS = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="
 SNAP = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3v5a4.5 4.5 0 0 0 9 0V3h-3v5a1.5 1.5 0 0 1-3 0V3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M3.5 5.2h3M9.5 5.2h3" stroke="currentColor" stroke-width="1.4"/></svg>'
 SNAP_TIP = 'Snap to the cuts, the playhead and the markers (S)'
 AUDIO_UNITS = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8h1.5M4.5 5v6M7 2.5v11M9.5 5.5v5M12 4v8M14.5 7v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>'
-AUDIO_UNITS_TIP = 'Audio units: the edges of the audio clips move by samples, not by frames (Alt while dragging: the other one)'
+AUDIO_UNITS_TIP = 'Audio units: the audio clips, their edges and the playhead move by samples, not by frames, and the time counts samples (Alt while dragging: the other unit)'
 SHORTCUTS = [  # (group, [(what, keys)]): the window of the editor's Keyboard shortcuts button (only to read)
     ('Playback', [
         ('Play / pause', 'Space'),
@@ -41,7 +41,7 @@ SHORTCUTS = [  # (group, [(what, keys)]): the window of the editor's Keyboard sh
         ('Ripple trim the start / end to the playhead', 'Q / W'),
         ('Offset of the selection, 1 frame', 'Alt+← / Alt+→'),
         ('Offset of the selection, 1 ms', 'Alt+Shift+← / Alt+Shift+→'),
-        ('Audio edge by samples (by frames in audio units)', 'Alt + drag the edge'),
+        ('Audio by samples (by frames in audio units)', 'Alt + drag'),
         ('Audio gain…', 'G'),
         ('Gain +1 / −1 dB', 'Ctrl++ / Ctrl+−'),
         ('Select all', 'Ctrl+A'),

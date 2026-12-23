@@ -10,7 +10,7 @@ from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPolygon
 from ...audio import fadecurve
 from .. import theme
 from ..i18n import T
-from .common import GAP, HEAD, LABEL, RULER, SR, STRIP, rgba, tc
+from .common import GAP, HEAD, LABEL, RULER, SR, STRIP, rgba, tc, tc_samples
 from .wave import Wave
 
 
@@ -303,7 +303,7 @@ class TimelineDrawing:
         g.fillRect(QRectF(LABEL, 0, W - LABEL - 8, RULER), QColor("#1d1d1d"))
         g.setFont(self.font_label)
         fm = g.fontMetrics()
-        if px_s / fps >= 240:
+        if px_s / fps >= (90 if self.audio_units else 240):  # (in the audio units, as soon as a frame is wide)
             self.draw_ruler_samples(g, W, px_s)
             return
         # the marks on round timecodes (frames of the nominal rate, as tc writes them: 0:02:00:00, not the frame of
@@ -317,7 +317,7 @@ class TimelineDrawing:
             x = round(self.x(t)) + 0.5
             g.setPen(QPen(QColor("#4a4a4a"), 1))
             g.drawLine(QPointF(x, RULER - 6), QPointF(x, RULER))
-            label = tc(t, fps)
+            label = (tc_samples if self.audio_units else tc)(t, fps)
             w = fm.horizontalAdvance(label)
             g.setPen(QColor("#9a9a9a"))
             g.drawText(QPointF(min(max(x - w / 2, LABEL), W - 8 - w), RULER / 2 + 2), label)

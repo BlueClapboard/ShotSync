@@ -340,7 +340,10 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
         self.update()
 
     def frame(self, t: float) -> float:
+        """Where the playhead goes: on a frame, or on a sample in the audio units."""
         fps = self.m.fps
+        if self.audio_units:
+            return max(0.0, min(self.m.duration - 1 / fps, round(t * SR) / SR))
         return max(0.0, min(self.m.duration - 1 / fps, math.floor(t * fps + 1e-6) / fps))
 
 

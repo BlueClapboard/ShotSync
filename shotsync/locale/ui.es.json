@@ -691,14 +691,14 @@
  "Version {0}": "Versión {0}",
  "Check for updates at start": "Buscar actualizaciones al arrancar",
  "Check now": "Buscar ahora",
- "Audio units: the edges of the audio clips move by samples, not by frames (Alt while dragging: the other one)": "Unidades de audio: los bordes de los clips de audio se mueven por muestras, no por fotogramas (Alt al arrastrar: al revés)",
- "Audio units: the audio edges move by samples": "Unidades de audio: los bordes del audio se mueven por muestras",
- "Video units: the edges move by frames": "Unidades de vídeo: los bordes se mueven por fotogramas",
- "Audio edge by samples (by frames in audio units)": "Borde de audio por muestras (por fotogramas en unidades de audio)",
- "Alt + drag the edge": "Alt + arrastrar el borde",
  "Segment / audio clip": "Segmento / clip de audio",
  "inherited from the clips on both sides ({0} ms)": "heredada de los clips de ambos lados ({0} ms)",
  "{0} % validated by the waveform": "{0} % sincronizado por el sonido",
  "Continuous audio: the sound does not jump at the {0} cuts of the picture in this clip.": "Audio continuo: el sonido no salta en los {0} cortes de imagen de este clip.",
- "Continuous audio: the sound does not jump at the cut of the picture in this clip.": "Audio continuo: el sonido no salta en el corte de imagen de este clip."
+ "Continuous audio: the sound does not jump at the cut of the picture in this clip.": "Audio continuo: el sonido no salta en el corte de imagen de este clip.",
+ "Audio units: the audio moves by samples": "Unidades de audio: el audio se mueve por muestras",
+ "Video units: everything moves by frames": "Unidades de vídeo: todo se mueve por fotogramas",
+ "Audio units: the audio clips, their edges and the playhead move by samples, not by frames, and the time counts samples (Alt while dragging: the other unit)": "Unidades de audio: los clips de audio, sus bordes y el cursor se mueven por muestras, no por fotogramas, y el tiempo cuenta muestras (Alt al arrastrar: la otra unidad)",
+ "Audio by samples (by frames in audio units)": "Audio por muestras (por fotogramas en unidades de audio)",
+ "Alt + drag": "Alt + arrastrar"
 }

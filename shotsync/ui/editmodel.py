@@ -91,6 +91,7 @@ class EditModel:
     NEW_FADE_MS = 500  # a fade made by dropping a fade type on a clip (Effects panel)
     drag_leaves_silence = True  # what a drag leaves without source audio is silence (False: the reference audio)
     levels_follow_ranges = True  # the level set for a reference range follows it (False: kept at its time, as before)
+    sample_units = False  # the audio moves by samples (the editor's audio units; Alt in a drag: the other one), not frames
 
     def __init__(self, raw: dict, fps: float, duration: float):
         """``raw``: the "raw" part of the editor's data (data.analysis_model): ratio, frames, segments,
@@ -827,7 +828,7 @@ class EditModel:
     def ref_slip(self, gap: Item, dD: float) -> float:
         """What plays in a reference audio clip moves by dD (s), the clip stays (the tool Y, Alt+arrows).
         Returns its offset now. (In a drag: from the model as it was at its start.)"""
-        D = self.gap_offset(gap) + dD
+        D = self.gap_offset(gap) + self.unit_round(dD)
         self._set_offset(gap.a, gap.b, D)
         self.derive()
         self.sel = Item("gap", track="audio", a=gap.a, b=gap.b)
@@ -840,7 +841,7 @@ class EditModel:
         M = self.model
         a, b = gap.a, gap.b
         dt = max(-a, min(self.duration - b, dt))
-        dt = jround(dt * SAMPLE_RATE) / SAMPLE_RATE
+        dt = self.unit_round(dt)
         a2, b2 = a + dt, b + dt
         D = self.gap_offset(gap)
         gains = [e for e in M["gap_gains"] if a <= float(e["t"]) < b]
@@ -1201,7 +1202,7 @@ class EditModel:
             return max(-s0, min(self.duration - s1, v))
 
         dt = clamp(dt)
-        dt = jround(dt * self.fps) / self.fps if "picture" in rows else jround(dt * SAMPLE_RATE) / SAMPLE_RATE
+        dt = jround(dt * self.fps) / self.fps if "picture" in rows else self.unit_round(dt)
         dt = clamp(dt)
         moved = []
         for r in rows:
@@ -1248,7 +1249,7 @@ class EditModel:
             s["offset_frames"] += k * r
             self.sel = Item("segment", s)
             return k * r / self.fps
-        dt = jround(dt * SAMPLE_RATE) / SAMPLE_RATE
+        dt = self.unit_round(dt)
         for f in self.groups[i]["frags"]:
             f["A"] += dt
         self.sel = Item("clip", self.groups[i]["frags"][0])
@@ -1405,6 +1406,10 @@ class EditModel:
         segs = sorted(self.d["segments"], key=lambda s: s[0])
         f = 1 / self.fps
         return [(s0[1] + s1[0]) / 2 for s0, s1 in zip(segs, segs[1:]) if a + f / 2 < (s0[1] + s1[0]) / 2 < b - f / 2]
+
+    def unit_round(self, dt: float) -> float:
+        """A move of the audio rounded to its unit: a sample in the audio units (sample_units), a frame otherwise."""
+        return jround(dt * SAMPLE_RATE) / SAMPLE_RATE if self.sample_units else jround(dt * self.fps) / self.fps
 
     def snap_time(self, t: float, obj=None, snap: bool = False, px_per_s: float = 1.0, near_px: float = 8.0,
                   sample: bool = False) -> float:  # fmt: skip
