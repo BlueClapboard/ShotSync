@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 
 from ...audio import fadecurve
 from .. import theme
@@ -38,6 +38,7 @@ class TimelineDrawing:
         self.draw_picture(g, rows["picture"])
         self.draw_source_audio(g, rows["source"])
         self.draw_reference_audio(g, rows["reference"])
+        self.draw_locked(g, rows)
         xe = self.x(self.m.duration)  # past the end of the film
         if xe < W - 8:
             y0 = rows["sync"]["y"]
@@ -53,6 +54,16 @@ class TimelineDrawing:
         self.draw_in_out(g)
         self.draw_lines(g, rows)
         self.draw_drag_label(g)
+
+    def draw_locked(self, g, rows: dict) -> None:
+        """Diagonal lines over the whole of a track locked by the user (clips and gaps), as Premiere marks it; not
+        over the reference tracks, which are always locked."""
+        brush = QBrush(rgba("rgba(255,255,255,.22)"), Qt.BDiagPattern)
+        brush.setTransform(QTransform().scale(1.6, 1.6))
+        for k in ("picture", "source"):
+            if self.locked(k) and not HEAD[k].get("fixed"):
+                r = rows[k]
+                g.fillRect(QRectF(LABEL, r["y"], self.track_width(), r["h"]), brush)
 
     def draw_selection(self, g, rows: dict) -> None:
         m = self.m
