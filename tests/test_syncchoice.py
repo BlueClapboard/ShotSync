@@ -83,6 +83,25 @@ def test_nothing_to_measure_takes_the_offset_of_its_own_segment():
     assert abs(out[1].A - out[2].A) < 1e-9 and out[1].inherited == "next"
 
 
+def test_a_frame_lost_only_in_the_picture_does_not_move_unmeasured_audio():
+    """A clip with nothing to measure between two waveform clips with the same audio offset (none of a frame
+    apart) takes that offset, whatever its picture does (a frame lost or repeated only in the picture); when the
+    measured audio does move between them, it follows its picture as before."""
+    def run(A_after):
+        segs_v = [Seg(0, 249, 10.0, None), Seg(251, 499, 10.0 + 1 / FPS, None), Seg(501, 749, 10.0, None)]
+        clips = [
+            AudioSegment(0.0, 10.0, 10.0, measured="waveform", visual=True),
+            AudioSegment(10.0, 20.0, 10.0, measured="image", method=INHERITED_METHOD, visual=True),
+            AudioSegment(20.0, 30.0, A_after, measured="waveform", visual=True),
+        ]
+        return picture_offsets(clips, segs_v, FPS)[1]
+
+    g = run(10.0006)  # (the measured audio the same on both sides: the picture lost a frame, the audio did not)
+    assert abs(g.A - 10.0) < 1e-9 and g.inherited == "both"
+    g = run(10.0 + 1 / FPS)  # (the measured audio moved a frame too: it follows its picture)
+    assert abs(g.A - (10.0 + 1 / FPS)) < 1e-9 and g.inherited == "previous"
+
+
 def test_the_audio_of_a_segment_follows_a_short_sound_past_its_edge():
     """Past the edge of a segment, the two waveforms compared directly in short pieces: the edge moves while they
     still match at its offset (a sound that goes on less than a window), stops at the first piece that does not,

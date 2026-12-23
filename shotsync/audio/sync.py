@@ -93,7 +93,10 @@ def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0
     offset plus the audio-picture difference of the nearest clip validated by the waveform of its own picture
     segment (one audio offset per segment: no cut inside the segment); with none, of
     the previous clip validated by the waveform (or of the next one, if there is none before it): the source audio
-    keeps the delay it has in that part of the film. A range
+    keeps the delay it has in that part of the film. Before that: when the nearest clips validated by the waveform
+    before it and after it have the same audio offset (whole frames apart: none), the source audio has not moved
+    between them, and the clip takes that offset itself (the nearer one's), whatever its picture does (a frame lost
+    or repeated only in the picture does not move the audio). A range
     between two segments with the same offset (unverified, or confirmed by the picture) then takes again the
     offset of the clip it continues, the one before it with the same picture offset: the source audio goes
     on (it took that offset when it was made, before this)."""
@@ -112,8 +115,19 @@ def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0
         g._picture_segment = k
     ok = sorted(((g.start + g.end) / 2, g.A - g.A_picture, g._picture_segment) for g in segs
                 if g.measured == "waveform" and g.A_picture is not None)  # fmt: skip
+    sure = sorted(((g.start + g.end) / 2, g.A) for g in segs if g.measured == "waveform")
     for g in segs:
-        if g.method == INHERITED_METHOD and g.A_picture is not None and ok:
+        if g.method == INHERITED_METHOD and sure:
+            c = (g.start + g.end) / 2
+            before = [(cv, Av) for cv, Av in sure if cv < c]
+            after = [(cv, Av) for cv, Av in sure if cv >= c]
+            if before and after and round((after[0][1] - before[-1][1]) * fps) == 0:
+                (cb, Ab), (ca, Aa) = before[-1], after[0]
+                g.A = Ab if c - cb <= ca - c else Aa
+                g.inherited = "both"
+                g._audio_kept = True
+    for g in segs:
+        if g.method == INHERITED_METHOD and g.A_picture is not None and ok and not getattr(g, "_audio_kept", False):
             c = (g.start + g.end) / 2
             own = [(abs(cv - c), cv, dv) for cv, dv, kv in ok if kv == g._picture_segment]
             if own:

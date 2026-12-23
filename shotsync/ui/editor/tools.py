@@ -216,8 +216,9 @@ class EditorTools:
             text = T("sync: waveform")
             if x.get("inherited"):
                 ms = self._num((x["A_wave"] - x["A_picture"]) * 1000, "+.1f")
-                text += " · " + T("inherited from the previous clip ({0} ms)" if x["inherited"] == "previous" else
-                                  "inherited from the next clip ({0} ms)", ms)  # fmt: skip
+                which = {"previous": "inherited from the previous clip ({0} ms)", "next": "inherited from the next clip ({0} ms)",
+                         "both": "inherited from the clips on both sides ({0} ms)"}  # fmt: skip
+                text += " · " + T(which.get(x["inherited"], which["previous"]), ms)
             return text
         speed, audio_speed = float(self.analysis.get("speed") or 1.0), float(self.analysis.get("audio_speed") or 1.0)
         return T("sync: original") + (f" ({T('approximate: the audio speed was corrected for drift')})"
