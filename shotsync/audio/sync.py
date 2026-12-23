@@ -895,7 +895,7 @@ def audio_engine(
     if n_z:
         log.info(
             _t(
-                "  {0} unverified ranges (same offset on both sides) with UNVERIFIED source audio ({1:.1f} s): see the report"
+                "  {0} unchecked ranges (same offset on both sides) with UNCHECKED source audio ({1:.1f} s): see the report"
             ).format(n_z, sum(g.end - g.start for g in segs if g.measured == "unverified"))
         )
     gain = float(np.median(gains)) if gains else 1.0

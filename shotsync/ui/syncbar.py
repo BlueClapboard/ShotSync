@@ -382,8 +382,8 @@ class SyncPanel(QFrame):
             it = self.legend.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        sync = [("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("referenceaudio", "Reference audio"),
-                ("unverified", "Unconfirmed source audio"), ("diff", "Edit difference")]  # fmt: skip
+        sync = [("ok", "Synced (by the picture or the sound)"), ("srcaudio", "Source audio unchecked"), ("referenceaudio", "Reference audio"),
+                ("unverified", "Unchecked (neither picture nor sound)"), ("diff", "Edit difference")]  # fmt: skip
         items = {"sync": sync, "overlay": sync + [("box", "Segment / audio clip")], "segments": [("seg", "Segment (number)"), ("gap", "No segment")]}
         for sw, text in items[key]:
             self.legend.addWidget(legend_item(sw, T(text)))
@@ -422,7 +422,7 @@ class ReviewRow(QFrame):
         what.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         lay.addWidget(what, 1)
         validated = x.get("validated")
-        chip = QLabel(T("Validated") if validated else x["type"])
+        chip = QLabel(T("Checked") if validated else x["type"])
         chip.setFixedWidth(150)
         chip.setWordWrap(True)
         chip.setStyleSheet(f"color:{CHIP['ok' if validated else x['cls']] if (validated or x['cls'] in CHIP) else theme.TEXT}; font-size:12px; font-weight:600;")
@@ -485,7 +485,7 @@ class ReviewPanel(QFrame):
         lst = sorted(items + [{**x, "validated": True} for x in hidden], key=lambda x: x["a"]) if self.show_all else items
         text = T("{0} points", len(items)) if items else ""
         if hidden:
-            link = T("{0} validated ones shown · Hide" if self.show_all else "{0} validated ones hidden · Show", len(hidden))
+            link = T("{0} checked ones shown · Hide" if self.show_all else "{0} checked ones hidden · Show", len(hidden))
             text += f' · <a href="#" style="color:{theme.MUTED}; text-decoration:underline;">{link}</a>'
         self.count.setText(text)
         inner = QWidget()

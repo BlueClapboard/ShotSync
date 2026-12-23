@@ -353,7 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="no_unverified",
         action="store_true",
         help=_t(
-            "do not put the source audio in the unverified ranges (ranges with the same offset on both sides that neither the picture nor the audio confirm): the reference audio plays there"
+            "do not put the source audio in the unchecked ranges (ranges with the same offset on both sides that neither the picture nor the audio check): the reference audio plays there"
         ),
     )
     p.add_argument(

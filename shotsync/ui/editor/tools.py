@@ -284,12 +284,12 @@ class EditorTools:
         elif s.kind == "clip":
             i = m.group_index(s.obj)
             a, b, kind, A = m.d["audio"][i]
-            how = {"waveform": "validated by the waveform", "image": "picture only", "unverified": "unverified"}.get(kind, kind)
+            how = {"waveform": "synced by the sound", "image": "synced by the picture", "unverified": "unchecked"}.get(kind, kind)
             G = m.groups[i]
             not_validated = sum(x["end"] - x["start"] for x in G["frags"] if x.get("measured") != "waveform") if len(G["frags"]) > 1 else 0
             total = sum(x["end"] - x["start"] for x in G["frags"])
             if not_validated and total > not_validated + 1e-6:  # (validated in part: how much of it)
-                how_text = T("{0} % validated by the waveform", min(99, max(1, round(100 * (1 - not_validated / total)))))
+                how_text = T("{0} % synced by the sound", min(99, max(1, round(100 * (1 - not_validated / total)))))
             else:
                 how_text = T(how)
             sure = [x for x in G["frags"] if x.get("measured") == "waveform" and x.get("confidence")]

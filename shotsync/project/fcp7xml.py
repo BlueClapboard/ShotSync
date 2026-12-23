@@ -723,7 +723,7 @@ def export_project(
             marks.append(
                 (
                     F(g.start),
-                    _t("Source audio validated by the picture only"),
+                    _t("Source audio synced by the picture only"),
                     _t("{0:.1f} s with no measurable common audio: offset of the synced segment").format(
                         g.end - g.start
                     ),
@@ -733,9 +733,9 @@ def export_project(
             marks.append(
                 (
                     F(g.start),
-                    _t("Unverified range"),
+                    _t("Unchecked range"),
                     _t(
-                        "{0:.1f} s: the picture does not look alike enough and the audio does not confirm it; the source audio is used because the offset is the same on both sides"
+                        "{0:.1f} s: the picture does not look alike enough and the audio does not check it; the source audio is used because the offset is the same on both sides"
                     ).format(g.end - g.start),
                 )
             )
@@ -744,7 +744,7 @@ def export_project(
                 (
                     F(g.start),
                     _t("Source audio by continuity"),
-                    _t("{0:.1f} s between two validations with the same offset").format(g.end - g.start),
+                    _t("{0:.1f} s between two checks with the same offset").format(g.end - g.start),
                 )
             )
         elif not g.visual:
@@ -752,7 +752,7 @@ def export_project(
                 (
                     F(g.start),
                     _t("Audio only"),
-                    _t("{0:.1f} s with no picture match; validated by waveform (reliability {1:.1f})").format(
+                    _t("{0:.1f} s with no picture match; synced by the sound (reliability {1:.1f})").format(
                         g.end - g.start, g.confidence
                     ),
                 )

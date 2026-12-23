@@ -462,7 +462,7 @@ def run() -> None:
             )
         with _step(_t("looking for the differences")):
             diffs = differences(segments, source, reference, ratio)
-        with _step(_t("confirming the ranges between segments")):
+        with _step(_t("checking the ranges between segments")):
             confirm_gaps(segments, source, reference, ratio)
         events.emit(
             "video",
@@ -485,7 +485,7 @@ def run() -> None:
         segs = segments_from_video(segments, reference, not args.no_unverified)
         if analyse_audio:
             try:
-                log.info(_t("\nSTEP 3 - AUDIO: validating by waveform against the reference audio"))
+                log.info(_t("\nSTEP 3 - AUDIO: checking by waveform against the reference audio"))
                 segs, reference_gain, x_src8, audio_speed = audio_engine(segments, reference, args, speed_factor)
             except (subprocess.CalledProcessError, RuntimeError) as e:
                 log.info(
@@ -503,7 +503,7 @@ def run() -> None:
                 diffs = differences(segments, source, reference, ratio)
                 log.info(
                     _t(
-                        "\n  {0} synced segments -> {1} after merging those with the same offset on both sides of an unverified range"
+                        "\n  {0} synced segments -> {1} after merging those with the same offset on both sides of an unchecked range"
                     ).format(before, len(segments))
                 )
         if analyse_audio and state.run.edit_gaps:
@@ -724,14 +724,14 @@ def run() -> None:
                     _t("REL."),
                     _t("WAVEFORM"),
                     _t("PICTURE ONLY"),
-                    _t("UNVERIFIED"),
+                    _t("UNCHECKED"),
                 ],
                 rows,
                 right_align=(0, 2, 3, 4, 5, 6),
             )
         )
         if unverified:
-            log.info(_t(" * Unverified ranges (listening check recommended):"))
+            log.info(_t(" * Unchecked ranges (worth listening to):"))
             for z in unverified:
                 log.info(f"   {z}")
         splices = [e_ for e_ in state.run.splices if abs(e_["D"]) >= 0.001]
@@ -1059,7 +1059,7 @@ def confirm_gaps(segments: list, source, reference, ratio: float) -> None:
     state.run.confirmed_gaps = {}
     pairs = list(zip(segments, segments[1:]))
     for k, (left, right) in enumerate(pairs):
-        events.progress(_t("confirming the ranges between segments"), k / max(len(pairs), 1))
+        events.progress(_t("checking the ranges between segments"), k / max(len(pairs), 1))
         if abs(left.offset_frames - right.offset_frames) >= 0.5:  # not the same offset
             continue
         n0, n1 = left.n(left.a1, ratio) + 1, right.n(right.a0, ratio)
@@ -1074,7 +1074,7 @@ def confirm_gaps(segments: list, source, reference, ratio: float) -> None:
         values = list(state.run.confirmed_gaps.values())
         log.info(
             _t(
-                "  {0} ranges between segments with the same offset confirmed by the picture ({1} black in both versions, {2} matching picture)"
+                "  {0} ranges between segments with the same offset checked by the picture ({1} black in both versions, {2} matching picture)"
             ).format(len(values), values.count("black"), values.count("picture"))
         )
 

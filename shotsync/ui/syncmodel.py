@@ -16,9 +16,9 @@ PHASES = {"read": "Reading the videos…", "video": "Matching the shots…",
           "refine": "Refining the cuts and finding the differences…", "audio": "Measuring the audio…",
           "output": "Writing the outputs…"}  # fmt: skip
 # the source audio is validated by the waveform or by the picture (synced picture: its audio is taken as valid)
-MEASURED = {"waveform": ("ok", "Source audio, validated by the waveform"), "image": ("ok", "Source audio, validated by the picture"),
-            "unverified": ("srcaudio", "Source audio, not validated")}  # fmt: skip
-AUDIO_LABEL = {"ok": "Source audio, validated", "srcaudio": "Source audio, not validated", "referenceaudio": "Reference audio"}
+MEASURED = {"waveform": ("ok", "Source audio, synced by the sound"), "image": ("ok", "Source audio, synced by the picture"),
+            "unverified": ("srcaudio", "Source audio, unchecked")}  # fmt: skip
+AUDIO_LABEL = {"ok": "Source audio, synced", "srcaudio": "Source audio, unchecked", "referenceaudio": "Reference audio"}
 
 
 def jround(x: float) -> int:
@@ -137,7 +137,7 @@ class SyncModel:
             pic.append(("diff", a, e, f"{t(a)} – {t(e)} · {T(DIFF_KINDS.get(kind, kind))}"))
         for x in self.audio:
             if x[2] == "unverified":
-                pic.append(("unverified", x[0], x[1], f"{t(x[0])} – {t(x[1])} · {T('Unconfirmed source audio')}"))
+                pic.append(("unverified", x[0], x[1], f"{t(x[0])} – {t(x[1])} · {T('Unchecked (neither picture nor sound)')}"))
         if self.audio_final or self.audio:
             pos, parts = 0.0, []
             for a, b, m, A in sorted(self.audio, key=lambda x: x[0]):
@@ -293,7 +293,7 @@ class SyncModel:
                 merged.append({"a": a, "b": b, "m": m})
         for x in merged:
             if x["m"] == "unverified":
-                items.append({"a": x["a"], "b": x["b"], "cls": "unverified", "type": T("Unconfirmed source audio"),
+                items.append({"a": x["a"], "b": x["b"], "cls": "unverified", "type": T("Unchecked (neither picture nor sound)"),
                               "what": T("Neither the picture nor the audio can check this stretch; the source audio is placed with the same offset as before and after it ({0}). Listen to it", dur(x["b"] - x["a"]))})  # fmt: skip
             else:
                 hidden.append({"a": x["a"], "b": x["b"], "cls": x["m"], "type": T("Synced by picture only"),

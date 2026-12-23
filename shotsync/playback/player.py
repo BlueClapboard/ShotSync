@@ -74,11 +74,11 @@ TEXTS_ES = {
     "Extra in the source": "Sobra en la fuente",
     "Repeated frames in the source": "Fotogramas repetidos en la fuente",
     "Replaced": "Sustituido",
-    "Unconfirmed source audio": "Sin comprobar (ni imagen ni sonido)",
-    "Source audio, validated by the waveform": "Audio de la fuente, sincronizado por el sonido",
-    "Source audio, not validated by the waveform": "Audio de la fuente, sincronizado por la imagen",
-    "Source audio, validated": "Audio de la fuente, sincronizado",
-    "Source audio, not validated": "Audio de la fuente, sin comprobar",
+    "Unchecked (neither picture nor sound)": "Sin comprobar (ni imagen ni sonido)",
+    "Source audio, synced by the sound": "Audio de la fuente, sincronizado por el sonido",
+    "Source audio, synced by the picture": "Audio de la fuente, sincronizado por la imagen",
+    "Source audio, synced": "Audio de la fuente, sincronizado",
+    "Source audio, unchecked": "Audio de la fuente, sin comprobar",
     "Reference audio": "Audio de la referencia",
     "Back 10 s (←)": "Atrás 10 s (←)",
     "Previous frame (,)": "Fotograma anterior (,)",
@@ -118,9 +118,9 @@ def sync_lanes(d: dict, T) -> tuple:
     for a, b, k in diffs:
         b = max(b, a + 0.04)
         pic.append((a, b, "diff", f"{tc(a)} – {tc(b)} · {T(DIFF_KINDS.get(k, k))}"))
-    pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Unconfirmed source audio')}") for a, b, m, _ in audio if m == "unverified"]
+    pic += [(a, b, "unverified", f"{tc(a)} – {tc(b)} · {T('Unchecked (neither picture nor sound)')}") for a, b, m, _ in audio if m == "unverified"]
 
-    label = {"ok": "Source audio, validated", "srcaudio": "Source audio, not validated",
+    label = {"ok": "Source audio, synced", "srcaudio": "Source audio, unchecked",
              "referenceaudio": "Reference audio"}  # fmt: skip
     aud, pos = [], 0.0
     for a, b, m, A in audio:

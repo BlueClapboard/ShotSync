@@ -228,8 +228,8 @@ class EditorLayout:
         legend = QHBoxLayout()
         legend.setContentsMargins(204 - 10, 8, 0, 6)
         legend.setSpacing(14)
-        for key, text in (("ok", "Synced / validated by the waveform"), ("srcaudio", "Source audio not validated"), ("referenceaudio", "Reference audio"),
-                          ("unverified", "Unconfirmed source audio"), ("diff", "Edit difference"), ("edited", "Edited")):  # fmt: skip
+        for key, text in (("ok", "Synced (by the picture or the sound)"), ("srcaudio", "Source audio unchecked"), ("referenceaudio", "Reference audio"),
+                          ("unverified", "Unchecked (neither picture nor sound)"), ("diff", "Edit difference"), ("edited", "Edited")):  # fmt: skip
             legend.addWidget(swatch(key, T(text)))
         legend.addStretch(1)
         pl.addLayout(legend)
