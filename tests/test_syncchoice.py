@@ -124,3 +124,18 @@ def test_the_audio_of_a_segment_follows_a_short_sound_past_its_edge():
     assert _direct_tail(x_src, x_ref, sr, A, t, t + 0.3, True, 0.2, margin) == t + EDGE_STEP  # (up to its limit)
     start = _direct_tail(x_src, x_ref, sr, A, 10.0, 0.0, False, 0.2, margin)  # (towards the start, all of it)
     assert abs(start - A) < EDGE_STEP + 1e-9
+
+
+def test_an_extension_keeps_the_offset_of_its_segment():
+    """The audio of a segment extended outside its picture is the same clip: it takes the segment's offset (not
+    the one of a neighbour that happens to be closer to its first estimate), so it is measured with it."""
+    from shotsync.audio.sync import EXTENDED_METHODS, one_offset_per_segment
+
+    segs_v = [Seg(0, 249, 10.0, None), Seg(260, 499, 10.0, None)]
+    clips = [
+        AudioSegment(0.0, 250 / FPS, 9.92, measured="waveform", visual=True),  # (its offset: 80 ms from the first estimate)
+        AudioSegment(250 / FPS, 255 / FPS, 10.0, measured="waveform", method=EXTENDED_METHODS[1]),
+        AudioSegment(260 / FPS, 500 / FPS, 10.01, measured="waveform", visual=True),
+    ]
+    out = sorted(one_offset_per_segment(clips, segs_v, FPS), key=lambda g: g.start)
+    assert abs(out[1].A - out[0].A) < 1e-12 and abs(out[1].A - out[2].A) > 1e-3

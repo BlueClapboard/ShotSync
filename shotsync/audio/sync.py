@@ -20,12 +20,18 @@ from .extraction import audio_info, extract_audio, extract_measure_and_loudness,
 from .measure import _measure_one, envelope, measure_windows
 
 
+EXTENDED_METHODS = ("segment audio extended before its picture (the waveform still matches)",
+                    "segment audio extended after its picture (the waveform still matches)")  # fmt: skip
+
+
 def one_offset_per_segment(segs: list, segments: list, fps: float):
     """Each synced segment carries a single source audio clip: one offset for the whole segment. It is the
     median, weighted by duration and reliability, of the waveform-validated offsets inside the segment
-    (if there are none, of all those that fall inside). The audio that continues outside the segment
-    (audio only) keeps its own. The labels of each part (validated, unverified range...) are kept for the
-    report; the project gets a single clip per segment."""
+    (if there are none, of all those that fall inside). Its extensions (its audio going on outside its picture,
+    found by the waveform at its offset: EXTENDED_METHODS) take it too: they are the same clip, and so they are
+    measured with it afterwards (refine_offsets). Other audio outside the segment (audio only) keeps its own.
+    The labels of each part (validated, unverified range...) are kept for the report; the project gets a single
+    clip per segment."""
     if not segs:
         return segs
     for t in segments:
@@ -57,6 +63,10 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
         A = float(As[order][np.searchsorted(accum, accum[-1] / 2)])
         for g in inside:
             g.A = A
+        for g in segs:  # (its extensions: the same clip, going on before or after its picture)
+            if (g.method == EXTENDED_METHODS[0] and abs(g.end - v0) < 1e-6) or (g.method == EXTENDED_METHODS[1] and abs(g.start - v1) < 1e-6):
+                g.A = A
+                g._extends = True
         t._A_audio = A
     # Between two segments, the audio that is almost at the offset of a neighbouring segment (up to 2 frames
     # and a half: a dropped or repeated frame or two, an unverified range) takes that segment's offset: this way it forms a single
@@ -66,7 +76,7 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
     lims = [((t.n(t.a0) / fps, (t.n(t.a1) + 1) / fps), getattr(t, "_A_audio", None)) for t in segments]
     for g in segs:
         c = (g.start + g.end) / 2
-        if any(v0 - 1e-6 <= c <= v1 + 1e-6 for (v0, v1), _ in lims):
+        if getattr(g, "_extends", False) or any(v0 - 1e-6 <= c <= v1 + 1e-6 for (v0, v1), _ in lims):
             continue
         left = [x for x in lims if x[0][1] <= g.start + 1e-6 and x[1] is not None]
         right = [x for x in lims if x[0][0] >= g.end - 1e-6 and x[1] is not None]
