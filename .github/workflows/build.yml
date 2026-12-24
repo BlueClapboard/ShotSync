@@ -35,11 +35,11 @@ jobs:
             os: windows-latest
             triple: x86_64-pc-windows-msvc
           - name: macOS-AppleSilicon
-            os: macos-15
+            os: macos-26
             triple: aarch64-apple-darwin
             mac_arch: arm64
           - name: macOS-Intel
-            os: macos-15-intel
+            os: macos-26-intel
             triple: x86_64-apple-darwin
             mac_arch: amd64
           - name: Linux
