@@ -5,7 +5,9 @@ What goes:
 - Qt: the modules the program does not use (web browser, PDF, QML/Quick, 3D, charts, Bluetooth, sensors...),
   their plugins, the Qt tools (Designer, Linguist, Assistant...), the QML imports, the headers and the
   translations of Qt (the program has its own; the file dialogs are the system's).
-  The program uses Qt Core, Gui, Widgets, Multimedia (all its plugins stay), Network and Svg.
+  The program uses Qt Core, Gui, Widgets, Multimedia (all its plugins stay), Network and Svg. On Windows also
+  Qt's OpenSSL backend: Qt has none of its own and would load an OpenSSL installed by another program (the
+  connection uses the encryption of Windows, Schannel).
 - MKVToolNix: everything but mkvmerge, the libraries it loads and the licences.
 - Python: its own tests, tkinter/Tcl/Tk, IDLE, turtle, ensurepip, the headers; the tests of numpy and scipy;
   OpenCV's video reader (opencv_videoio_ffmpeg: the program reads no video with OpenCV). pip stays (it installs
@@ -86,7 +88,7 @@ def trim_qt() -> None:
                 remove(p)
                 ds.remove(d)
         for f in fs:
-            if unused_qt(f) or QT_TOOLS.match(f):
+            if unused_qt(f) or QT_TOOLS.match(f) or (WIN and f.lower() == "qopensslbackend.dll"):
                 remove(os.path.join(a, f))
 
 

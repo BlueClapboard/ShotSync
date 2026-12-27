@@ -5,18 +5,50 @@ import os as _os
 __version__ = "2.0.0b2"
 
 
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))  # (the folder of the program)
+TOOLS = ("ffmpeg", "ffprobe", "mkvmerge")
+
+
+def _norm(p: str) -> str:
+    return _os.path.normcase(_os.path.realpath(p or "."))
+
+
+def own_python() -> bool:
+    """This is the portable version (the zip or the installer): it runs on its own Python, the folder 'python'
+    next to the program, and uses only what it carries."""
+    import sys
+
+    return _norm(sys.base_prefix) == _norm(_os.path.join(_ROOT, "python"))
+
+
+def tool_folders() -> list:
+    """The folders of the tools the portable version carries: ffmpeg and ffprobe in 'tools', MKVToolNix
+    (mkvmerge) in 'tools/mkvtoolnix' on Windows."""
+    tools = _os.path.join(_ROOT, "tools")
+    return [f for f in (tools, _os.path.join(tools, "mkvtoolnix")) if _os.path.isdir(f)]
+
+
+def missing_tools() -> list:
+    """The tools the portable version does not find in its own folder (it never takes those of the system:
+    another version could behave differently). Empty when it has them all, and with another Python."""
+    import shutil
+
+    if not own_python():
+        return []
+    where = _os.pathsep.join(tool_folders())
+    return [t for t in TOOLS if not (where and shutil.which(t, path=where))]
+
+
 def _use_bundled_ffmpeg() -> None:
-    """The portable version carries its tools in a folder 'tools' next to the program: ffmpeg and ffprobe,
-    and MKVToolNix (mkvmerge, in 'tools/mkvtoolnix' on Windows). They are used before the ones
-    installed in the system; without that folder, the ones in the PATH are used, as always."""
-    root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-    tools = _os.path.join(root, "tools")
-    folders = [f for f in (tools, _os.path.join(tools, "mkvtoolnix")) if _os.path.isdir(f)]
+    """The tools the portable version carries go first in the PATH, before any of the system (also when the
+    PATH had them further on); without that folder, the ones in the PATH are used, as always."""
+    folders = tool_folders()
+    if not folders:
+        return
     path = _os.environ.get("PATH", "")
-    parts = path.split(_os.pathsep) if path else []
-    new = [f for f in folders if f not in parts]
-    if new:
-        _os.environ["PATH"] = _os.pathsep.join(new + parts)
+    mine = {_norm(f) for f in folders}
+    parts = [x for x in (path.split(_os.pathsep) if path else []) if _norm(x) not in mine]
+    _os.environ["PATH"] = _os.pathsep.join(folders + parts)
 
 
 def _use_only_bundled_python() -> None:
@@ -25,22 +57,20 @@ def _use_only_bundled_python() -> None:
     version (pip install --user: in %APPDATA%\\Python on Windows, ~/.local on Linux, ~/Library/Python on Mac)
     and the folders of PYTHONPATH: another numpy there (1.x, with the scipy made for 2.x) breaks the analysis.
     They are taken out of the search here (before anything imports them) and for the programs it starts (the
-    analysis, the editor). With another Python (the one installed in the system), nothing changes."""
+    analysis, the editor). On Windows its Python is also isolated from the start (a ._pth file next to it, see
+    the build): nothing of that is read at all. With another Python (the one installed in the system), nothing
+    changes."""
     import site
     import sys
 
-    def norm(p: str) -> str:
-        return _os.path.normcase(_os.path.realpath(p or "."))
-
-    root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-    if norm(sys.base_prefix) != norm(_os.path.join(root, "python")):
+    if not own_python():
         return
-    user = norm(site.getuserbase())
-    outside = {norm(p) for p in _os.environ.get("PYTHONPATH", "").split(_os.pathsep) if p}
+    user = _norm(site.getuserbase())
+    outside = {_norm(p) for p in _os.environ.get("PYTHONPATH", "").split(_os.pathsep) if p}
 
     def foreign(p: str) -> bool:
-        n = norm(p)
-        if n == norm(root):  # (the program itself: python -m shotsync from its folder)
+        n = _norm(p)
+        if n == _norm(_ROOT):  # (the program itself: python -m shotsync from its folder)
             return False
         return n in outside or n == user or n.startswith(user + _os.sep)
 

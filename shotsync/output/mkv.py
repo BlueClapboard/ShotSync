@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -16,9 +17,15 @@ from ..video.reader import Video
 
 def find_mkvmerge():
     """mkvmerge: the one carried by the program (its 'tools' folder is put first in the PATH, see
-    shotsync/__init__.py), the one in the PATH or the one in the usual install location."""
+    shotsync/__init__.py), the one in the PATH or the one in the usual install location. The portable version
+    takes only its own (never one of the system: another version could behave differently)."""
     import shutil
 
+    from .. import own_python, tool_folders
+
+    if own_python():
+        where = os.pathsep.join(tool_folders())
+        return (shutil.which("mkvmerge", path=where) if where else None) or None
     candidates = [
         shutil.which("mkvmerge"),
         r"C:\Program Files\MKVToolNix\mkvmerge.exe",

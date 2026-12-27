@@ -1108,7 +1108,14 @@ def confirm_gaps(segments: list, source, reference, ratio: float) -> None:
 
 def main() -> int:
     """Command-line entry point. Returns the exit code."""
+    from . import missing_tools
+
     setup_logging()
+    lost = missing_tools()  # (the portable version: only its own tools, never those of the system)
+    if lost:
+        log.error(_t("ShotSync's own tools are missing in its folder 'tools': {0}. Install ShotSync again.")
+                  .format(", ".join(lost)))
+        return 1
     try:
         run()
         phase(None)

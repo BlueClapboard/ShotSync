@@ -151,6 +151,14 @@ jobs:
             Linux)   cp ShotSync.sh "$APP/" && chmod +x "$APP/ShotSync.sh" ;;
           esac
           find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # its own Python uses only its own folders, in every process it starts: a ._pth file next to it
+            # (isolated mode: no packages of the user, no PYTHON... variables; its folders and the program's)
+            v=$("$PY" -c "import sys; print('%d%d' % sys.version_info[:2])")
+            printf '%s\n' "python$v.zip" "." "DLLs" "Lib" "Lib\\site-packages" ".." "import site" > "$APP/python/python$v._pth"
+            cat "$APP/python/python$v._pth"
+            "$PY" -c "import sys; assert sys.flags.isolated, 'the ._pth file is not read'; print(sys.path)"
+          fi
           # the program must find its own tools
           cd "$APP" && "$PY" -c "import shotsync, shutil; [print(p, shutil.which(p)) for p in ('ffmpeg', 'ffprobe', 'mkvmerge')]; assert all(shutil.which(p) for p in ('ffmpeg', 'ffprobe', 'mkvmerge'))"
 
@@ -168,7 +176,8 @@ jobs:
           export QT_QPA_PLATFORM=offscreen
           "$PY" -m pip install --no-cache-dir --disable-pip-version-check --target "$RUNNER_TEMP/testlibs" pytest
           export PATH="$APP/tools:$APP/tools/mkvtoolnix:$PATH"
-          PYTHONPATH="$RUNNER_TEMP/testlibs" "$PY" -m pytest -q tests
+          # (pytest added by hand: the Python of Windows is isolated and does not read PYTHONPATH)
+          "$PY" -c "import sys; sys.path.insert(0, sys.argv[1]); import pytest; raise SystemExit(pytest.main(['-q', 'tests']))" "$RUNNER_TEMP/testlibs"
 
       - name: Zip
         run: |

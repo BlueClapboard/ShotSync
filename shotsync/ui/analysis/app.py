@@ -80,6 +80,14 @@ def main(argv=None) -> int:
     from ... import applog
 
     applog.start()
+    from ... import missing_tools
+
+    lost = missing_tools()  # (the portable version: only its own tools, never those of the system)
+    if lost:
+        applog.error("ShotSync's own tools are missing in its folder 'tools': %s", ", ".join(lost))
+        print(f"ShotSync's own tools are missing in its folder 'tools': {', '.join(lost)}. "
+              "Install ShotSync again.", file=sys.stderr)
+        return 1
     for program in ("ffmpeg", "ffprobe"):
         if not shutil.which(program):
             applog.error("%s not found in the PATH", program)
