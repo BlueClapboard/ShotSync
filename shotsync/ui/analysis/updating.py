@@ -6,6 +6,7 @@ the page of the release."""
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import time
 
@@ -62,16 +63,27 @@ class WindowUpdates:
         if updates.due(float(self.settings.value("updates/last", 0) or 0), time.time()):
             self.check_updates(manual=False)
 
-    def check_updates(self, manual: bool = True) -> None:
-        from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
+    def _network(self):
+        """The connection to GitHub (made once). On Windows with the encryption of Windows (Schannel), not
+        with OpenSSL: Qt takes the OpenSSL it finds in the system (one installed by another program, in
+        system32) and, with the one of Python already loaded (the same file name, another version), the two
+        mix and the program closes in the middle of the connection (access violation)."""
+        from PySide6.QtNetwork import QNetworkAccessManager, QSslSocket
 
         if getattr(self, "_net", None) is None:
+            if sys.platform == "win32":
+                QSslSocket.setActiveBackend("schannel")  # (before any use of encryption; False: as it was)
             self._net = QNetworkAccessManager(self)
+        return self._net
+
+    def check_updates(self, manual: bool = True) -> None:
+        from PySide6.QtNetwork import QNetworkRequest
+
         req = QNetworkRequest(QUrl(updates.API))
         req.setRawHeader(b"User-Agent", f"ShotSync/{__version__}".encode())
         req.setRawHeader(b"Accept", b"application/vnd.github+json")
         req.setTransferTimeout(10000)
-        reply = self._net.get(req)
+        reply = self._network().get(req)
         reply.finished.connect(lambda: self._update_reply(reply, manual))
 
     def _update_reply(self, reply, manual: bool) -> None:
@@ -119,10 +131,8 @@ class WindowUpdates:
             return
         if getattr(self, "_download", None) is not None:
             return
-        from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
+        from PySide6.QtNetwork import QNetworkRequest
 
-        if getattr(self, "_net", None) is None:
-            self._net = QNetworkAccessManager(self)
         path = os.path.join(tempfile.gettempdir(), f"ShotSync-Setup-{r['version']}.exe")
         try:
             out = open(path + ".part", "wb")  # noqa: SIM115 (closed when the download ends)
@@ -131,7 +141,7 @@ class WindowUpdates:
             return
         req = QNetworkRequest(QUrl(r["setup"]))
         req.setRawHeader(b"User-Agent", f"ShotSync/{__version__}".encode())
-        reply = self._net.get(req)
+        reply = self._network().get(req)
         self._download = (reply, out, path)
         for b in self.update_btns:
             b.setEnabled(False)

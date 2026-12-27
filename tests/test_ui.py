@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -1041,6 +1042,17 @@ def test_cuda_is_offered_once_the_first_time(window, monkeypatch):
         assert len(asked) == 1  # (only once)
     finally:
         window.settings.setValue("cuda/offered", True)
+
+
+def test_the_connection_to_github_uses_the_encryption_of_windows(window):
+    """On Windows the updates go with the encryption of Windows (Schannel), never with an OpenSSL found in the
+    system (with the one of Python, the two mixed close the program); the connection is made once."""
+    from PySide6.QtNetwork import QSslSocket
+
+    net = window._network()
+    assert window._network() is net
+    if sys.platform == "win32":
+        assert QSslSocket.activeBackend() == "schannel"
 
 
 def test_a_new_version_is_shown_on_its_bar(window, monkeypatch):
