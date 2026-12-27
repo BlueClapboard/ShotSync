@@ -34,6 +34,7 @@ from .alignment import (
     _mostly_black,
     hires_workers,
 )
+from .origin import frame_seek
 from .reader import Video
 from .segments import _active, _detail_signature
 
@@ -64,7 +65,7 @@ class _Frames:
         # half a frame before f0: ffmpeg gives the frames that start at that time or later (see _hires_read)
         # decoded on the processor, not the graphics card: for short runs, starting the card's decoder costs more than
         # decoding them (measured: 1.75x faster with 2 reads at once than the card with 8), and the frames are the same
-        cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, (f0 - 0.5) / v.fps):.4f}", "-i", str(v.path), "-map",
+        cmd = ["ffmpeg", "-v", "error", "-ss", f"{frame_seek(v.path, f0, v.fps):.4f}", "-i", str(v.path), "-map",
                "0:v:0", "-an", "-sn", "-frames:v", str(count), "-vf",
                f"setpts=N/FRAME_RATE/TB,format=gray,scale='trunc(iw*sar/2)*2':ih,scale={WIDTH}:-2:flags=area",
                "-f", "rawvideo", "-"]  # fmt: skip
@@ -164,6 +165,40 @@ def _fit(src: np.ndarray, ref: np.ndarray) -> tuple:
         s *= SCALE_STEP
     for s in np.linspace(best[1] / SCALE_STEP, best[1] * SCALE_STEP, 9):  # refined around the best one
         best = max(best, score(float(s)))
+    return best
+
+
+def _fit_around(src: np.ndarray, ref: np.ndarray, enc) -> tuple:
+    """_fit, only around a framing already found (segments._shot_framing: which version is zoomed in, how much and
+    where, measured on the small picture in steps): the size within two steps of the size search either side, the
+    position within half a step of the framing search either side (then to the pixel). For a shot that one version
+    shows zoomed in, where the search over every size and position can miss on a picture with little to hold on to
+    (a fire, a smooth wall). (similarity, scale, dx, dy), as _fit."""
+    from .segments import FRAMING_POSITIONS
+
+    which, z, fx, fy = enc[:4]
+    h, w = ref.shape
+    if which == "a":  # the source shows a window of the reference: the source gets smaller, onto that window
+        s0, mx, my = 1.0 / z, w - w / z, h - h / z
+        dx0, dy0 = (fx - 0.5) * mx, (fy - 0.5) * my
+    else:  # the reference shows a window of the source: the source gets bigger, that window onto the reference
+        s0, mx, my = z, w * (z - 1), h * (z - 1)
+        dx0, dy0 = -(fx - 0.5) * mx, -(fy - 0.5) * my
+    half = 0.5 / max(len(FRAMING_POSITIONS) - 1, 1)
+    rx, ry = half * mx + 1.0, half * my + 1.0
+
+    def score(sc, dx, dy):
+        return _ncc(_warp(src, sc, dx, dy), ref, _shown(ref.shape, sc, dx, dy)), sc, dx, dy
+
+    best = score(float(s0), float(dx0), float(dy0))
+    for sc in np.linspace(s0 / SCALE_STEP**2, s0 * SCALE_STEP**2, 9):
+        for dx in np.arange(dx0 - rx, dx0 + rx + 1e-9, 2.0):
+            for dy in np.arange(dy0 - ry, dy0 + ry + 1e-9, 2.0):
+                best = max(best, score(float(sc), float(dx), float(dy)))
+    _, sc, bx, by = best
+    for dx in (bx - 1.0, bx, bx + 1.0):
+        for dy in (by - 1.0, by, by + 1.0):
+            best = max(best, score(sc, dx, dy))
     return best
 
 

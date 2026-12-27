@@ -424,5 +424,10 @@
  "looking for the picture of the shots without it": "buscar la imagen de los planos sin ella",
  "  {0} reference shots without picture found it in the free source; {1} shots next to them go on with that offset": "  {0} planos de la referencia sin imagen la encuentran en la fuente libre; {1} planos de al lado siguen con ese desfase",
  "  WARNING: {0} audio edges fall between frames: the project places them on the nearest frame (the exported audio keeps them exact)": "  AVISO: {0} bordes de audio caen entre fotogramas: el proyecto los coloca en el fotograma más cercano (el audio exportado los mantiene exactos)",
- "  ... and of the short pieces that follow the audio past those edges: {0:.2f}": "  ... y de los trozos cortos que siguen el audio más allá de esos bordes: {0:.2f}"
+ "  ... and of the short pieces that follow the audio past those edges: {0:.2f}": "  ... y de los trozos cortos que siguen el audio más allá de esos bordes: {0:.2f}",
+ "  the source picture starts {0:.3f} s after the start of its file (taken into account)": "  la imagen de la fuente empieza {0:.3f} s después del inicio de su fichero (se tiene en cuenta)",
+ "  the reference picture starts {0:.3f} s after the start of its file (taken into account)": "  la imagen de la referencia empieza {0:.3f} s después del inicio de su fichero (se tiene en cuenta)",
+ "checking the doubtful frames added frame by frame": "comprobar los fotogramas dudosos añadidos fotograma a fotograma",
+ "  shots added frame by frame with most of their frames doubtful for this video (they look like their source frame less than its sure frames, {0:.3f}): {1} doubtful frames compared with the detail; {2} shots left out ({3} frames)": "  planos añadidos fotograma a fotograma con la mayoría de sus fotogramas dudosos para este vídeo (se parecen a su fotograma de la fuente menos que sus fotogramas seguros, {0:.3f}): {1} fotogramas dudosos comparados con el detalle; {2} planos quedan fuera ({3} fotogramas)",
+ "  {0} source frames shared at the join of two segments: each one stays where it looks more like the reference": "  {0} fotogramas de la fuente compartidos en la unión de dos segmentos: cada uno se queda donde más se parece a la referencia"
 }

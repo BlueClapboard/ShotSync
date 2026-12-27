@@ -2,7 +2,7 @@
 
 import os as _os
 
-__version__ = "2.0.0b1"
+__version__ = "2.0.0b2"
 
 
 def _use_bundled_ffmpeg() -> None:

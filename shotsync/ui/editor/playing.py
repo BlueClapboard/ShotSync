@@ -40,7 +40,8 @@ class EditorPlayback:
         return {**self.analysis, "segments": M["segments"], "audio": M["audio"], "gap_gains": M["gap_gains"],
                 "gap_eq": gap_eq, "eq_auto": self.eq_auto,
                 "gap_offsets": M.get("gap_offsets") or [], "ref_cuts": M.get("ref_cuts") or [],
-                "polarity_option": self.polarity_option, "blank_ranges": M["blanks"], "reference_levels": self.reference_levels() if hasattr(self, "levels") else []}  # fmt: skip
+                "polarity_option": self.polarity_option, "blank_ranges": M["blanks"], "reference_levels": self.reference_levels() if hasattr(self, "levels") else [],
+                "reference_track_gain_db": getattr(self, "a2_gain_db", 0.0)}  # fmt: skip
 
     def _new_player(self, t: float, playing: bool = False) -> None:
         from ...playback.viewer import EditorPlayer

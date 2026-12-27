@@ -15,6 +15,7 @@ class RunState:
     bits: int = 16  # bit depth of the WAV master: the highest one requested by the outputs
     audio_plan: list = field(default_factory=list)  # source audio segments (or video segments without audio)
     speed: float = 1.0  # speed factor from source to reference
+    picture_origin: float = 0.0  # what turns a picture offset into an audio offset (video.origin.picture_origin)
     temp_dir: Path | None = None  # temporary folder of this run
     reference: Path | None = None  # reference video: its '<reference>.shotsync' folder keeps what is computed (see video.reader.cache_file)
     splices: list = field(default_factory=list)  # source audio joins moved to a quiet point
@@ -39,6 +40,11 @@ class RunState:
         default_factory=dict
     )  # (n0, n1) -> how the picture confirms a same-offset gap
     reframed: set = field(default_factory=set)  # reference shots matched thanks to correcting the framing
+    shot_framings: dict = field(
+        default_factory=dict
+    )  # (first, last reference frame, offset) -> the corrected framing a shot without picture was placed with (video/unmatched)
+    doubtful_gap: object = None  # (video/doubtful) the doubtful rule for a range between two segments with the same offset
+    detail_level: tuple | None = None  # (video/doubtful) (key of the sure frames, (detail level, separates)) measured
     edit_gaps: list = field(default_factory=list)  # (n0, n1) reference frames between two segments with the same
     # offset kept apart because the picture there is clearly different (an edit difference, see merge_segments)
     chance_level: float | None = None  # what a wrong offset wins by chance in a shot (global alignment)

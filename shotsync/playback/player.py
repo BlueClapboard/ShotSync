@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
 from ..ui.theme import EDITOR
 from ..video import stills
 from ..video.hwdec import hw, native
+from ..video.origin import frame_seek, video_start
 from . import graphs
 
 SR = 48000
@@ -581,7 +582,7 @@ class Player(QWidget):
         if n is None:
             n = math.ceil(t0 * self.fps - 1e-6)  # (the frame 'ffmpeg -ss t0' gives first)
         video = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{max(0.0, (n - 0.5) / self.fps):.4f}",
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{frame_seek(self.reference, n, self.fps):.4f}",
              "-i", self.reference, "-map", "0:v:0", "-vf", native(self.reference) + f"scale={w}:{h},format=rgb24",
              "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],  # each frame once (no repeated frames)
             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
@@ -759,7 +760,7 @@ class Player(QWidget):
 
     def show_still(self, t: float) -> None:
         w, h = self._frame_size()
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.4f}", "-i", self.reference,
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{video_start(self.reference) + t:.4f}", "-i", self.reference,
                             "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgb24", "-f", "rawvideo",
                             "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         if len(r.stdout) >= w * h * 3:

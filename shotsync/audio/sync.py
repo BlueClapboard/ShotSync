@@ -91,6 +91,12 @@ def one_offset_per_segment(segs: list, segments: list, fps: float):
 
 
 
+def picture_A(t, fps: float) -> float:
+    """The audio offset that the picture of segment t gives: its picture offset in reference seconds, plus where
+    the two pictures start in their files (video.origin.picture_origin; 0 for most files)."""
+    return t.offset_frames / fps + state.run.picture_origin
+
+
 def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0) -> list:
     """The two syncs of each clip, so that the editor can choose (Original / Waveform): A_picture, the offset of
     its picture (the sync the source audio had with the source picture), and A_wave, the waveform one (its
@@ -110,7 +116,7 @@ def picture_offsets(segs: list, segments: list, fps: float, f_speed: float = 1.0
     between two segments with the same offset (unverified, or confirmed by the picture) then takes again the
     offset of the clip it continues, the one before it with the same picture offset: the source audio goes
     on (it took that offset when it was made, before this)."""
-    vis = [((t.n(t.a0)) / fps, (t.n(t.a1) + 1) / fps, t.offset_frames / fps, getattr(t, "_A_audio", None)) for t in segments]
+    vis = [((t.n(t.a0)) / fps, (t.n(t.a1) + 1) / fps, picture_A(t, fps), getattr(t, "_A_audio", None)) for t in segments]
     near = 2.5 / fps
     for g in segs:
         c = (g.start + g.end) / 2
@@ -334,7 +340,7 @@ def unverified_gaps(segments: list, fps: float):
                     (
                         a,
                         b,
-                        (left.offset_frames + right.offset_frames) / 2 / fps,
+                        (left.offset_frames + right.offset_frames) / 2 / fps + state.run.picture_origin,
                         state.run.confirmed_gaps.get((n0, n1)),
                     )
                 )
@@ -355,11 +361,11 @@ def segments_from_video(segments: list, reference: Video, with_unverified: bool 
         AudioSegment(
             t.n(t.a0) / reference.fps,
             (t.n(t.a1) + 1) / reference.fps,
-            t.offset_frames / reference.fps,
+            picture_A(t, reference.fps),
             measured="image",
             method="synced segment",
             visual=True,
-            A_picture=t.offset_frames / reference.fps,
+            A_picture=picture_A(t, reference.fps),
         )
         for t in segments
     ]
@@ -446,10 +452,13 @@ def _start_time(path) -> float:
         return 0.0
 
 
-def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None = None, job: dict | None = None) -> np.ndarray:
+def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None = None, job: dict | None = None,
+                     heard=None) -> np.ndarray:  # fmt: skip
     """Mono audio at sr Hz with the speed corrected, extracted with ffmpeg: from the copy of the track made
     while reading the video (state.run.audio_copies: a small file instead of the whole video, with exactly
-    the same audio) or, if there is none, from the video itself. It is then kept for the next analyses."""
+    the same audio) or, if there is none, from the video itself. It is then kept for the next analyses.
+    heard: for the reference audio, the source audio whose mix it is heard with ((path, track)): its loudness as
+    it is heard is measured in the same reading (audio/reference_level.heard_profile), so it is not read again."""
     import tempfile
 
     from .reference_level import SR as LOUD_SR
@@ -459,25 +468,55 @@ def _extracted_audio(path, track: int, sr: int, speed: float, label: str | None 
 
     source = state.run.audio_copies.get((str(path), track))
     copy = source is not None and Path(source).exists()
+    mix = None
+    if heard is not None:
+        from .extraction import analyse_mix
+        from .reference_level import heard_channels, load_heard
+
+        try:
+            mix = analyse_mix(Path(heard[0]), int(heard[1] or 0), quiet=job is not None)  # (in the background: quiet)
+            if load_heard(path, track, mix) is not None:
+                mix = None  # (kept from before)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            mix = None  # (measured later, when it is needed)
     # in the same reading, the audio its loudness is measured on (audio/reference_level: so the video is not
     # read again for it)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=state.run.temp_dir) as tmp:  # (in the run's one)
         loud, spec, pk = Path(tmp) / "loud.raw", Path(tmp) / "spec.raw", Path(tmp) / "peak.txt"  # (its loudest sample too)
+        hrd = Path(tmp) / "heard.raw" if mix is not None else None  # (and the reference audio as it is heard)
+        hch = heard_channels(mix) if mix is not None else None
         # in the background (job): how far it is, kept for when the analysis waits for it (85 % reading, 10 %
         # the loudness, 5 % the spectrum)
         rep = (lambda f: job.__setitem__("fraction", 0.85 * f)) if job is not None else None
         if copy:  # measured from the start of the video, not of the copy (see extract_audio, time_origin)
             data = extract_measure_and_loudness(Path(source), 0, sr, speed, LOUD_SR, loud, label, _start_time(path), rep,
-                                                SPEC_SR, spec, pk)  # fmt: skip
+                                                SPEC_SR, spec, pk, hch, hrd)  # fmt: skip
         else:
             data = extract_measure_and_loudness(path, track, sr, speed, LOUD_SR, loud, label, report=rep,
-                                                spec_sr=SPEC_SR, spec_file=spec, peak_file=pk)  # fmt: skip
+                                                spec_sr=SPEC_SR, spec_file=spec, peak_file=pk, heard_channels=hch,
+                                                heard_file=hrd)  # fmt: skip
+        if hrd is not None:
+            try:
+                from .reference_level import save_heard
+
+                save_heard(path, track, mix, hrd)
+            except (OSError, ValueError):
+                pass  # (measured later, when it is needed)
         try:
             save_profile(path, track, speed, loud, audio_info(Path(source) if copy else Path(path), 0 if copy else track)[1],
                          (lambda f: job.__setitem__("fraction", 0.85 + 0.1 * f)) if job is not None else None,
                          read_peak(pk))  # fmt: skip
         except (OSError, ValueError, subprocess.CalledProcessError):
             pass  # (measured later, when it is needed)
+        try:
+            # the waveform the editor draws from afar, at the real level of the audio: from this same audio with its
+            # channels (audio/wavepeaks)
+            from . import wavepeaks
+
+            ch = audio_info(Path(source) if copy else Path(path), 0 if copy else track)[1]
+            wavepeaks.save(path, track, speed, wavepeaks.from_file(loud, ch, LOUD_SR))
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            pass  # (made by the editor when it is needed)
         try:
             save_spectrum(path, track, speed, spec, (lambda f: job.__setitem__("fraction", 0.95 + 0.05 * f)) if job is not None else None)
         except (OSError, ValueError):
@@ -504,9 +543,11 @@ def prefetch_audio(args: argparse.Namespace, speed_factor: float, sr: int = MEAS
             continue
         job = {"data": None, "error": None, "fraction": 0.0}
 
-        def run(job=job, path=path, track=track, speed=speed):
+        heard = (args.source, args.source_track) if path is args.reference else None
+
+        def run(job=job, path=path, track=track, speed=speed, heard=heard):
             try:
-                job["data"] = _extracted_audio(path, track, sr, speed, job=job)
+                job["data"] = _extracted_audio(path, track, sr, speed, job=job, heard=heard)
             except BaseException as e:  # noqa: BLE001 - given back where the audio is used
                 job["error"] = e
 
@@ -515,7 +556,7 @@ def prefetch_audio(args: argparse.Namespace, speed_factor: float, sr: int = MEAS
         job["thread"].start()
 
 
-def _audio_for_measuring(path, track, sr: int, speed: float, label: str) -> np.ndarray:
+def _audio_for_measuring(path, track, sr: int, speed: float, label: str, heard=None) -> np.ndarray:
     """Mono audio at sr Hz with the speed corrected: kept from an earlier analysis, extracted in advance
     (prefetch_audio) or, otherwise, extracted now."""
     job = _PREFETCH.pop((str(path), track, sr, speed), None)
@@ -540,7 +581,7 @@ def _audio_for_measuring(path, track, sr: int, speed: float, label: str) -> np.n
     if cached is not None:
         log.info(_t("  {0}: audio read from the cache").format(Path(path).name))
         return cached
-    return _extracted_audio(path, track, sr, speed, label)
+    return _extracted_audio(path, track, sr, speed, label, heard=heard)
 
 
 def _measure_audio(args: argparse.Namespace, speed_factor: float, sr: int, x_ref: np.ndarray | None = None):
@@ -555,7 +596,8 @@ def _measure_audio(args: argparse.Namespace, speed_factor: float, sr: int, x_ref
     )
     if x_ref is None:
         x_ref = _audio_for_measuring(
-            args.reference, args.reference_track, sr, 1.0, _t("extracting the reference audio")
+            args.reference, args.reference_track, sr, 1.0, _t("extracting the reference audio"),
+            (args.source, args.source_track),
         )
     method = _t("source against reference")
     return x_src, x_ref, x_src, method
@@ -594,7 +636,7 @@ def audio_engine(
     total = len(reference) / fps
     long, step = int(AUDIO_WINDOW * sr), int(AUDIO_STEP * sr)
     max_lag = int(0.5 * sr)
-    vis = [(t.n(t.a0) / fps, (t.n(t.a1) + 1) / fps, t.offset_frames / fps) for t in segments]
+    vis = [(t.n(t.a0) / fps, (t.n(t.a1) + 1) / fps, picture_A(t, fps)) for t in segments]
     f_speed = speed_factor / image_speed if image_speed else 1.0
 
     def expected(k, c):

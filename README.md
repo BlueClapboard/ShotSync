@@ -12,7 +12,7 @@ It compares both versions frame by frame, finds the segments they share, measure
 segment by its waveform and builds a synchronised audio track that fills the unmatched ranges with the
 reference audio (loudness-matched).
 
-> **Test version (beta).** This is the first public version: it may still have errors. Please report anything
+> **Test version (beta).** This is a test version: it may still have errors. Please report anything
 > that goes wrong in **[Issues](../../issues)** (see [Reporting a problem](#reporting-a-problem)).
 
 ### Download and run
@@ -201,7 +201,7 @@ Compara las dos versiones fotograma a fotograma, encuentra los segmentos que com
 audio de cada segmento por su forma de onda y crea una pista de audio sincronizada que rellena los tramos sin
 coincidencia con el audio de la referencia (con el volumen igualado).
 
-> **Versión de prueba (beta).** Es la primera versión pública y aún puede tener errores. Si algo falla,
+> **Versión de prueba (beta).** Es una versión de prueba y aún puede tener errores. Si algo falla,
 > avisa en **[Issues](../../issues)** (mira [Avisar de un problema](#avisar-de-un-problema)).
 
 ### Descargar y usar

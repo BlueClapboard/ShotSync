@@ -48,13 +48,13 @@ class EditorLevels:
         speed = float(self.analysis.get("audio_speed") or self.analysis.get("speed") or 1.0)
 
         def run():
-            from ...audio.reference_level import Reader, range_level
+            from ...audio.reference_level import Reader, mix_of, range_level
 
             try:
-                if self._level_reader is None:
-                    self._level_reader = Reader(self.source, options.get("source_track") or 0, self.reference,
+                if self._level_reader is None:  # (the reference audio as it is heard: with the mix of the source
+                    self._level_reader = Reader(self.source, options.get("source_track") or 0, self.reference,  # audio)
                                                 options.get("reference_track") or 0, speed, self.keep_pitch,
-                                                self.source_trim)  # fmt: skip
+                                                self.source_trim, mix_of(ref.get("source_mix")))  # fmt: skip
                 rd = self._level_reader
                 for n, r in enumerate(todo):
                     if gen != self._level_gen:
@@ -73,6 +73,8 @@ class EditorLevels:
         self._info()
         if hasattr(self, "rebuild"):
             self.rebuild.start()  # (the player plays the levels found)
+        if hasattr(self, "timeline"):
+            self.timeline.update()  # (and the waveform of the reference audio is drawn at them)
 
     def level_of(self, a: float, b: float):
         """The level of the reference audio range [a, b) as it is now: its parts, or None (not known yet, or an
@@ -81,6 +83,37 @@ class EditorLevels:
             if abs(r[0] - a) < 1e-6 and abs(r[1] - b) < 1e-6:
                 return self.levels.get(self._level_key(r))
         return None
+
+    def reference_track_gain_db(self) -> float:
+        """The level (dB) the whole reference audio (A2) plays and is drawn at: as loud as the source audio, with the
+        gain the analysis measured for it (loudness gain_db: integrated loudness, BS.1770, with its channels; the
+        same base as the export's for the reference audio). Raised, its loudest sample stays at -1 dBFS at most (its
+        peak, kept with its loudness in the reference's work folder; not known: not raised). 0: no measure."""
+        g = (self.analysis.get("loudness") or {}).get("gain_db")
+        if g is None:
+            return 0.0
+        g = float(g)
+        if g > 0:
+            from pathlib import Path
+
+            import numpy as np
+
+            from ...audio.mixing import CLIP_CEILING_DB
+            from ...video.reader import cache_file_track
+
+            track = (self.analysis.get("options") or {}).get("reference_track") or 0
+            try:
+                with np.load(cache_file_track(Path(self.reference), ".loudness.npz", track, Path(self.reference))) as d:
+                    peak = float(d["peak"])
+            except (OSError, ValueError, KeyError):
+                peak = float("nan")
+            g = min(g, max(CLIP_CEILING_DB - peak, 0.0)) if np.isfinite(peak) else 0.0
+        return g
+
+    def level_db(self, a: float, b: float):
+        """The level (dB) the reference audio range [a, b) plays at, or None (not known yet)."""
+        lv = self.level_of(a, b) if hasattr(self, "levels") else None
+        return float(lv["total"]) if lv else None
 
     def reference_levels(self) -> list:
         """[start, end, total dB] of each range whose level is known (for the player)."""

@@ -352,7 +352,12 @@ def build_audio(
                       _t("  the source audio clips (peak {0:+.1f} dBFS): lowered {1:.1f} dB")).format(peak, -more))  # fmt: skip
         ref_audio = None
         if cover_gaps:
-            n_ref = {"mono": 1, "stereo": 2}.get(mix.effective, channels)
+            from .reference_level import heard_channels, spread
+
+            # brought to the channels of the source audio as it is heard, in floating point: brought to integers,
+            # ffmpeg would lower a mix of several channels so that it cannot clip (a 5.1 to stereo about 7.7 dB),
+            # and it would not sound as the editor plays it nor as its level is measured (audio/reference_level)
+            n_ref = heard_channels(mix)
             f_ref = Path(tmp) / "vo.raw"
             extract_audio(
                 args.reference,
@@ -360,11 +365,11 @@ def build_audio(
                 sr,
                 n_ref,
                 1.0,
-                "s32le",
+                "f32le",
                 str(f_ref),
                 progress_label=_t("preparing the reference audio"),
             )
-            ref_audio = np.memmap(f_ref, np.int32, "r").reshape(-1, n_ref)
+            ref_audio = np.memmap(f_ref, np.float32, "r").reshape(-1, n_ref)
 
         # the polarity of the source audio (audio/polarity: the option, or the one the analysis detected)
         from .polarity import effective
@@ -389,12 +394,7 @@ def build_audio(
             a, b = max(0, min(start, len(ref_audio))), max(0, min(end, len(ref_audio)))
             if b <= a:
                 return out
-            v = ref_audio[a:b].astype(np.float64)
-            if ref_audio.shape[1] == channels:
-                out[a - start : b - start] = v
-            else:
-                for kk, c in enumerate(mix.active_channels):
-                    out[a - start : b - start, c] = v[:, kk % ref_audio.shape[1]]
+            out[a - start : b - start] = spread(np.rint(ref_audio[a:b].astype(np.float64) * 2**31), mix)  # (32-bit samples)
             return out
 
         # blocks covering the whole reference
@@ -536,7 +536,7 @@ def build_audio(
             from .reference_level import Reader, range_level
 
             reader = Reader(args.source, args.source_track, args.reference, args.reference_track, speed_factor,
-                            args.pitch == "keep", trim)  # fmt: skip
+                            args.pitch == "keep", trim, mix)  # fmt: skip
         # the equalization of each range (audio/eq: the same as the editor's and the preview's)
         from . import eq
 

@@ -18,6 +18,7 @@ from .audio.sync import (
     audio_engine,
     clip_to_source_audio,
     one_offset_per_segment,
+    picture_A,
     picture_offsets,
     place_unused_audio,
     prefetch_audio,
@@ -48,8 +49,10 @@ from .utils import (
 )
 from .utils import duration as media_duration
 from .video.alignment import _prefetched, confirm_gap, global_alignment
+from .video.doubtful import sure_frames, trim_doubtful
 from .video.engine import differences, merge_segments, sort_segments, source_used_once, video_engine
 from .video.motion import refine_by_motion
+from .video.origin import picture_origin, video_start
 from .video.reader import (
     active_area,
     compute_signatures,
@@ -61,7 +64,6 @@ from .video.segments import different_length_shots, trim_segment_starts
 from .video.shots import detect_shots
 from .video.timing import FILM_RATES, forced_speed, global_anchors, time_scale
 from .video.unmatched import fill_unmatched_shots
-
 
 
 def off_frame_edges(segs: list, blank_ranges: list, fps: float) -> int:
@@ -377,6 +379,13 @@ def run() -> None:
         state.run.ratio = speed_factor * reference.fps / source.fps  # reference frames per source frame
         ratio = state.run.ratio
         log.info(_t("  source {0:.3f} fps, reference {1:.3f} fps: {2}").format(source.fps, reference.fps, how))
+        # a picture that starts after the start of its file (video.origin): the frames count from it, the audio
+        # and 'ffmpeg -ss' from the start of the file
+        state.run.picture_origin = picture_origin(source.path, reference.path, speed_factor)
+        for video, text in ((source, _t("  the source picture starts {0:.3f} s after the start of its file (taken into account)")),
+                            (reference, _t("  the reference picture starts {0:.3f} s after the start of its file (taken into account)"))):  # fmt: skip
+            if video_start(video.path) > 1e-6:
+                log.info(text.format(video_start(video.path)))
         if abs(ratio - 1) < 1e-6:
             log.info(_t("  same frames in both: the video is aligned frame by frame"))
         else:
@@ -408,6 +417,7 @@ def run() -> None:
         log.info(_t("\nSTEP 2 - VIDEO: segments of matching complete shots"))
         phase("video")
         segments = sort_segments(video_engine(source, reference, ratio, args), ratio)
+        sure = sure_frames(segments, reference, ratio)  # (the whole shots matched: what this video is sure of)
         segments = source_used_once(segments, source, reference, ratio)
         phase("refine")
         segments = different_length_shots(
@@ -439,11 +449,28 @@ def run() -> None:
         # the offset changes only at a cut: a change inside a shot goes to one of its cuts (whole shot)
         segments = changes_at_cuts(segments, source, reference, ratio)
         # reference shots left without picture: looked for in the free source (and their offset goes on next to them)
+        # a shot that loses its picture when the source frames used twice are resolved (its place was another
+        # segment's) is looked for again in the free source that is left, while something changes
         with _step(_t("looking for the picture of the shots without it")):
-            before = len(segments)
-            segments = fill_unmatched_shots(segments, source, reference, ratio)
-            if len(segments) != before:
-                segments = sort_segments(source_used_once(segments, source, reference, ratio), ratio)
+
+            def placed(segs):
+                return tuple(sorted((t.a0, t.a1, round(float(t.offset_frames), 3)) for t in segs if t.a1 >= t.a0))
+
+            seen = {placed(segments)}
+            while True:
+                filled = fill_unmatched_shots(segments, source, reference, ratio, sure)
+                if placed(filled) == placed(segments):
+                    break  # nothing new found
+                segments = sort_segments(source_used_once(filled, source, reference, ratio), ratio)
+                now = placed(segments)
+                if now in seen:
+                    break  # the same as after an earlier round: nothing more to find
+                seen.add(now)
+        # the frames added frame by frame that are doubtful for this video must match in the detail too
+        with _step(_t("checking the doubtful frames added frame by frame")):
+            segments = trim_doubtful(segments, source, reference, ratio, sure)
+        # the last check of the picture: no source frame used twice, not even at the join of two segments
+        segments = sort_segments(source_used_once(segments, source, reference, ratio, joins=True), ratio)
         log.info(
             _t("  {0} synced segments, {1} shots matched").format(
                 len(segments), sum(t.shots for t in segments)
@@ -632,7 +659,7 @@ def run() -> None:
                 ).format(k, reference.tc(f0), reference.tc(f1 + 1), f1 - f0 + 1)
             )
         A = next((g.A for g in segs if g.start <= (n0 + n1 + 1) / 2 / reference.fps < g.end), None)
-        t.audio_ms = A * 1000 if A is not None else t.offset_frames / reference.fps * 1000
+        t.audio_ms = A * 1000 if A is not None else picture_A(t, reference.fps) * 1000
     log.info(
         table(
             ["#", _t("REFERENCE"), _t("SOURCE"), _t("OFFSET"), _t("SHOTS"), _t("FRAMES"), _t("CONF.")],

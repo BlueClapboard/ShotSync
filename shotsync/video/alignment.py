@@ -10,6 +10,7 @@ import numpy as np
 
 from .. import events, state
 from ..cpuuse import section
+from .origin import frame_seek
 from ..cuda import gpu, host, on_card
 from ..i18n import _t
 from ..log import log
@@ -88,7 +89,7 @@ def _hires_decode(v: Video, f0: int, count: int) -> list:
 
     # ffmpeg gives the frames that start at the time asked or later: half a frame before frame f0 so that the
     # first one is f0 itself (asking for its middle gave f0 + 1); setpts: one output frame per decoded frame
-    t = max(0.0, (f0 - 0.5) / v.fps)
+    t = frame_seek(v.path, f0, v.fps)  # (from the start of the file: video.origin)
     # decoded on the processor, not the graphics card: for short runs, starting the card's decoder costs more than
     # decoding them (measured: 1.75x faster with 2 reads at once than the card with 8), and the frames are the same
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{t:.4f}", "-i", str(v.path), "-frames:v", str(count), "-vf",

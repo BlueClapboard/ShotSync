@@ -472,7 +472,10 @@ def merge_segments(segments: list, ratio: float, source: Video = None, reference
     Nor when the picture says that what lies between them is not the same: if the frames between them have
     a picture in both versions and, at that offset, are clearly different (much less alike than the edges
     of the two segments, which do match), it is an edit change (a cut one frame later in one version, a
-    replaced frame...), not a low-match range: the two segments stay apart and the difference is shown."""
+    replaced frame...), not a low-match range: the two segments stay apart and the difference is shown. Nor when a
+    shot between them fails the rule of the doubtful frames at that offset (video.doubtful: mostly less alike than
+    the sure frames of this video and without matching in the detail): it is not filled with an offset that does
+    not match it (a shot that the source starts earlier, whose own offset was left out)."""
     tol = 0.5
     res = []
     for t in segments:
@@ -500,12 +503,23 @@ def merge_segments(segments: list, ratio: float, source: Video = None, reference
 
 
 def _kept_apart(u, t, ratio: float, source: Video, reference: Video) -> bool:
-    """_gap_differs, leaving the range in state.run.edit_gaps (the audio does not treat it as an unverified
-    range: see main)."""
-    if _gap_differs(u, t, ratio, source, reference):
+    """_gap_differs or _gap_doubtful, leaving the range in state.run.edit_gaps (the audio does not treat it as an
+    unverified range: see main)."""
+    if _gap_differs(u, t, ratio, source, reference) or _gap_doubtful(u, t, ratio):
         state.run.edit_gaps.append((u.n(u.a1, ratio) + 1, t.n(t.a0, ratio) - 1))
         return True
     return False
+
+
+def _gap_doubtful(u, t, ratio: float) -> bool:
+    """Between segments u and t (same offset): does a shot there, at that offset, fail the rule of the doubtful frames
+    (mostly less alike than the sure frames of this video and without matching in the detail: video.doubtful)? What
+    has nothing to compare (black, a flat picture) does not count. Without that rule (no sure frames), False."""
+    check = state.run.doubtful_gap
+    n0, n1 = u.n(u.a1, ratio) + 1, t.n(t.a0, ratio) - 1
+    if check is None or n1 < n0:
+        return False
+    return bool(check(n0, n1, u.offset_frames))
 
 
 def _gap_differs(u, t, ratio: float, source: Video, reference: Video) -> bool:
@@ -555,7 +569,7 @@ def sort_segments(segments: list, ratio: float):
 LIKENESS_TIE = 0.05  # two placements of the same source frames this close in likeness: the same picture (a tie)
 
 
-def source_used_once(segments: list, source: Video, reference: Video, ratio: float) -> list:
+def source_used_once(segments: list, source: Video, reference: Video, ratio: float, joins: bool = False) -> list:
     """A source frame can only be used once in the whole film. If two segments use the same source frames,
     the one whose picture looks less like the reference on those frames loses them: each one puts them at
     another place of the reference, and the right place is the one where they look like it (e.g. titles with
@@ -566,7 +580,13 @@ def source_used_once(segments: list, source: Video, reference: Video, ratio: flo
     taken out; its frames are a gap that the segments next to it take later, frame by frame from their side,
     wherever the picture keeps matching at their offset (see video.rescale.extend_segments and
     continue_offsets). Checked after the video engine and again at the end of the picture analysis (its later
-    steps place shots and edges by offset)."""
+    steps place shots and edges by offset).
+
+    The few source frames that two segments in a row share at their join are not a reason to take one out: a
+    later step splits them frame by frame (extend_segments). With joins=True (the last check of the picture
+    analysis: no step comes after it) they are split here: each shared source frame stays with the segment where
+    it looks more like the reference (the split with the highest total similarity), and the other one is
+    trimmed; no source frame is ever used twice."""
     segs = sorted(segments, key=lambda t: t.n(t.a0, ratio))
 
     def likeness(t, lo: int, hi: int):
@@ -635,6 +655,31 @@ def source_used_once(segments: list, source: Video, reference: Video, ratio: flo
                 "  {0} segments used source frames already used by another one: taken out (the segments next to them take their frames where the picture matches)"
             ).format(removed)
         )
+    if joins:
+        split = 0
+        segs = sorted(segs, key=lambda t: t.n(t.a0, ratio))
+        for p, q in zip(segs, segs[1:]):
+            if not (p.a1 >= p.a0 and q.a1 >= q.a0 and p.a0 < q.a0 <= p.a1 < q.a1):
+                continue
+            shared = range(q.a0, p.a1 + 1)
+
+            def sim(t, a):
+                n = t.n(a, ratio)
+                return source.sim(a, reference, n) if 0 <= n < len(reference) else -1.0
+
+            sp = {a: sim(p, a) for a in shared}
+            sq = {a: sim(q, a) for a in shared}
+            cut = max(range(q.a0 - 1, p.a1 + 1),
+                      key=lambda c: sum(sp[a] for a in shared if a <= c) + sum(sq[a] for a in shared if a > c))  # fmt: skip
+            split += p.a1 - q.a0 + 1
+            p.a1, q.a0 = cut, cut + 1
+        segs = [t for t in segs if t.a1 >= t.a0]
+        if split:
+            log.info(
+                _t(
+                    "  {0} source frames shared at the join of two segments: each one stays where it looks more like the reference"
+                ).format(split)
+            )
     return sort_segments(segs, ratio)
 
 

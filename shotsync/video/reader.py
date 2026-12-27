@@ -27,6 +27,7 @@ from ..utils import (
     timecode,
 )
 from .hwdec import hw, native
+from .origin import video_start
 
 
 @dataclass
@@ -328,7 +329,7 @@ def _decode_with_resume(path: Path, cmd: list, size: int, height: int, fps: floa
             c = c[:3] + ["-threads", "1"] + c[3:i] + ["-threads", "1", "-filter_threads", "1"] + c[i:]
         begin = max(0, pos - RESUME_OVERLAP)
         if begin > 0:
-            c = c[:3] + ["-ss", f"{begin / fps:.6f}"] + c[3:]
+            c = c[:3] + ["-ss", f"{video_start(path) + begin / fps:.6f}"] + c[3:]  # (video.origin)
         with_copy = bool(copy) and attempt == 0
         if with_copy:
             c = c + copy

@@ -118,6 +118,16 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         from ...audio.extraction import trim_of
 
         self.timeline.source_trim = trim_of(self.analysis.get("loudness"))  # (it clips: drawn lowered, as it plays)
+        import math
+
+        # (the reference audio where it fills a range: drawn at the level it plays at, as the player)
+        from ...playback.graphs import _reference_base
+
+        self.timeline.reference_gain_db = 20 * math.log10(max(_reference_base(self.analysis), 1e-6))
+        self.timeline.gap_level = self.level_db
+        # (the whole reference audio: played and drawn as loud as the source audio)
+        self.a2_gain_db = self.reference_track_gain_db()
+        self.timeline.reference_track_gain_db = self.a2_gain_db
         self.timeline.eq_auto_active = bool(self.eq_auto and self.analysis.get("eq"))
         from .widgets import SplitHandle
 

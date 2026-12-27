@@ -153,11 +153,11 @@ def _blocks(d: dict, total: float) -> list:
                 split.append(y)
         out = split
     levels = d.get("reference_levels") or []  # (the editor: the whole level of a range, as the export's)
-    base = 20 * math.log10(max(float(d.get("reference_gain") or 1.0), 1e-6))
+    base = 20 * math.log10(max(_reference_base(d), 1e-6))
     for x in out:  # the editor's corrections of the reference audio ranges
         if x[2] is None and not x[8]:
             lv = next((v for a, b, v in levels if abs(a - x[0]) < 1e-3 and abs(b - x[1]) < 1e-3), None)
-            if lv is not None:  # (over reference_gain, which the player applies to all the reference audio)
+            if lv is not None:  # (over _reference_base, which the player applies to all the reference audio)
                 x[3] = float(lv) - base
             else:
                 x[3] = sum(float(e["gain_db"]) for e in d.get("gap_gains", []) if x[0] <= float(e["t"]) < x[1])
@@ -255,7 +255,7 @@ def raised_peaks(d: dict, source: str, reference: str) -> dict:
     info_s, info_t = _probe(source), _probe(reference)
     track_s = min(int(options.get("source_track") or 0), len(info_s["audio"]) - 1)
     track_t = min(int(options.get("reference_track") or 0), len(info_t["audio"]) - 1)
-    gain = float(d.get("reference_gain") or 1.0)
+    gain = _reference_base(d)
     from . import editcache
 
     # the peaks found before, kept in the reference's work folder for both videos as they are
@@ -300,6 +300,29 @@ LAYOUTS = {
     "7.1": ["L", "R", "C", "LFE", "Lb", "Rb", "Ls", "Rs"],
 }  # fmt: skip
 DEFAULT_LAYOUT = {1: "mono", 2: "stereo", 3: "2.1", 4: "quad", 5: "5.0", 6: "5.1", 7: "6.1", 8: "7.1"}
+
+
+def _reference_base(d: dict) -> float:
+    """The level (linear) of the reference audio where the level of its range is not known yet: the overall
+    baseline the analysis measured (as the export's, audio/reference_level), or the overall level of before."""
+    g = (d.get("loudness") or {}).get("gain_db")
+    return 10 ** (float(g) / 20) if g is not None else float(d.get("reference_gain") or 1.0)
+
+
+def _reference_fmt(d: dict, layout: str, fmt: str) -> str:
+    """How the reference audio is brought to the channels of the source audio, as the export does and as its level
+    is measured (audio/reference_level: heard_channels and spread, in floating point): to one channel for a source
+    actually mono, to two for one actually stereo, placed in its channels with signal; otherwise as the rest."""
+    m = (d.get("loudness") or {}).get("source_mix")
+    if not m:
+        return fmt
+    channels = int(m["channels"])
+    n = {"mono": 1, "stereo": 2}.get(m["effective"], channels)
+    if n >= channels or len(LAYOUTS.get(layout, [])) != channels:
+        return fmt
+    pan = "|".join(f"c{int(c)}=c{kk % n}" for kk, c in enumerate(m["active"]))
+    return (f"aresample={SR},aformat=sample_fmts=fltp:sample_rates={SR}:channel_layouts={'mono' if n == 1 else 'stereo'},"
+            f"pan={layout}|{pan}")  # fmt: skip
 
 
 def source_layout(d: dict, source: str) -> tuple:
@@ -382,8 +405,9 @@ def build_graph(d: dict, source: str, reference: str, t: float, keep_pitch: bool
         raise RuntimeError("the source has no audio or the reference has no picture")
     idx_s, sr_s = info_s["audio"][track_s]
     src, ref = _escape(source), _escape(reference)
-    gain = float(d.get("reference_gain") or 1.0)
+    gain = _reference_base(d)
     fmt = f"aresample={SR},aformat=sample_fmts=fltp:sample_rates={SR}:channel_layouts={layout}"
+    rfmt = _reference_fmt(d, layout, fmt)  # (the reference audio: as the export brings it to these channels)
     if abs(speed - 1) < 1e-6:
         tempo = ""
     elif keep_pitch:
@@ -477,7 +501,7 @@ def build_graph(d: dict, source: str, reference: str, t: float, keep_pitch: bool
                             + (f"{eq.ffmpeg_filter(c)}," if c is not None else "")
                             + f"atrim=start={info_t['start'] + c0:.6f}:duration={b - a + ext + 0.5:.6f},"
                             f"asetpts=PTS-{info_t['start'] + c0:.6f}/TB,{TIMING},"
-                            f"{fmt},volume={gain * vol:.6f},", ext, xf, fin, fout, a0)  # fmt: skip
+                            f"{rfmt},volume={gain * vol:.6f},", ext, xf, fin, fout, a0)  # fmt: skip
             continue
         if mute[0]:  # A1 muted (the editor's M or S)
             silence(a, b, ext, xf)
@@ -504,14 +528,17 @@ def build_graph(d: dict, source: str, reference: str, t: float, keep_pitch: bool
         else:
             lines.append(f"{cur}{labels[k]}concat=n=2:v=0:a=1{out}")
         cur = out
-    if not mute[1] and info_t["audio"]:  # A2 heard: the whole reference audio as it is, mixed with A1
+    if not mute[1] and info_t["audio"]:  # A2 heard: the whole reference audio, mixed with A1
         idx_t = info_t["audio"][max(track_t, 0)][0]
         stop = end if end is not None else total
         n = int(round(stop * SR)) - int(round(t * SR))
+        # (as loud as the source audio: the level the editor gives it, editor/levels.reference_track_gain_db)
+        a2 = 10 ** (float(d.get("reference_track_gain_db") or 0.0) / 20)
         lines.append(f"amovie={ref}:s={idx_t}:sp={max(t - 3, 0):.3f}:format_opts=analyzeduration=20000000,"
                      f"atrim=start={info_t['start'] + t:.6f}:duration={stop - t + 0.5:.6f},"
-                     f"asetpts=PTS-{info_t['start'] + t:.6f}/TB,{TIMING},{fmt},apad,atrim=end_sample={n},"
-                     f"asetpts=PTS-STARTPTS[a2]")  # fmt: skip
+                     f"asetpts=PTS-{info_t['start'] + t:.6f}/TB,{TIMING},{rfmt},"
+                     + (f"volume={a2:.6f}," if abs(a2 - 1) > 1e-9 else "")
+                     + f"apad,atrim=end_sample={n},asetpts=PTS-STARTPTS[a2]")  # fmt: skip
         lines.append(f"{cur}[a2]amix=inputs=2:duration=first:normalize=0[out1]")
     else:
         lines.append(f"{cur}anull[out1]")

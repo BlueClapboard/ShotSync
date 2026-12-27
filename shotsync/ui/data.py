@@ -366,14 +366,16 @@ def use_tracks(d: dict, source: str = "", reference: str = "") -> None:
 
 
 def waveform(path: str, reference: str = "") -> tuple:
-    """Waveform of a video for the editor, as Premiere draws it: for every 10 ms the lowest and the highest
-    point of the wave (int8 pairs, full scale = ±127, all channels mixed), from the audio that the analysis
-    keeps in the reference's work folder (nothing is decoded or written). Returns (bytes, speed of that audio),
-    or (b"", 0) if there is none. Closer, the editor asks for the real samples (samples())."""
+    """Waveform of a video for the editor, at the real level of its audio: for every 10 ms the lowest and the
+    highest sample of the track with all its channels (int8 pairs, full scale = ±127; audio.wavepeaks: not the mix
+    the sync is measured on, which adds the channels up and looked clipped where the audio does not clip), on the
+    timeline of the audio of the analysis. Kept in the reference's work folder (made in the analysis; for an
+    analysis made before, once here from the original). Returns (bytes, speed of that audio), or (b"", 0) if there
+    is none. Closer, the editor asks for the real samples (samples())."""
     import numpy as np
 
+    from ..audio import wavepeaks
     from ..playback import editcache
-    from ..video.reader import cache_write, track_suffix
 
     p = Path(path)
     tg = Path(reference) if reference else p
@@ -382,31 +384,26 @@ def waveform(path: str, reference: str = "") -> tuple:
         return b"", 0.0
     key = (str(cache), cache.stat().st_mtime)
     if key not in PEAKS:
-        # kept in the work folder (small: 2 bytes per 10 ms), made again when the audio of the analysis changes
-        kept = audio_cache(p, ".wave.npz", tg)
         try:
-            with np.load(kept) as d:
-                if float(d["of"]) != key[1]:
-                    raise ValueError
-                PEAKS[key] = (d["mm"].tobytes(), float(d["speed"]))
+            with np.load(cache) as d:  # (only what it needs: the speed and the track of the audio of the analysis)
+                speed, track = float(d["speed"]), int(d["track"])
         except (OSError, ValueError, KeyError):
+            return b"", 0.0
+        # kept in the work folder (small: 2 bytes per 10 ms), made again when the audio of the analysis changes
+        mm = wavepeaks.load(audio_cache(p, wavepeaks.SUFFIX, tg), p, speed)
+        if mm is None:
             with editcache.HEAVY:  # (the editor's one-off jobs, one at a time)
-                with np.load(cache) as d:
-                    x, sr, speed = d["x"], int(d["sr"]), float(d["speed"])
-                n = max(1, sr // PEAKS_RATE)
-                m = len(x) // n
-                x = x[: m * n].reshape(m, n)
-                lo = np.clip(np.round(x.min(axis=1) * 127), -127, 127).astype(np.int8)
-                hi = np.clip(np.round(x.max(axis=1) * 127), -127, 127).astype(np.int8)
-                mm = np.stack([lo, hi], axis=1)
+                try:
+                    mm = wavepeaks.from_original(p, track, speed)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    mm = None
+            if mm is None:
+                return b"", 0.0
             try:
-                from ..utils import save_npz
-
-                save_npz(cache_write(p, track_suffix(".wave.npz", TRACKS.get(str(p), 0)), tg), mm=mm, speed=speed,
-                         of=key[1])  # fmt: skip
+                wavepeaks.save(p, track, speed, mm, tg)
             except OSError:
                 pass
-            PEAKS[key] = (mm.tobytes(), speed)
+        PEAKS[key] = (mm.tobytes(), speed)
         if len(PEAKS) > 2:  # one film at a time is enough (the two versions of the open analysis)
             PEAKS.pop(next(iter(PEAKS)))
     return PEAKS[key]
@@ -418,12 +415,14 @@ SAMPLES_RATE = 48000  # the real waveform of the editor, at the sample
 
 def samples(path: str, reference: str, t0: float, dur: float) -> tuple:
     """The real wave of a video between t0 and t0 + dur (in the timeline of the audio of the analysis, i.e.
-    with its speed corrected), all channels mixed, int16 at 48 kHz, decoded from the original: the editor
-    asks for it when it is zoomed in closer than the 10 ms of waveform(). Returns (bytes, the exact start)."""
+    with its speed corrected), each of its channels as it is (the real level; int16 at 48 kHz, interleaved),
+    decoded from the original: the editor asks for it when it is zoomed in closer than the 10 ms of waveform().
+    Where it is exactly is found with the mix of its channels, as the audio of the analysis (_lag). Returns
+    (bytes, the exact start, channels)."""
     p = Path(path)
     cache = audio_cache(p, ".measure_audio.npz", reference)
     if not p.is_file() or not cache.is_file():
-        return b"", t0
+        return b"", t0, 1
     begin = max(0.0, t0)
     key = (str(p), str(cache), begin, round(dur, 3))
     if key not in SAMPLES:
@@ -431,7 +430,9 @@ def samples(path: str, reference: str, t0: float, dur: float) -> tuple:
             SAMPLES.pop(next(iter(SAMPLES)))
         x, sr8, track, speed = _measure_audio(cache)
         data = _decode_window(p, track, speed, begin / speed, dur / speed)
-        SAMPLES[key] = (data, float(begin + _lag(str(p), data, x, sr8, begin)))  # (a plain float for the header)
+        shown = _decode_window(p, track, speed, begin / speed, dur / speed, channels=True)
+        SAMPLES[key] = (shown, float(begin + _lag(str(p), data, x, sr8, begin)),  # (a plain float for the header)
+                        _CHANNELS.get((str(p), track), 1))  # fmt: skip
     return SAMPLES[key]
 
 
@@ -485,6 +486,7 @@ def _lag(key: str, data: bytes, x, sr8: int, u0: float) -> float:
 
 
 _START = {}
+_CHANNELS = {}  # (video, track) -> channels of the track (the close-up waveform)
 
 
 def clip_peaks(path: str, reference: str, ranges: list) -> list:
@@ -531,11 +533,13 @@ def clip_peaks(path: str, reference: str, ranges: list) -> list:
     return peaks
 
 
-def _decode_window(p: Path, track: int, speed: float, begin: float, length: float) -> bytes:
+def _decode_window(p: Path, track: int, speed: float, begin: float, length: float, channels: bool = False) -> bytes:
     """Decodes [begin, begin + length] s of the video's track (its own timeline, from the start of the file),
     exactly at the sample (a seek a little before, the timestamps kept as they are with -copyts and atrim at
     the exact time), and puts it on the timeline of the audio of the analysis: SAMPLES_RATE samples per
-    second of time·speed (interpolated here: ffmpeg's speed filters lose or add a few ms on a short piece)."""
+    second of time·speed (interpolated here: ffmpeg's speed filters lose or add a few ms on a short piece).
+    All its channels mixed (the mix the audio of the analysis is measured on), or, with channels, each channel as
+    it is (int16 interleaved: the real level, what the editor draws)."""
     import subprocess
 
     import numpy as np
@@ -552,22 +556,30 @@ def _decode_window(p: Path, track: int, speed: float, begin: float, length: floa
         except (ValueError, TypeError):
             _START[str(p)] = (0.0, 48000)
     start, sr = _START[str(p)]
+    if channels and (str(p), track) not in _CHANNELS:
+        try:
+            _CHANNELS[(str(p), track)] = int(audio_info(p, track)[1])
+        except (ValueError, TypeError, OSError):
+            return b""
+    ch = _CHANNELS.get((str(p), track), 1)
     t0 = start + begin
     seek = max(0.0, t0 - 2.0)
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{seek:.3f}", "-copyts", "-i", str(p), "-map", f"0:a:{track}", "-vn",
-           "-af", f"atrim=start={t0:.6f}:duration={length + 0.01:.6f},asetpts=PTS-STARTPTS",
-           "-ac", "1", "-f", "f32le", "-"]  # fmt: skip
-    # (in floating point, as the audio of the analysis that the waveform from afar comes from: mixed down to
-    # integers, ffmpeg lowers a track of several channels so that the mix cannot clip, 5.1 about three times)
+           "-af", f"atrim=start={t0:.6f}:duration={length + 0.01:.6f},asetpts=PTS-STARTPTS"]  # fmt: skip
+    cmd += ([] if channels else ["-ac", "1"]) + ["-f", "f32le", "-"]
+    # (in floating point, as the audio of the analysis: mixed down to integers, ffmpeg lowers a track of several
+    # channels so that the mix cannot clip, 5.1 about three times)
     try:
         raw = np.frombuffer(subprocess.run(cmd, capture_output=True, timeout=30).stdout, np.float32)
     except (OSError, subprocess.SubprocessError):
         return b""
+    k = ch if channels else 1
+    raw = raw[: len(raw) // k * k].reshape(-1, k)
     if not len(raw):
         return b""
     n = int(length * speed * SAMPLES_RATE)
     pos = np.arange(n) / (SAMPLES_RATE * speed) * sr  # where each output sample falls in the decoded piece
-    y = np.interp(pos, np.arange(len(raw)), raw) * 32767
+    y = np.stack([np.interp(pos, np.arange(len(raw)), raw[:, c]) for c in range(k)], axis=1) * 32767
     return np.clip(np.round(y), -32767, 32767).astype(np.int16).tobytes()
 
 
@@ -586,9 +598,11 @@ def tile(path: str, t: float, width: int) -> bytes:
 
 
 def _grab_frame(path: Path, t: float, width: int = 640) -> bytes:
-    """One frame of a video at time t, as JPEG (square pixels)."""
+    """One frame of a video at time t (from its first picture: video.origin), as JPEG (square pixels)."""
+    from ..video.origin import video_start
+
     r = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", f"{max(t, 0):.3f}", "-i", str(path), "-frames:v", "1", "-vf",
+        ["ffmpeg", "-v", "error", "-ss", f"{video_start(path) + max(t, 0):.3f}", "-i", str(path), "-frames:v", "1", "-vf",
          f"scale='trunc(iw*sar/2)*2':ih,scale={width}:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4",
          "-"],
         capture_output=True,

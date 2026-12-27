@@ -41,6 +41,12 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
         super().__init__(parent)
         self.m, self.source, self.reference, self.audio_speed = model, source, reference, audio_speed
         self.source_trim = 0.0  # the source audio that clips, lowered as a whole (dB): its waveform is drawn so
+        # the reference audio where it fills a range, drawn at the level it plays at (as the player: playback/graphs):
+        # the level of the reference audio for all of it (dB) and, from the editor, the level found for a range
+        # [a, b) (dB, or None while it is not known)
+        self.reference_gain_db = 0.0
+        self.gap_level = None
+        self.reference_track_gain_db = 0.0  # the whole reference audio: drawn at the level it plays at (dB, the editor's)
         self.a, self.b = 0.0, model.duration  # the part of the film shown (s)
         self.trk = {"picture": {"lock": False, "eye": True, "tg": True}, "frames": {"lock": True, "eye": True},
                     "source": {"lock": False, "mute": False, "solo": False, "tg": True},

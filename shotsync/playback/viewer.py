@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..video import stills
 from ..video.hwdec import hw, native
+from ..video.origin import frame_seek, video_start
 from . import editcache
 from .player import HIDDEN, Player
 
@@ -388,7 +389,7 @@ class EditorPlayer(Player):
     # --- the source, cut to its picture and sized to the reference's picture
 
     def _gray(self, path: str, t: float, vf: str, w: int, h: int):
-        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.3f}", "-i", path, "-map", "0:v:0", "-frames:v", "1",
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{video_start(path) + max(0.0, t):.3f}", "-i", path, "-map", "0:v:0", "-frames:v", "1",
                             "-vf", vf + f",scale={w}:{h},format=gray", "-f", "rawvideo", "pipe:1"],
                            capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         return np.frombuffer(r.stdout[: w * h], np.uint8).reshape(h, w) if len(r.stdout) >= w * h else None
@@ -515,7 +516,7 @@ class EditorPlayer(Player):
                 if first > last or gen != self.gen:
                     continue
             p = subprocess.Popen(
-                ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{max(0.0, (first - 0.5) / self.src_fps):.4f}",
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", *hw(), "-ss", f"{frame_seek(self.source, first, self.src_fps):.4f}",
                  "-i", self.source, "-map", "0:v:0", "-frames:v", str(last - first + 1), "-vf", native(self.source) + self.src_filter,
                  "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],  # each frame once (no repeated frames)
                 stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
@@ -696,7 +697,7 @@ class EditorPlayer(Player):
 
     def _ffmpeg_reference(self, t: float, w: int, h: int, fast: bool):
         quick = ["-threads", "2", "-skip_frame", "nokey"] if fast else []
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *quick, "-ss", f"{t:.4f}",
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *quick, "-ss", f"{video_start(self.reference) + t:.4f}",
                             "-i", self.reference, "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgb24",
                             "-f", "rawvideo", "pipe:1"], capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         return QImage(r.stdout[: w * h * 3], w, h, w * 3, QImage.Format_RGB888).copy() if len(r.stdout) >= w * h * 3 else None
@@ -704,7 +705,7 @@ class EditorPlayer(Player):
     def _ffmpeg_source(self, t: float, fast: bool):
         quick = ["-threads", "2", "-skip_frame", "nokey"] if fast else []
         fw, fh = self.src_size
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *quick, "-ss", f"{t:.4f}", "-i", self.source,
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *quick, "-ss", f"{video_start(self.source) + t:.4f}", "-i", self.source,
                             "-map", "0:v:0", "-frames:v", "1", "-vf", self.src_filter, "-f", "rawvideo", "pipe:1"],
                            capture_output=True, creationflags=HIDDEN, check=False)  # fmt: skip
         return QImage(r.stdout[: fw * fh * 3], fw, fh, fw * 3, QImage.Format_RGB888).copy() if len(r.stdout) >= fw * fh * 3 else None

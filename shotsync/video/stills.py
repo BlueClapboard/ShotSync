@@ -23,6 +23,7 @@ import threading
 from collections import OrderedDict
 
 from ..resources import hw_decode
+from .origin import video_start
 
 FORWARD = 1.5  # s: a frame up to this much after the last one read is reached by decoding on, without seeking
 _KEEP = 4  # decoders kept open (the source and the reference of the last films opened)
@@ -140,8 +141,10 @@ class StillReader:
         except Exception:  # noqa: BLE001
             pass
         self.tb = float(self.stream.time_base)
-        st = self.container.start_time  # (µs) 'ffmpeg -ss t' counts from the start of the file, as here
-        self.start = st / 1_000_000 if st is not None else 0.0
+        # the times asked count from the first picture (frame f at f/fps, as the analysis counts the frames):
+        # the start of the file plus where its picture starts in it (video.origin)
+        st = self.container.start_time  # (µs)
+        self.start = (st / 1_000_000 if st is not None else 0.0) + video_start(path)
         self.fps = float(self.stream.average_rate or self.stream.guessed_rate or 24)
         self.packets = None  # the demuxer, where it is
         self.pending = []  # frames decoded and not handed out yet

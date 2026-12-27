@@ -447,6 +447,26 @@ class TimelineDrawing:
             if d["segments_edited"][i]:
                 g.fillRect(QRectF(c["x0"] + 1, r["y"] + 1.5, max(c["x1"] - c["x0"] - 2, 1), 2), QColor("#f2f2f2"))
 
+    def reference_drawn_gain(self, p0: float, p1: float, gg: float, D: float, wave: Wave) -> float:
+        """The gain (dB) the reference audio of the range [p0, p1) is drawn with: the one it plays with in the editor
+        (playback/graphs): the level found for the range, as the export's, or, while it is not known, the level of
+        the reference audio for all of it and the one set here; raised above the original, not above -1 dBFS."""
+        from ...playback.graphs import CLIP_CEILING
+
+        lv = self.gap_level(p0, p1) if self.gap_level else None
+        db = float(lv) if lv is not None else self.reference_gain_db + gg
+        if db > 0:
+            peak = wave.peak(p0 - D, p1 - D)
+            if peak and peak * 10 ** (db / 20) > CLIP_CEILING:
+                db = max(20 * math.log10(CLIP_CEILING / peak), 0.0)
+        return db
+
+    @staticmethod
+    def no_wave_text(w: Wave) -> str:
+        """What a track without its waveform says: that it is being prepared (the first time the editor reads the
+        whole audio, minutes), or that there is no saved audio to draw it."""
+        return T("Preparing the waveform…") if w.loading else T("No saved audio to draw the waveform (analyse again).")
+
     def draw_wave(self, g, r: dict, wave: Wave, t0: float, t1: float, A: float, k: float, color: str, gain_db=0.0) -> None:
         if wave is None or wave.mm is None:
             return
@@ -474,9 +494,11 @@ class TimelineDrawing:
         if sec_px * SR < 1:  # closer than one sample per pixel: the wave through its samples
             n0 = math.floor(U(self.t(x0)) * SR) - 1
             n1 = math.ceil(U(self.t(x1)) * SR) + 1
-            pts = []
-            for n in range(min(n0, n1), max(n0, n1) + 1):
-                v = wave.fine_sample(n)
+            # (of the channel with the most signal in the part shown: a real wave at its real level)
+            ch = wave.loudest(min(n0, n1) / SR, max(n0, n1) / SR)
+            pts = [] if ch is not None else None
+            for n in range(min(n0, n1), max(n0, n1) + 1) if ch is not None else ():
+                v = wave.fine_sample(n, ch)
                 if v is None:
                     pts = None
                     break
@@ -533,7 +555,8 @@ class TimelineDrawing:
                     c = self.draw_clip(g, p0, p1, r, theme.CLIP_COLORS["reference"],
                                        T("Reference audio") + (f" · {D * 1000:+.1f} ms" if abs(D) > 1e-9 else "")
                                        + (f" · {'+' if gg > 0 else ''}{gg:g} dB" if gg else ""))  # fmt: skip
-                    self.draw_wave(g, c, wt, max(p0, self.a), min(p1, self.b), D, 1, "rgba(205,224,245,.75)", gg)
+                    self.draw_wave(g, c, wt, max(p0, self.a), min(p1, self.b), D, 1, "rgba(205,224,245,.75)",
+                                   self.reference_drawn_gain(p0, p1, gg, D, wt))  # fmt: skip
                     self.draw_eq_mark(g, p0, p1, r)
                 continue
             x0, x1 = max(self.x(p0), LABEL), min(self.x(p1), LABEL + self.track_width())
@@ -569,7 +592,7 @@ class TimelineDrawing:
         if w.mm is None:
             g.setFont(self.font_label)
             g.setPen(QColor(theme.MUTED))
-            g.drawText(QPointF(LABEL + 10, r["y"] + r["h"] - 10), T("No saved audio to draw the waveform (analyse again)."))
+            g.drawText(QPointF(LABEL + 10, r["y"] + r["h"] - 10), self.no_wave_text(w))
 
     def draw_eq_mark(self, g, p0: float, p1: float, r: dict) -> None:
         """«EQ» on a reference audio range that has an equalization (EQ Match, or the automatic one)."""
@@ -623,9 +646,9 @@ class TimelineDrawing:
         if w.mm is None:
             g.setFont(self.font_label)
             g.setPen(QColor("#d6e2ef"))
-            g.drawText(QPointF(LABEL + 10, c["y"] + c["h"] / 2), T("No saved audio to draw the waveform (analyse again)."))
+            g.drawText(QPointF(LABEL + 10, c["y"] + c["h"] / 2), self.no_wave_text(w))
             return
-        self.draw_wave(g, c, w, self.a, self.b, 0, 1, "rgba(210,228,248,.8)")
+        self.draw_wave(g, c, w, self.a, self.b, 0, 1, "rgba(210,228,248,.8)", self.reference_track_gain_db)
 
     def draw_markers(self, g, rows: dict) -> None:
         for m in self.m.model["markers"]:

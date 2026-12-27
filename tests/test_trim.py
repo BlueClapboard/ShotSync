@@ -58,11 +58,15 @@ def test_the_baseline_is_that_of_the_source_lowered(monkeypatch):
     def run(peak):
         monkeypatch.setattr(TL, "_profile", lambda path, track, speed, label, with_peak=False:
                             ((ls, peak) if with_peak else ls) if path == "s" else lt)  # fmt: skip
+        monkeypatch.setattr(TL, "heard_profile", lambda path, track, mix, label: lt)  # (the reference as it is heard)
+        monkeypatch.setattr("shotsync.audio.extraction.analyse_mix",  # (the module as the code imports it now)
+                            lambda path, track: extraction.ChannelMix(2, [0, 1], "stereo", ""))  # fmt: skip
         args = argparse.Namespace(source="s", source_track=0, reference="r", reference_track=0)
         return TL.measure_baseline([AudioSegment(0.0, 60.0, 0.0)], args, 1.0)
 
     a, b = run(-3.0), run(0.8)
     assert a["source_trim_db"] == 0.0 and b["source_trim_db"] == -1.8 and b["source_peak_db"] == 0.8
+    assert a["source_mix"] == {"channels": 2, "active": [0, 1], "effective": "stereo"}  # (kept for the editor)
     assert abs(b["gain_db"] - (a["gain_db"] - 1.8)) < 1e-6 and abs(b["ceiling"] - (a["ceiling"] - 1.8)) < 1e-6
 
 
@@ -151,3 +155,45 @@ def test_the_preview_plays_it_lowered(monkeypatch):
     v = f"volume={10 ** (-1.8 / 20):.6f}"
     assert v not in plain and low.count(v) == 2
     assert [x for x in low.split(";") if "r.mkv" in x and "amovie" in x] == [x for x in plain.split(";") if "r.mkv" in x and "amovie" in x]
+
+
+def test_the_whole_reference_audio_plays_as_loud_as_the_source(monkeypatch):
+    """A2 heard: the whole reference audio at the level the editor gives it (as loud as the source audio); the
+    synced audio as it was."""
+    from shotsync.playback import graphs
+
+    monkeypatch.setattr(graphs, "_probe", lambda p: {"audio": [(1, 48000)], "video": [0], "start": 0.0,
+                                                     "layouts": [(2, "stereo")]})  # fmt: skip
+    d = {"reference": {"frames": 750, "fps": 25.0}, "audio_speed": 1.0, "options": {},
+         "audio": [{"start": 0.0, "end": 10.0, "A": 0.0}, {"start": 20.0, "end": 30.0, "A": 0.0}]}
+    plain, _ = graphs.build_graph(d, "s.mkv", "r.mkv", 0.0, False, False, mute=(False, False))
+    low, _ = graphs.build_graph({**d, "reference_track_gain_db": -9.1}, "s.mkv", "r.mkv", 0.0, False, False, mute=(False, False))
+    v = f"volume={10 ** (-9.1 / 20):.6f}"
+    a2 = [x for x in low.split(";") if "[a2]" in x and "amovie" in x]
+    assert v not in plain and len(a2) == 1 and v in a2[0] and low.count(v) == 1
+    assert [x for x in low.split(";") if "[a2]" not in x] == [x for x in plain.split(";") if "[a2]" not in x]
+    muted, _ = graphs.build_graph({**d, "reference_track_gain_db": -9.1}, "s.mkv", "r.mkv", 0.0, False, False)
+    assert v not in muted  # (A2 not heard: nothing changes)
+
+
+def test_the_reference_audio_plays_as_the_export_brings_it(monkeypatch):
+    """The player brings the reference audio to the channels of the source audio as the export does (one channel
+    for a source actually mono, in its channels with signal) and, where the level of a range is not known yet,
+    plays it at the overall baseline of the analysis."""
+    from shotsync.playback import graphs
+
+    monkeypatch.setattr(graphs, "_probe", lambda p: {"audio": [(1, 48000)], "video": [0], "start": 0.0,
+                                                     "layouts": [(2, "stereo")]})  # fmt: skip
+    d = {"reference": {"frames": 750, "fps": 25.0}, "audio_speed": 1.0, "options": {}, "reference_gain": 0.5,
+         "audio": [{"start": 0.0, "end": 10.0, "A": 0.0}, {"start": 20.0, "end": 30.0, "A": 0.0}]}
+    stereo = {"channels": 2, "active": [0, 1], "effective": "stereo"}
+    mono = {"channels": 2, "active": [0, 1], "effective": "mono"}
+    plain, _ = graphs.build_graph({**d, "loudness": {"gain_db": -9.0, "source_mix": stereo}}, "s.mkv", "r.mkv", 0.0,
+                                  False, False, mute=(False, False))  # fmt: skip
+    one, _ = graphs.build_graph({**d, "loudness": {"gain_db": -9.0, "source_mix": mono}}, "s.mkv", "r.mkv", 0.0,
+                                False, False, mute=(False, False))  # fmt: skip
+    pan = "channel_layouts=mono,pan=stereo|c0=c0|c1=c0"
+    refs = [x for x in one.split(";") if "r.mkv" in x and "amovie" in x]
+    assert pan not in plain and refs and all(pan in x for x in refs)  # (the range and A2: both)
+    assert all(pan not in x for x in one.split(";") if "s.mkv" in x)  # (the source audio as it was)
+    assert f"volume={10 ** (-9 / 20):.6f}" in plain and "volume=0.500000" not in plain  # (the baseline, not reference_gain)

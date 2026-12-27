@@ -161,12 +161,14 @@ def _extract_audio(
 def extract_measure_and_loudness(path: Path, track: int, sr: int, speed: float, loud_sr: int, loud_file,
                                  progress_label: str | None = None, time_origin: float | None = None,
                                  report=None, spec_sr: int | None = None, spec_file=None,
-                                 peak_file=None) -> bytes:  # fmt: skip
+                                 peak_file=None, heard_channels: int | None = None, heard_file=None) -> bytes:  # fmt: skip
     """In one reading of the file, the audios the analysis measures: mono at sr Hz (returned, f32, exactly as
     extract_audio(path, track, sr, 1, speed, "f32le")), with its own channels at loud_sr Hz the one its loudness
     is measured on (s16 to loud_file) and, if spec_file is given, mono at spec_sr Hz the one its spectrum is
     measured on (s16 to spec_file, audio/eq). If peak_file is given, the loudest sample of the track with its
-    speed and pitch corrected, before it is resampled, in floating point (see read_peak)."""
+    speed and pitch corrected, before it is resampled, in floating point (see read_peak). If heard_file is given,
+    brought to heard_channels at loud_sr Hz in floating point (f32 to heard_file, exactly as extract_audio(path,
+    track, loud_sr, heard_channels, speed, "f32le"): the reference audio as it is heard, audio/reference_level)."""
     filters = _audio_filters(path, track, sr, speed, "f32le")
     k = next((i for i, f in enumerate(filters) if f.startswith("aresample=") and f != TIMING), len(filters))
     before, after = filters[:k], filters[k:]  # (the resampling and what follows it: one per output)
@@ -180,16 +182,20 @@ def extract_measure_and_loudness(path: Path, track: int, sr: int, speed: float, 
         before = [f"asetpts=PTS-{time_origin:.6f}/TB"] + before
     if peak_file is not None:
         before = before + [peak_filter(peak_file)]
-    n = 3 if spec_file is not None else 2
-    graph = (f"[0:a:{track}]{','.join(before)},asplit={n}[m][l]{'[s]' if n == 3 else ''};"
+    outs = "[m][l]" + ("[s]" if spec_file is not None else "") + ("[h]" if heard_file is not None else "")
+    graph = (f"[0:a:{track}]{','.join(before)},asplit={outs.count('[')}{outs};"
              f"[m]{','.join(after)}[mo];[l]{','.join(at(loud_sr))}[lo]")  # fmt: skip
-    if n == 3:
+    if spec_file is not None:
         graph += f";[s]{','.join(at(spec_sr))}[so]"
+    if heard_file is not None:
+        graph += f";[h]{','.join(at(loud_sr))}[ho]"
     cmd += ["-i", str(path), "-filter_complex", graph,
             "-map", "[mo]", "-ac", "1", "-f", "f32le", "-",
             "-map", "[lo]", "-f", "s16le", str(loud_file)]  # fmt: skip
-    if n == 3:
+    if spec_file is not None:
         cmd += ["-map", "[so]", "-ac", "1", "-f", "s16le", str(spec_file)]
+    if heard_file is not None:
+        cmd += ["-map", "[ho]", "-ac", str(int(heard_channels)), "-f", "f32le", str(heard_file)]
     if progress_label or report is not None:
         return ffmpeg_with_progress(cmd, progress_label or "", duration(path) * speed, capture=True, report=report)
     return subprocess.run(cmd, capture_output=True, check=True).stdout
@@ -323,15 +329,16 @@ class ChannelMix:
 _MIXES = {}
 
 
-def analyse_mix(path: Path, track: int) -> ChannelMix:
-    """Channel layout of a track (cached): which channels carry signal and the actual mix."""
+def analyse_mix(path: Path, track: int, quiet: bool = False) -> ChannelMix:
+    """Channel layout of a track (cached): which channels carry signal and the actual mix. quiet: without showing
+    how far it is (in the background, while the picture is analysed)."""
     key = (str(path), track)
     if key not in _MIXES:
-        _MIXES[key] = _analyse_mix(path, track)
+        _MIXES[key] = _analyse_mix(path, track, quiet)
     return _MIXES[key]
 
 
-def _analyse_mix(path: Path, track: int) -> ChannelMix:
+def _analyse_mix(path: Path, track: int, quiet: bool = False) -> ChannelMix:
     """Finds the ACTUAL mix of a track: a 2-channel track with identical L and R is mono; a 5.1 with only
     the centre channel is mono; with only L and R it is stereo..."""
     sr, channels, layout = audio_info(path, track)
@@ -343,12 +350,14 @@ def _analyse_mix(path: Path, track: int) -> ChannelMix:
     dur = float(out.stdout.strip() or 60)
     chunks = []
     for k in range(10):  # 10 chunks of 15 s spread over the film
-        progress_bar(_t("analysing the source audio channel layout"), k, 10)
+        if not quiet:
+            progress_bar(_t("analysing the source audio channel layout"), k, 10)
         start = dur * (k + 0.5) / 10 - 7.5
         raw = extract_audio(path, track, 8000, None, 1.0, "f32le", begin=max(start, 0), chunk_duration=15)
         chunks.append(np.frombuffer(raw, np.float32).reshape(-1, channels))
-    progress_bar(_t("analysing the source audio channel layout"), 1, 1)
-    log.info("")
+    if not quiet:
+        progress_bar(_t("analysing the source audio channel layout"), 1, 1)
+        log.info("")
     x = np.concatenate(chunks)
     rms = np.sqrt((x.astype(np.float64) ** 2).mean(axis=0))
     active_channels = [c for c in range(channels) if rms[c] > rms.max() * 10 ** (-50 / 20)]  # > -50 dB
