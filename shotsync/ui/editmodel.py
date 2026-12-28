@@ -92,6 +92,8 @@ class EditModel:
     drag_leaves_silence = True  # what a drag leaves without source audio is silence (False: the reference audio)
     levels_follow_ranges = True  # the level set for a reference range follows it (False: kept at its time, as before)
     sample_units = False  # the audio moves by samples (the editor's audio units; Alt in a drag: the other one), not frames
+    forced_parsed = None  # the lines of the S1 track as read (output/forced_subs.read_origin, with its "origin"): not saved
+    forced_sel = None  # the line of S1 selected: (a, b), its times in the subtitles
 
     def __init__(self, raw: dict, fps: float, duration: float):
         """``raw``: the "raw" part of the editor's data (data.analysis_model): ratio, frames, segments,
@@ -105,6 +107,8 @@ class EditModel:
                                     "gap_offsets": raw.get("gap_offsets") or [], "ref_cuts": raw.get("ref_cuts") or [],
                                     "blanks": raw.get("blanks") or []})  # fmt: skip
         self.model["refs"] = refs_of(raw.get("ref_markers"))
+        if raw.get("forced_subs"):  # the S1 track: where its lines come from, its rule, the lines changed by hand
+            self.model["forced_subs"] = copy.deepcopy(raw["forced_subs"])
         # the unverified ranges of the picture (between two segments with the same offset, where the picture does
         # not look alike enough), where the analysis found them on the reference timeline: they belong to the
         # picture, so they stay there when the audio clip marked unverified is moved
@@ -239,6 +243,7 @@ class EditModel:
             self._anchor_gap_gains()
             self._anchor_gap_eq()
         d["xfades"] = self._xfades()
+        d["forced"] = self._forced()
         diffs, segs = [], M["segments"]
         for k in range(len(segs) + 1):
             L = segs[k - 1] if k > 0 else None
@@ -1710,10 +1715,83 @@ class EditModel:
 
     # --- saving ------------------------------------------------------------------------------------------
 
+    # --- the forced subtitles (track S1): output/forced_subs ------------------------------------------------
+
+    def forced_ranges(self) -> list:
+        """Where the reference audio plays (the A1 ranges without source audio, not left silent), the pieces
+        of a reference clip cut by the editor joined again."""
+        out = []
+        for a, b, blank in self.d.get("a1gaps") or []:
+            if blank:
+                continue
+            if out and abs(out[-1][1] - a) < 1e-6:
+                out[-1] = (out[-1][0], b)
+            else:
+                out.append((a, b))
+        return out
+
+    def _forced(self) -> list:
+        from ..output import forced_subs
+
+        F, P = self.model.get("forced_subs"), self.forced_parsed
+        if not F or not P or not forced_subs.same_origin(P.get("origin"), F.get("origin")):
+            return []
+        return forced_subs.choose(P["lines"], self.forced_ranges(), F.get("rule"), F.get("edits"), 1.0 / self.fps)
+
+    def forced_line(self, key):
+        """The line of S1 of those times (a, b) in the subtitles, as derive left it, or None."""
+        if key is None:
+            return None
+        return next((x for x in self.d.get("forced") or [] if abs(x["a"] - key[0]) < 1e-6 and abs(x["b"] - key[1]) < 1e-6), None)
+
+    def forced_new(self, origin: dict) -> None:
+        """The S1 track from those subtitles (or the same track from others: the changes by hand go)."""
+        from ..output import forced_subs
+
+        F = self.model.get("forced_subs")
+        if F and forced_subs.same_origin(F.get("origin"), origin):
+            return
+        self.model["forced_subs"] = {"origin": dict(origin), "rule": (F or {}).get("rule") or forced_subs.DEFAULT_RULE,
+                                     "edits": []}  # fmt: skip
+        self.forced_sel = None
+
+    def forced_rule(self, rule: str) -> None:
+        F = self.model.get("forced_subs")
+        if F:
+            F["rule"] = rule
+
+    def forced_remove(self) -> None:
+        self.model.pop("forced_subs", None)
+        self.forced_sel = None
+
+    def forced_toggle(self, key, on: bool) -> None:
+        """A line kept or left out by hand (what the rule says again: no change by hand)."""
+        from ..output import forced_subs
+
+        F, x = self.model.get("forced_subs"), self.forced_line(key)
+        if not F or x is None:
+            return
+        F["edits"] = forced_subs.set_edit(F.get("edits"), x, on=None if bool(on) == x["auto"] else bool(on))
+
+    def forced_edges(self, key, start: float, end: float) -> None:
+        """The edges of a line moved by hand (to where the rule leaves them: no change by hand)."""
+        from ..output import forced_subs
+
+        F, x = self.model.get("forced_subs"), self.forced_line(key)
+        if not F or x is None:
+            return
+        auto = forced_subs.choose([{k: x[k] for k in ("a", "b", "text", "raw")}], self.forced_ranges(), F.get("rule"),
+                                  None, 1.0 / self.fps)[0]  # fmt: skip
+        start, end = round(float(start), 3), round(float(end), 3)
+        F["edits"] = forced_subs.set_edit(F.get("edits"), x,
+                                          start=None if abs(start - auto["start"]) < 1e-6 else start,
+                                          end=None if abs(end - auto["end"]) < 1e-6 else end)  # fmt: skip
+
     def save_payload(self) -> dict:
         """What ui/editing.save_edits takes."""
         M = self.model
         return {"segments": M["segments"], "audio": M["audio"], "markers": M["markers"],
                 "gap_gains": M["gap_gains"], "blanks": M["blanks"], "gap_eq": M["gap_eq"],
                 "gap_offsets": M.get("gap_offsets") or [], "ref_cuts": M.get("ref_cuts") or [],
-                "ref_markers": [{"row": row, **m} for row in REFS for m in M["refs"][row]["markers"]]}  # fmt: skip
+                "ref_markers": [{"row": row, **m} for row in REFS for m in M["refs"][row]["markers"]],
+                "forced_subs": M.get("forced_subs")}  # fmt: skip

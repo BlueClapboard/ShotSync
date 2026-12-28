@@ -17,10 +17,12 @@ from .drops import TimelineDrops, TimelineRange
 from .heights import TimelineHeights
 from .keys import TimelineKeys
 from .mouse import TimelineMouse
+from .subs import TimelineSubs
 from .wave import Wave
 
 
-class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, TimelineRange, TimelineHeights, QWidget):
+class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, TimelineRange, TimelineHeights, TimelineSubs,
+               QWidget):  # fmt: skip
     """The tracks of the editor for an EditModel (shotsync.ui.editmodel)."""
 
     seek = Signal(float)  # the playhead moved by the user (s)
@@ -35,6 +37,8 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
     context = Signal(object, float, object)
     marker_edit = Signal()  # a double click on a marker: its text  # the right button: what is under it, the time, the global position
     view_changed = Signal()
+    forced_menu = Signal(object)  # the menu of the S1 track (its ▾): the global position
+    forced_changed = Signal()  # S1 changed (a line, its eye): the picture and the buttons, not the sound
     _waves_ready = Signal()  # (from the threads that read the waveforms)
 
     def __init__(self, model, source: str, reference: str, audio_speed: float = 1.0, parent=None):
@@ -82,6 +86,9 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
 
     def rows(self) -> dict:
         y, rows = RULER + 2, {}
+        if self.m.model.get("forced_subs"):  # (S1, the forced subtitles: above all, while there is one)
+            rows["subs"] = {"y": y, "h": theme.SUBS_HEIGHT, "label": "Forced"}
+            y += theme.SUBS_HEIGHT + GAP
         for k, label, h in theme.TRACKS:
             h = self.track_h.get(k, h) if hasattr(self, "track_h") else h
             rows[k] = {"y": y, "h": h, "label": label}
@@ -279,6 +286,8 @@ class Timeline(TimelineDrawing, TimelineMouse, TimelineKeys, TimelineDrops, Time
         if isinstance(msg, str):
             self.message.emit(T(msg))
         self.track_sel = None  # (what the tool A would move: found again when the mouse moves)
+        if self.height() != self.rows()["height"]:  # (S1 came or went: undone, done again)
+            self.subs_layout()
         self.edited.emit()
         self.selection_changed.emit()
         self.update()

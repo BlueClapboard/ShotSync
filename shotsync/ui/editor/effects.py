@@ -69,9 +69,10 @@ class ShapeButton(QPushButton):
 
 
 class EffectsPanel(QFrame):
-    """The panel: one section per kind of effect (the fades; the audio: EQ Match)."""
+    """The panel: one section per kind of effect (the fades; the audio: EQ Match; the subtitles: the forced
+    track, S1)."""
 
-    def __init__(self, on_double, on_eq_match=None, parent=None):
+    def __init__(self, on_double, on_eq_match=None, on_forced=None, parent=None):
         super().__init__(parent)
         self.setObjectName("effects")
         self.setStyleSheet("QFrame#effects { background:#202020; border:1px solid #2e2e2e; border-radius:6px; }")
@@ -94,6 +95,14 @@ class EffectsPanel(QFrame):
         if on_eq_match is not None:
             self.eq_btn.clicked.connect(on_eq_match)
         self.lay.addWidget(self.eq_btn)
+        self.lay.addSpacing(8)
+        self.section(T("Subtitles"))
+        self.forced_btn = QPushButton("＋ " + T("Forced subtitles track"))
+        self.forced_btn.setFocusPolicy(Qt.NoFocus)
+        self.forced_btn.setToolTip(T("Forced subtitles: of complete subtitles timed to the reference, only the lines where the reference audio plays"))
+        if on_forced is not None:
+            self.forced_btn.clicked.connect(on_forced)
+        self.lay.addWidget(self.forced_btn)
         self.lay.addStretch(1)
 
     def section(self, title: str) -> None:

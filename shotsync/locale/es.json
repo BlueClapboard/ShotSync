@@ -430,5 +430,10 @@
  "checking the doubtful frames added frame by frame": "comprobar los fotogramas dudosos añadidos fotograma a fotograma",
  "  shots added frame by frame with most of their frames doubtful for this video (they look like their source frame less than its sure frames, {0:.3f}): {1} doubtful frames compared with the detail; {2} shots left out ({3} frames)": "  planos añadidos fotograma a fotograma con la mayoría de sus fotogramas dudosos para este vídeo (se parecen a su fotograma de la fuente menos que sus fotogramas seguros, {0:.3f}): {1} fotogramas dudosos comparados con el detalle; {2} planos quedan fuera ({3} fotogramas)",
  "  {0} source frames shared at the join of two segments: each one stays where it looks more like the reference": "  {0} fotogramas de la fuente compartidos en la unión de dos segmentos: cada uno se queda donde más se parece a la referencia",
- "ShotSync's own tools are missing in its folder 'tools': {0}. Install ShotSync again.": "Faltan herramientas propias de ShotSync en su carpeta 'tools': {0}. Vuelve a instalar ShotSync."
+ "ShotSync's own tools are missing in its folder 'tools': {0}. Install ShotSync again.": "Faltan herramientas propias de ShotSync en su carpeta 'tools': {0}. Vuelve a instalar ShotSync.",
+ "reference track {0}": "pista {0} de la referencia",
+ "  forced subtitles ({0}): picture subtitles cannot be used, skipped": "  subtítulos forzados ({0}): los subtítulos de imagen no se pueden usar, se omiten",
+ "  forced subtitles ({0}): they cannot be read ({1}), skipped": "  subtítulos forzados ({0}): no se pueden leer ({1}), se omiten",
+ "Forced subtitles": "Subtítulos forzados",
+ "  forced subtitles ({0}, {1}): {2} lines where the reference audio plays -> {3}": "  subtítulos forzados ({0}, {1}): {2} frases donde suena el audio de la referencia -> {3}"
 }

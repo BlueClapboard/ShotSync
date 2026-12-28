@@ -115,11 +115,12 @@ class AnalysisView(WindowPage, WindowOptions, WindowRunning, WindowUpdates, QMai
         from ..data import find_analysis
 
         V, o = self.opts.V, self.opts
-        o.has_analysis, self.analysis_info = False, None
+        o.has_analysis, self.analysis_info, o.forced = False, None, None
         if V.get("reference"):
             try:
                 j = find_analysis(o.analysis_path(), V.get("reference") or "", V.get("source") or "", *o.audio_tracks())
                 o.has_analysis, self.analysis_info = bool(j.get("ok")), j
+                o.forced = j.get("forced") if j.get("ok") else None  # (the S1 track of the editor: one more subtitle)
             except Exception:  # noqa: BLE001
                 pass
         self.update_subtitle()

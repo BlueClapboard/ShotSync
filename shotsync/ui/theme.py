@@ -49,6 +49,9 @@ MARKER_COLORS = ("#f2c94c", "#e46a6a", "#5fc48a", "#5aa2ff", "#c084fc", "#f0f0f0
 
 # sizes of the editor's timeline (px)
 LABEL_WIDTH = 168
+SUBS_HEIGHT = 44  # the S1 track (forced subtitles: output/forced_subs), above the others while there is one
+FORCED = {"on": "#e6e8ec", "on_text": "#15171b", "off": "#2b2e34", "off_text": "#8a909b", "edge": "#c9ced6",
+          "badge": "#b5831f", "range": "rgba(76,127,181,.16)"}  # fmt: skip
 RULER_HEIGHT = 26
 TRACK_GAP = 2
 CLIP_STRIP = 14

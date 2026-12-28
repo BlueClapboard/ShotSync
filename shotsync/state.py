@@ -24,6 +24,7 @@ class RunState:
     clip_markers: list = field(default_factory=list)  # markers of the editor's clips: {kind: video/audio, t, text}
     gap_gains: list = field(default_factory=list)  # level over the automatic one in a reference audio range (editor): {t, gain_db}
     blank_ranges: list = field(default_factory=list)  # [start, end] (s) left silent in the editor where there is no source audio
+    forced_subs: dict | None = None  # the forced subtitles made in the editor (S1): their recipe (output/forced_subs)
     measure_audio: dict = field(default_factory=dict)  # source and reference audio at 8 kHz used to measure
     reference_gain_db: float | None = None  # overall reference audio gain measured while building the audio
     loudness: dict | None = None  # the overall baseline of the reference audio level, measured in the analysis

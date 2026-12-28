@@ -241,8 +241,41 @@ class CompareView(QWidget):
         p.setPen(QColor("#e6e8ec"))
         p.drawText(box, Qt.AlignCenter, text)
 
+    subtitle = ""  # the forced subtitle under the playhead (the editor's S1), over the reference picture
+
     def paintEvent(self, _):
         p = QPainter(self)
+        self._paint_pictures(p)
+        if self.subtitle and self.reference is not None:
+            self._paint_subtitle(p)
+
+    def _paint_subtitle(self, p: QPainter) -> None:
+        """The line at the bottom of the reference picture, white with a dark edge, as a player shows it."""
+        from PySide6.QtGui import QPainterPath
+
+        p.setClipping(False)
+        p.setOpacity(1)
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        r = self._reference_rect() if self.mode != "side" else self._fit(
+            self.reference.width(), self.reference.height(), QRectF((self.width() - 12) / 2 + 12, 0, (self.width() - 12) / 2, self.height()))
+        font = QFont("Segoe UI")
+        font.setPixelSize(max(12, round(r.height() * 0.055)))
+        font.setWeight(QFont.DemiBold)
+        p.setFont(font)
+        fm = p.fontMetrics()
+        rows = self.subtitle.split("\n")
+        lh = fm.height()
+        y = r.bottom() - r.height() * 0.06 - lh * (len(rows) - 1)
+        path = QPainterPath()
+        for row in rows:
+            row = fm.elidedText(row, Qt.ElideRight, int(r.width() * 0.94))
+            path.addText(QPointF(r.center().x() - fm.horizontalAdvance(row) / 2, y), font, row)
+            y += lh
+        p.setRenderHint(QPainter.Antialiasing)
+        p.strokePath(path, QPen(QColor(0, 0, 0, 220), max(2.0, font.pixelSize() / 8), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.fillPath(path, QColor("#ffffff"))
+
+    def _paint_pictures(self, p: QPainter) -> None:
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#0c0e12"))

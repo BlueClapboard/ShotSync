@@ -22,6 +22,7 @@ from ..editmodel import EditModel
 from ..i18n import T
 from ..timeline import Timeline
 from ..widgets import FlowLayout, Toast
+from .forced import EditorForced
 from .layout import EditorLayout
 from .levels import EditorLevels
 from .playing import EditorPlayback
@@ -29,7 +30,7 @@ from .tools import EditorTools
 from .widgets import MODES, TOOLS_STYLE, Viewer
 
 
-class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWidget):
+class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, EditorForced, QWidget):
     """The editor as a screen of the program window: the analysis view shows it in place of itself and comes
     back with "← Back" or Esc."""
 
@@ -38,6 +39,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
     pitch_changed = Signal(bool)  # the pitch changed in its list: the main window keeps the choice
     _match_ready = Signal()
     _levels_ready = Signal()  # (from the background: more levels of the reference audio known)
+    _forced_ready = Signal(object)  # (from the background: the lines of the forced subtitles read)
 
     def __init__(self, data: dict, keep_pitch: bool = True, silent_gaps: bool = False, eq_auto: bool = True,
                  polarity_option: str = "auto"):  # fmt: skip
@@ -153,6 +155,7 @@ class EditorScreen(EditorLayout, EditorPlayback, EditorTools, EditorLevels, QWid
         self.timeline.tool_changed.connect(lambda _t: (self._info(), self._tool_state()))
         self.timeline.context.connect(self._menu)
         self._sync_box()  # (Original / Waveform, as the analysis left it)
+        self._forced_setup()  # (S1, the forced subtitles: its lines read if the analysis has the track)
         self.timeline.marker_edit.connect(lambda: (self._tools(), self._focus("marker")))
         self.rebuild = QTimer(self)  # the player plays the changes, a moment after the last one
         self.rebuild.setSingleShot(True)

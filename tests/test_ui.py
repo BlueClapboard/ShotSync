@@ -1094,3 +1094,103 @@ def i18n_language():
     from shotsync.ui import i18n
 
     return i18n.language()
+
+
+# --- the forced subtitles (S1) ---------------------------------------------------------------------------------
+
+
+FORCED_SRT = """1
+00:00:01,000 --> 00:00:02,000
+Fuera.
+
+2
+00:00:04,800 --> 00:00:05,300
+Borde.
+
+3
+00:00:11,200 --> 00:00:11,800
+Dentro.
+"""
+# the analysis of the pair has source audio in [0, 5) and [5.6, 11): the reference audio plays in [5, 5.6) and
+# from 11 to the end
+
+
+def test_the_forced_track_is_made_edited_saved_and_exported(editor, pair, window):
+    from shotsync.output import forced_subs
+
+    tl, m = editor.timeline, editor.model
+    before = pair["analysis"].read_text(encoding="utf-8")
+    srt = pair["folder"] / "completos.spa.srt"
+    srt.write_text(FORCED_SRT, encoding="utf-8")
+    h0 = tl.height()
+    assert "subs" not in tl.rows() and editor.effects.forced_btn.isEnabled()
+    editor._forced_use(forced_subs.file_origin(srt))
+    wait_for(lambda: m.d.get("forced"), what="the lines of the forced subtitles")
+    rows = tl.rows()
+    assert rows["subs"]["y"] < rows["sync"]["y"] and tl.height() == h0 + rows["subs"]["h"] + 2  # (above all)
+    c = {x["text"]: x for x in m.d["forced"]}
+    assert not c["Fuera."]["on"] and c["Dentro."]["on"]
+    assert c["Borde."]["on"] and (c["Borde."]["start"], c["Borde."]["end"]) == pytest.approx((5.0, 5.3), abs=1e-3)
+    assert m.dirty and editor.save_btn.isEnabled()
+    # a click on a line leaves it out (and selects it: the information line says what it is)
+    r = rows["subs"]
+    x = c["Dentro."]
+    QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(round((tl.x(x["start"]) + tl.x(x["end"])) / 2), round(r["y"] + r["h"] / 2)))
+    assert not m.forced_line((x["a"], x["b"]))["on"] and m.forced_sel == (x["a"], x["b"])
+    assert editor.info.text()
+    m.undo()
+    editor._done(None)
+    assert m.forced_line((x["a"], x["b"]))["on"]
+    # the line under the playhead over the picture, while the eye of S1 is on
+    editor._seek(11.5)
+    editor._forced_picture()
+    assert editor.player.picture.subtitle == "Dentro."
+    tl.subs_eye = False
+    editor._forced_picture()
+    assert editor.player.picture.subtitle == ""
+    tl.subs_eye = True
+    # saved in the analysis: only its recipe
+    assert editor.save()
+    saved = json.loads(pair["analysis"].read_text(encoding="utf-8"))
+    assert saved["forced_subs"]["origin"]["path"] == str(srt) and saved["forced_subs"]["rule"] == "trim"
+    # the main window: one more subtitle to export, in the files and in the MKV, forced
+    window.check_analysis()
+    items = window.opts.sub_items()
+    assert any(it["id"] == "z1" for it in items)
+    mk = next(t for t in window.opts.mkv_items() if t["id"] == "z1")
+    assert mk["forced"] and mk.get("editor")
+    # the track removed: the timeline as high as before
+    editor._forced_edit(m.forced_remove)
+    assert "subs" not in tl.rows() and tl.height() == h0
+    m.saved = m.snapshot()
+    pair["analysis"].write_text(before, encoding="utf-8")  # (the next tests start from the analysis as it was)
+    original = pair["analysis"].with_name(pair["analysis"].name[: -len(".json")] + ".original.json")
+    if original.is_file():
+        original.unlink()
+    window.check_analysis()
+
+
+def test_the_export_writes_the_forced_subtitles(pair, tmp_path):
+    """main.forced_subtitles: the lines where the reference audio plays, in a file of its own name."""
+    from types import SimpleNamespace
+
+    from shotsync import main, state
+
+    srt = tmp_path / "completos.spa.srt"
+    srt.write_text(FORCED_SRT, encoding="utf-8")
+    seg = lambda a, b: SimpleNamespace(start=a, end=b)  # noqa: E731
+    reference = type("R", (), {"fps": FT, "__len__": lambda self: round(SECONDS * FT)})()
+    args = argparse.Namespace(reference=pair["reference"])
+    state.run.forced_subs = {"origin": {"kind": "file", "path": str(srt), "language": "spa"}, "rule": "trim",
+                             "edits": [{"a": 11.2, "b": 11.8, "on": False}]}  # fmt: skip
+    old_blank = list(state.run.blank_ranges)
+    state.run.blank_ranges[:] = []
+    try:
+        out, info = main.forced_subtitles(args, reference, [seg(0.0, 5.0), seg(5.6, 11.0)], tmp_path, [])
+    finally:
+        state.run.forced_subs = None
+        state.run.blank_ranges[:] = old_blank
+    assert out.name == "reference.synced.completos.spa.forced.srt"
+    assert info["id"] == "z1" and info["forced"] and info["language"] == "spa" and info["lines"] == 1
+    text = out.read_text(encoding="utf-8")
+    assert "00:00:05,000 --> 00:00:05,300\nBorde." in text and "Dentro" not in text and "Fuera" not in text

@@ -336,6 +336,7 @@ class Options:
         self.V["format_by_hand"] = []
         self.info = {"source": None, "reference": None}  # what data.probe read of each video
         self.has_analysis = False
+        self.forced = None  # the forced subtitles of the analysis (the editor's S1: output/forced_subs), or None
         self.auto_project = None
         self.auto_names = {}  # the automatic file or folder last shown for each output (it follows the videos)
 
@@ -425,6 +426,12 @@ class Options:
 
         files("sub", "f", "")
         files("reference_sub", "t", T("already synced"))
+        F = self.forced
+        if F and F.get("origin"):  # the forced subtitles made in the editor (S1)
+            o = F["origin"]
+            src = T("reference track {0}", o.get("n")) if o.get("kind") == "track" else file_name(str(o.get("path") or ""))
+            label = [T("Forced subtitles"), o.get("language") or "und", T("from {0}", src), T("made in the editor")]
+            out.append({"key": "z:forced", "id": "z1", "text": True, "label": " · ".join(x for x in label if x)})
         return out
 
     def sub_choice(self, which: str):
@@ -511,14 +518,19 @@ class Options:
             if not it["text"]:
                 continue
             s = track.get(int(it["key"][2:])) if it["key"].startswith("s:") else None
-            if s is not None:
+            if it["key"].startswith("z:"):  # (the forced subtitles made in the editor)
+                o = (self.forced or {}).get("origin") or {}
+                ext = str(o.get("path") or "").rsplit(".", 1)[-1] if o.get("kind") == "file" else o.get("codec")
+                name, lang, forced, codec = T("Forced subtitles"), o.get("language") or "und", True, codec_name(ext)
+            elif s is not None:
                 name, lang, forced, codec = s.get("title") or "", s.get("language") or "und", bool(s.get("forced")), codec_name(s.get("codec"))
             else:
                 path, lang, forced = split_sub(it["key"].split(":", 1)[1])
                 name, codec = re.sub(r"\.[^.\\/]*$", "", file_name(path)), codec_name(path.rsplit(".", 1)[-1])
                 lang = lang or "und"
             items.append({"id": it["id"], "kind": "Subtitles", "source": True, "codec": codec, "name": name, "lang": lang,
-                          "default": False, "forced": forced, "on": it["key"] not in off, "sub_key": it["key"]})
+                          "default": False, "forced": forced, "on": it["key"] not in off, "sub_key": it["key"],
+                          **({"editor": True} if it["key"].startswith("z:") else {})})
         for i, t in enumerate(ref.get("audio") or []):
             items.append({"id": f"ta{i}", "kind": "Audio", "source": False,
                           "codec": f"{codec_name(t.get('codec'))} {t.get('channels') or ''}ch".strip(),

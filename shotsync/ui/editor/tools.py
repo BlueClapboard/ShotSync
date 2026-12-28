@@ -272,7 +272,7 @@ class EditorTools:
                 (f" · {count(nc, '1 audio clip', '{0} audio clips')}" if nc else "") + \
                 (f" · {count(ng, '1 range with the reference audio', '{0} ranges with the reference audio')}" if ng else "")  # fmt: skip
         elif not s:
-            text = ""
+            text = self._forced_info() if m.forced_sel is not None else ""
         elif s.kind == "segment":
             i = m.model["segments"].index(s.obj)
             a, b, off = m.d["segments"][i]

@@ -22,6 +22,11 @@ class TimelineDrawing:
         g.setRenderHint(QPainter.Antialiasing, True)
         W, rows = self.width(), self.rows()
         g.fillRect(0, 0, W, self.height(), QColor(theme.EDITOR["background"]))
+        if "subs" in rows:  # S1: the forced subtitles (subs)
+            r = rows["subs"]
+            g.fillRect(QRectF(LABEL, r["y"], W - LABEL - 8, r["h"]), QColor(theme.EDITOR["track"]))
+            g.fillRect(QRectF(0, r["y"] + r["h"], W, GAP), QColor(theme.EDITOR["track_gap"]))
+            self.draw_subs_header(g, r)
         for k, _label, _h in theme.TRACKS:
             r = rows[k]
             g.fillRect(QRectF(LABEL, r["y"], W - LABEL - 8, r["h"]), QColor(theme.EDITOR["track_sync" if k == "sync" else "track"]))
@@ -33,6 +38,8 @@ class TimelineDrawing:
         self.draw_ruler(g, W)
         g.save()
         g.setClipRect(QRectF(LABEL, 0, W - LABEL - 8, self.height()))
+        if "subs" in rows:
+            self.draw_subs(g, rows["subs"])
         self.draw_sync(g, rows["sync"])
         self.draw_clip(g, 0, self.m.duration, rows["frames"], theme.CLIP_COLORS["ref"], self.reference.replace("\\", "/").split("/")[-1])
         self.draw_picture(g, rows["picture"])
@@ -41,7 +48,7 @@ class TimelineDrawing:
         self.draw_locked(g, rows)
         xe = self.x(self.m.duration)  # past the end of the film
         if xe < W - 8:
-            y0 = rows["sync"]["y"]
+            y0 = rows.get("subs", rows["sync"])["y"]
             g.fillRect(QRectF(max(xe, LABEL), y0, W, rows["height"] - y0), rgba("rgba(0,0,0,.35)"))
             g.fillRect(QRectF(round(xe), y0, 1, rows["height"] - y0), rgba("rgba(255,255,255,.25)"))
         self.draw_clip_marks(g, rows)

@@ -142,6 +142,7 @@ class EditorPlayback:
         self.note.setText(T("There is no source picture in this part.") if st.get("inside") is False else "")
         self.meters.update_levels(st.get("levels"), st.get("channels") or [])
         self._times()
+        self._forced_picture()
         want = 50 if not p.paused or self.rev_timer else 250
         if self.status_timer.interval() != want:
             self.status_timer.setInterval(want)

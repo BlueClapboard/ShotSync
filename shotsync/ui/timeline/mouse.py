@@ -112,7 +112,8 @@ class TimelineMouse:
             cur = Qt.IBeamCursor
         else:
             cur = Qt.ArrowCursor
-        self.setCursor(cur)
+        sc = self.subs_cursor(x, y)  # (over S1: its lines and their edges)
+        self.setCursor(sc if sc is not None else cur)
 
     def wheelEvent(self, e) -> None:
         if e.position().x() < LABEL:  # (on the headers: the heights with Alt / Shift; else up and down the tracks)
@@ -325,6 +326,9 @@ class TimelineMouse:
         if hd:
             self.header_click(*hd)
             return
+        if self.subs_press(x, y, e):  # (S1, the forced subtitles: subs)
+            return
+        self.m.forced_sel = None
         if x < LABEL:
             return
         cm = self.clip_marker_at(x, y) if self.tool == "select" else None
@@ -444,6 +448,9 @@ class TimelineMouse:
             d["moved"] = True
             self.set_heights({d["theight"]: d["h0"] + y - d["y"]})
             return
+        if d and d.get("subs"):  # (an edge of a line of S1)
+            self.subs_drag(d, x)
+            return
         if d and d.get("ref"):
             if abs(x - d["x"]) > 3 and not d["moved"]:
                 d["moved"] = True
@@ -526,6 +533,9 @@ class TimelineMouse:
         if d.get("theight"):
             self.save_heights()
             return
+        if d.get("subs"):
+            self.subs_release(d, x)
+            return
         self._hover((x, y))
         if d.get("cmark") is not None:
             if d["moved"]:
@@ -602,7 +612,7 @@ class TimelineMouse:
 
     def contextMenuEvent(self, e) -> None:
         x, y = e.pos().x(), e.pos().y()
-        if x < LABEL:
+        if x < LABEL or self.in_subs(y):
             return
         mk = self.marker_at(x, y)
         if mk is not None:

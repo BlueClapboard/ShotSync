@@ -30,6 +30,7 @@ from .cpuuse import section
 from .errors import ShotSyncError
 from .i18n import _t
 from .log import log, setup_logging
+from .output import forced_subs
 from .output.audio_export import CODECS, check_encoders, encode_audio
 from .output.mkv import create_mkv
 from .output.snapshots import snapshots
@@ -80,6 +81,37 @@ def chosen_subs(text: str | None):
         return lambda _id: True
     wanted = {x.strip().lower() for x in text.split(",") if x.strip()}
     return lambda sub_id: sub_id in wanted
+
+
+def forced_subtitles(args: argparse.Namespace, reference, segs: list, dest, subs: list):
+    """The forced subtitles made in the editor (S1, output/forced_subs): of the subtitles it was made from, the
+    lines where the reference audio plays, with the changes made there by hand. (file, track info), or None."""
+    recipe = state.run.forced_subs
+    if not recipe or dest is None:
+        return None
+    origin = recipe.get("origin") or {}
+    what = (_t("reference track {0}").format(origin.get("n")) if origin.get("kind") == "track"
+            else Path(str(origin.get("path") or "")).name)  # fmt: skip
+    try:
+        parsed = forced_subs.read_origin(origin, args.reference)
+    except ValueError:
+        log.info(_t("  forced subtitles ({0}): picture subtitles cannot be used, skipped").format(what))
+        return None
+    except (OSError, subprocess.CalledProcessError) as e:
+        log.info(_t("  forced subtitles ({0}): they cannot be read ({1}), skipped").format(what, e))
+        return None
+    fps = reference.fps
+    duration = len(reference) / fps
+    ranges = forced_subs.reference_ranges([(sg.start, sg.end) for sg in segs], state.run.blank_ranges, duration, 0.5 / fps)
+    chosen = forced_subs.choose(parsed["lines"], ranges, recipe.get("rule"), recipe.get("edits"), 1.0 / fps)
+    name = forced_subs.file_name(f"{args.reference.stem}.synced", origin, parsed["kind"])
+    out = forced_subs.unique(Path(dest) / name, [f for f, _p in subs])
+    n = forced_subs.write(chosen, parsed, out)
+    info = forced_subs.track_info(origin, n)
+    info["title"] = _t("Forced subtitles")
+    log.info(_t("  forced subtitles ({0}, {1}): {2} lines where the reference audio plays -> {3}").format(
+        what, info["language"], n, out.name))  # fmt: skip
+    return out, info
 
 
 def temp_dir(args: argparse.Namespace) -> Path:
@@ -952,6 +984,9 @@ def run() -> None:
             already_synced=args.reference_sub,
             folder_of=folder_of,
         )
+        forced = forced_subtitles(args, reference, segs, folder_of(forced_subs.SUB_ID), subs)
+        if forced:
+            subs.append(forced)
         if not subs:
             chosen = args.srt_subs is not None or args.mkv_subs is not None
             log.info(_t("  no subtitles were chosen") if chosen else _t("  there are no subtitles to sync"))

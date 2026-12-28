@@ -75,7 +75,7 @@ class TrackRow(QWidget):
     def __init__(self, table: MkvTracks, it: dict, n: int):
         super().__init__()
         self.table, self.id = table, it["id"]
-        color = SOURCE_COLOR if it["source"] else REFERENCE_COLOR
+        color = theme.FORCED["badge"] if it.get("editor") else SOURCE_COLOR if it["source"] else REFERENCE_COLOR
         self.setObjectName("trk")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(
@@ -98,7 +98,7 @@ class TrackRow(QWidget):
         self.number.setFixedWidth(WIDTHS[2])
         self.number.setStyleSheet(f"color:{theme.MUTED};")
         lay.addWidget(self.number)
-        origin = QLabel(T("SOURCE") if it["source"] else T("REFERENCE"))
+        origin = QLabel(T("EDITOR") if it.get("editor") else T("SOURCE") if it["source"] else T("REFERENCE"))  # (EDITOR: the forced subtitles made there)
         origin.setFixedWidth(WIDTHS[3])
         origin.setStyleSheet(f"color:{color}; font-size:10.5px; font-weight:700;")
         lay.addWidget(origin)

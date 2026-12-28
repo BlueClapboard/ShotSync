@@ -116,6 +116,8 @@ def probe(path: Path, language: str = "en") -> dict:
                     title=tags.get("title", ""),
                     forced=bool(s.get("disposition", {}).get("forced")),
                     default=bool(s.get("disposition", {}).get("default")),
+                    # how many lines, when the file says it (the statistics mkvmerge writes), else None
+                    lines=next((int(v) for k, v in tags.items() if k.upper().startswith("NUMBER_OF_FRAMES") and str(v).isdigit()), None),
                 )
             )
     return dict(
@@ -157,14 +159,16 @@ def find_analysis(path: str, reference: str, source: str = "", source_track=0, r
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
         src, polarity = d.get("source", {}).get("name", ""), d.get("source_polarity")
+        forced = d.get("forced_subs") or None
     except (OSError, ValueError, AttributeError):
-        src, polarity = "", None
+        src, polarity, forced = "", None, None
     return {
         "ok": True,
         "path": str(p),
         "name": p.name,
         "source": src,
         "source_polarity": polarity,  # (detected by the analysis, audio/polarity; None: before it)
+        "forced": forced,  # (the forced subtitles made in the editor, S1: their recipe; None: there are none)
         "date": time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime)),
     }
 
@@ -347,6 +351,7 @@ def analysis_model(path: str, reference: str, source: str = "", source_track=0, 
             "ref_cuts": d.get("ref_cuts", []),
             "ref_markers": d.get("ref_markers", []),
             "blanks": d.get("blank_ranges", []),
+            **({"forced_subs": d["forced_subs"]} if d.get("forced_subs") else {}),
         },
         "markers": [[m["t"], m.get("text", ""), m.get("color", "")] for m in d.get("markers", [])],
     }
