@@ -1,5 +1,6 @@
 """Takes out of the portable folder what ShotSync does not use, then checks that what it uses still works.
 Run by .github/workflows/build.yml with the portable Python itself: python trim_portable.py <portable folder>
+(Apple Silicon, put together on an Intel Mac: with the Python of that Mac, as its own cannot run there).
 
 What goes:
 - Qt: the modules the program does not use (web browser, PDF, QML/Quick, 3D, charts, Bluetooth, sensors...),
@@ -15,7 +16,7 @@ What goes:
 
 from __future__ import annotations
 
-import importlib.util
+import glob
 import os
 import re
 import shutil
@@ -25,6 +26,9 @@ import sysconfig
 
 APP = os.path.abspath(sys.argv[1])
 WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
+# Run with the portable Python itself; if not, the folder is for another processor (Apple Silicon put together on
+# an Intel Mac): its Python cannot run here, so its folders are found in it and the final check is not made.
+OWN = os.path.realpath(sys.prefix) == os.path.realpath(os.path.join(APP, "python"))
 
 # Qt modules not used (the start of their names after "lib", "Qt6" or "Qt"): files, folders and frameworks
 UNUSED_QT = ("WebEngine", "WebChannel", "WebSockets", "WebView", "Pdf", "Qml", "Quick", "3D", "Charts",
@@ -77,8 +81,17 @@ def unused_qt(name: str) -> bool:
     return bool(m) and m.startswith(UNUSED_QT)
 
 
+def lib_paths() -> tuple:
+    """The standard library and the site-packages of the portable Python."""
+    if OWN:
+        p = sysconfig.get_paths()
+        return p["stdlib"], p["purelib"]
+    std = glob.glob(os.path.join(APP, "python", "lib", "python3.*"))[0]
+    return std, os.path.join(std, "site-packages")
+
+
 def trim_qt() -> None:
-    qt = os.path.dirname(importlib.util.find_spec("PySide6").origin)
+    qt = os.path.join(lib_paths()[1], "PySide6")
     for a, ds, fs in os.walk(qt, topdown=True):
         for d in list(ds):
             p = os.path.join(a, d)
@@ -149,7 +162,7 @@ def trim_mkvtoolnix() -> None:
 
 
 def trim_python() -> None:
-    std, site = sysconfig.get_paths()["stdlib"], sysconfig.get_paths()["purelib"]
+    std, site = lib_paths()
     for d in ("test", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3", "unittest/test"):
         remove(os.path.join(std, d))
     remove(os.path.join(std, "turtle.py"))
@@ -177,6 +190,9 @@ def trim_python() -> None:
 
 def check() -> None:
     """What the program uses still works: the libraries, Qt (window, icons, sound devices, network) and mkvmerge."""
+    if not OWN:
+        print("check: not made (the folder is for another processor: its programs cannot run here)")
+        return
     code = ("import os; os.environ['QT_QPA_PLATFORM'] = 'offscreen'\n"
             "import numpy, scipy.signal, scipy.stats, cv2, av\n"
             "from PySide6.QtWidgets import QApplication, QWidget\n"
