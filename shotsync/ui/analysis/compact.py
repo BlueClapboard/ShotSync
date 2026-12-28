@@ -32,7 +32,8 @@ FORMAT = {
     "audio": ("codec", "bits", "flac_level", "bitrate"),
 }
 COMPACT = {"mkv", "audio", "project"}  # the outputs whose options have a compact head
-CODEC_LABELS = {"wav": "WAV", "flac": "FLAC", "ac3": "AC3", "eac3": "E-AC3", "aac": "AAC", "opus": "Opus", "mp3": "MP3"}
+CODEC_LABELS = {"wav": "WAV", "flac": "FLAC", "ac3": "AC3", "eac3": "E-AC3", "dts": "DTS", "aac": "AAC", "opus": "Opus",
+                "mp3": "MP3"}  # fmt: skip
 
 
 def settle(widget: QWidget, dialog) -> None:

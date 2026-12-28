@@ -214,6 +214,7 @@ EXPORT_MAIN = [e["d"] for e in EXPORTS]
 BITRATES = {
     "ac3": [192, 224, 256, 320, 384, 448, 512, 576, 640],
     "eac3": [192, 256, 384, 448, 640, 768, 1024, 1536],
+    "dts": [384, 512, 768, 1024, 1280, 1509],
     "aac": [96, 128, 160, 192, 256, 320, 384, 448, 512],
     "opus": [64, 96, 128, 160, 192, 256, 320, 384, 448, 510],
     "mp3": [128, 160, 192, 224, 256, 320],
@@ -224,6 +225,9 @@ BITRATE_CODEC = {"bitrate": "codec", "bitrate_mkv": "codec_mkv"}
 AUDIO_FORMATS = {"codec_mkv": ("codec_mkv", "bits_mkv", "bitrate_mkv", "flac_level_mkv"),
                  "codec": ("codec", "bits", "bitrate", "flac_level")}  # fmt: skip
 FORMAT_OF = {d: k for k, ds in AUDIO_FORMATS.items() for d in ds}
+# DTS is followed only when it is the conventional one (its core): DTS-HD (MA, HRA), DTS:X and DTS Express would
+# lose quality written again as the DTS core, so WAV for them
+CONVENTIONAL_DTS = ("DTS", "DTS-ES", "DTS 96/24")
 SOURCE_CODECS = {"ac3": "ac3", "eac3": "eac3", "aac": "aac", "opus": "opus", "mp3": "mp3", "flac": "flac",
                  "pcm_s16le": "wav", "pcm_s24le": "wav", "pcm_s32le": "wav", "pcm_s16be": "wav", "pcm_s24be": "wav"}  # fmt: skip
 # languages offered for the tracks of the MKV (ISO 639-2, as mkvmerge writes them); any other can be typed
@@ -256,7 +260,8 @@ def auto_bitrate(codec: str, channels) -> int | None:
         n = min(n, info["maxch"])
     return br.get(n, br[max(k for k in br if k <= n)] if any(k <= n for k in br) else min(br.values()))
 FORMAT_FOLDERS = {"fcp7xml": "FCP7XML", "fcpxml": "FCPXML", "otio": "OTIO", "aaf": "AAF"}
-AUDIO_EXT = {"wav": ".wav", "flac": ".flac", "ac3": ".ac3", "eac3": ".eac3", "aac": ".m4a", "opus": ".opus", "mp3": ".mp3"}
+AUDIO_EXT = {"wav": ".wav", "flac": ".flac", "ac3": ".ac3", "eac3": ".eac3", "dts": ".dts", "aac": ".m4a", "opus": ".opus",
+             "mp3": ".mp3"}  # fmt: skip
 
 
 def kind_of(o: dict) -> str:
@@ -461,7 +466,8 @@ class Options:
 
     def follow_source_audio(self) -> list:
         """The codec and bitrate (or bit depth) of the source audio track, for each output not chosen by hand:
-        the same codec if the program can write it, its bitrate (the nearest of the list), otherwise WAV 16 bits.
+        the same codec if the program can write it (DTS: only the conventional one), its bitrate (the nearest of
+        the list), otherwise WAV 16 bits.
         Returns the options changed."""
         audio = (self.info.get("source") or {}).get("audio") or []
         try:
@@ -472,8 +478,11 @@ class Options:
         for k, (codec_d, bits_d, rate_d, _level) in AUDIO_FORMATS.items():
             if k in self.V["format_by_hand"] or codec_d not in self.opts:
                 continue
-            codec = SOURCE_CODECS.get(str(a.get("codec") or "").lower(), "wav")
-            known = str(a.get("codec") or "").lower() in SOURCE_CODECS
+            name = str(a.get("codec") or "").lower()
+            codec = SOURCE_CODECS.get(name, "wav")
+            known = name in SOURCE_CODECS
+            if name == "dts" and str(a.get("profile") or "") in CONVENTIONAL_DTS:
+                codec, known = "dts", True
             new = {codec_d: codec}
             if bits_d in self.opts:
                 new[bits_d] = "24" if known and codec in NO_BITRATE and (a.get("bits") or 16) > 16 else "16"

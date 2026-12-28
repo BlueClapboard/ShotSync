@@ -96,6 +96,7 @@ def probe(path: Path, language: str = "en") -> dict:
                 dict(
                     n=len(audio),
                     codec=s.get("codec_name"),
+                    profile=s.get("profile") or "",  # (e.g. DTS, DTS-ES, DTS-HD MA, DTS-HD MA + DTS:X)
                     channels=s.get("channels"),
                     language=tags.get("language", "und"),
                     title=tags.get("title", ""),

@@ -80,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
         choices=list(CODECS),
         default="wav",
         help=_t(
-            "format of the synced audio saved as a separate file (--audio): wav (default), flac, ac3, eac3, aac, opus or mp3. Does not affect the MKV (see --codec-mkv)"
+            "format of the synced audio saved as a separate file (--audio): wav (default), flac, ac3, eac3, dts, aac, opus or mp3. Does not affect the MKV (see --codec-mkv)"
         ),
     )
     p.add_argument(
@@ -94,7 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
         choices=list(CODECS),
         default="wav",
         help=_t(
-            "format of the audio inside the final MKV: wav (default), flac, ac3, eac3, aac, opus or mp3. Does not affect the separate audio file (see --codec)"
+            "format of the audio inside the final MKV: wav (default), flac, ac3, eac3, dts, aac, opus or mp3. Does not affect the separate audio file (see --codec)"
         ),
     )
     p.add_argument(

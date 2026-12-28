@@ -135,11 +135,19 @@ def test_audio_format_follows_the_source_until_chosen_by_hand():
     a.update(codec="flac", bits=24, bitrate=None)
     o.follow_source_audio()
     assert (o.V["codec_mkv"], o.V["bits_mkv"], o.V["bitrate_mkv"]["on"]) == ("flac", "24", False)
-    a.update(codec="dts", bitrate=1509000)  # (not one the program writes: WAV 16 bits)
+    a.update(codec="dts", profile="DTS-HD MA", bitrate=None)  # (DTS-HD: not written again as DTS: WAV 16 bits)
     o.chosen_by_hand("bits")  # the separate audio was chosen by hand: it stays
     o.follow_source_audio()
     assert (o.V["codec_mkv"], o.V["bits_mkv"]) == ("wav", "16")
     assert (o.V["codec"], o.V["bits"]) == ("flac", "24")
+    for profile in ("DTS-HD MA + DTS:X", "DTS-HD HRA", "DTS Express", ""):
+        a.update(codec="dts", profile=profile, bitrate=1509000)
+        o.follow_source_audio()
+        assert o.V["codec_mkv"] == "wav", profile
+    for profile, kb, expected in (("DTS", 1509000, "1509k"), ("DTS-ES", 1509000, "1509k"), ("DTS 96/24", 754500, "768k")):
+        a.update(codec="dts", profile=profile, bitrate=kb)  # the conventional DTS: DTS, at its bitrate
+        o.follow_source_audio()
+        assert (o.V["codec_mkv"], o.V["bitrate_mkv"]) == ("dts", {"on": True, "val": expected}), profile
     a.update(codec="aac", bitrate=125000)
     o.follow_source_audio()
     assert o.V["bitrate_mkv"]["val"] == "128k"  # (the nearest of the list)

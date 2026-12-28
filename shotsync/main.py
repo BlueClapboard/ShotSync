@@ -280,7 +280,7 @@ def run() -> None:
                 else args.audio.with_name(
                     args.audio.stem + ext
                     if args.audio.suffix.lower()
-                    in (".wav", ".flac", ".ac3", ".eac3", ".m4a", ".opus", ".mp3")
+                    in (".wav", ".flac", ".ac3", ".eac3", ".dts", ".m4a", ".opus", ".mp3")
                     else args.audio.name + ext
                 )
             )

@@ -217,9 +217,9 @@
  "ffmpeg exited with code {0} ({1:#x}) around frame {2} of about {3} ({4:.1f} %)": "ffmpeg terminó con el código {0} ({1:#x}) hacia el fotograma {2} de unos {3} ({4:.1f} %)",
  "ffmpeg failed": "ffmpeg falló",
  "folder for snapshots of each difference": "carpeta para capturas de cada diferencia",
- "format of the audio inside the final MKV: wav (default), flac, ac3, eac3, aac, opus or mp3. Does not affect the separate audio file (see --codec)": "formato del audio dentro del MKV final: wav (por defecto), flac, ac3, eac3, aac, opus o mp3. No afecta al audio que se guarda aparte (ver --codec)",
+ "format of the audio inside the final MKV: wav (default), flac, ac3, eac3, dts, aac, opus or mp3. Does not affect the separate audio file (see --codec)": "formato del audio dentro del MKV final: wav (por defecto), flac, ac3, eac3, dts, aac, opus o mp3. No afecta al audio que se guarda aparte (ver --codec)",
  "format of the project audio media (source audio and reference audio): wav, aiff or aac": "formato de los audios del proyecto (audio de la fuente y audio de la referencia): wav, aiff o aac",
- "format of the synced audio saved as a separate file (--audio): wav (default), flac, ac3, eac3, aac, opus or mp3. Does not affect the MKV (see --codec-mkv)": "formato del audio sincronizado que se guarda aparte (--audio): wav (por defecto), flac, ac3, eac3, aac, opus o mp3. No afecta al MKV (ver --codec-mkv)",
+ "format of the synced audio saved as a separate file (--audio): wav (default), flac, ac3, eac3, dts, aac, opus or mp3. Does not affect the MKV (see --codec-mkv)": "formato del audio sincronizado que se guarda aparte (--audio): wav (por defecto), flac, ac3, eac3, dts, aac, opus o mp3. No afecta al MKV (ver --codec-mkv)",
  "generating snapshots": "generando capturas",
  "how the source video is passed to the project: copy (no re-encoding, -c copy; default) or re-encode to ProRes 422, DNxHR HQ or H.264 (on the CPU), or to H.264 or HEVC on the GPU (gpu-h264, gpu-hevc: NVIDIA, AMD, Intel or Apple)": "cómo se pasa el vídeo de la fuente al proyecto: copy (sin recomprimir, -c copy; por defecto) o recomprimir a ProRes 422, DNxHR HQ o H.264 (con el procesador), o a H.264 o HEVC con la tarjeta gráfica (gpu-h264, gpu-hevc: NVIDIA, AMD, Intel o Apple)",
  "how the reference video is passed to the project: copy (no re-encoding, -c copy; default) or re-encode to ProRes 422, DNxHR HQ or H.264 (on the CPU), or to H.264 or HEVC on the GPU (gpu-h264, gpu-hevc: NVIDIA, AMD, Intel or Apple)": "cómo se pasa el vídeo de la referencia al proyecto: copy (sin recomprimir, -c copy; por defecto) o recomprimir a ProRes 422, DNxHR HQ o H.264 (con el procesador), o a H.264 o HEVC con la tarjeta gráfica (gpu-h264, gpu-hevc: NVIDIA, AMD, Intel o Apple)",
@@ -435,5 +435,7 @@
  "  forced subtitles ({0}): picture subtitles cannot be used, skipped": "  subtítulos forzados ({0}): los subtítulos de imagen no se pueden usar, se omiten",
  "  forced subtitles ({0}): they cannot be read ({1}), skipped": "  subtítulos forzados ({0}): no se pueden leer ({1}), se omiten",
  "Forced subtitles": "Subtítulos forzados",
- "  forced subtitles ({0}, {1}): {2} lines where the reference audio plays -> {3}": "  subtítulos forzados ({0}, {1}): {2} frases donde suena el audio de la referencia -> {3}"
+ "  forced subtitles ({0}, {1}): {2} lines where the reference audio plays -> {3}": "  subtítulos forzados ({0}, {1}): {2} frases donde suena el audio de la referencia -> {3}",
+ "  DTS supports at most 5.1: downmixed to {0}": "  DTS admite como mucho 5.1: mezclado a {0}",
+ "  DTS supports at most 48 kHz: the audio is written at 48 kHz": "  DTS admite como mucho 48 kHz: el audio se escribe a 48 kHz"
 }

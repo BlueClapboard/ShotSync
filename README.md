@@ -62,7 +62,7 @@ Performance*. Without it everything works the same, on the processor.
 ### Outputs
 
 - **MKV**: the reference with the synchronised audio and subtitles added (requires MKVToolNix).
-- **Synchronised audio**: WAV, FLAC, AC-3, E-AC-3, AAC, Opus or MP3.
+- **Synchronised audio**: WAV, FLAC, AC-3, E-AC-3, DTS, AAC, Opus or MP3.
 - **Synchronised subtitles**: SRT/ASS retimed to the reference.
 - **Project for editing applications**: Final Cut Pro 7 XML, FCPXML 1.9, OpenTimelineIO or AAF, with the
   media prepared next to it (copied without re-encoding when possible).
@@ -253,7 +253,7 @@ Rendimiento*. Sin él todo funciona igual, con el procesador.
 ### Salidas
 
 - **MKV**: la referencia con el audio y los subtítulos sincronizados añadidos (necesita MKVToolNix).
-- **Audio sincronizado**: WAV, FLAC, AC-3, E-AC-3, AAC, Opus o MP3.
+- **Audio sincronizado**: WAV, FLAC, AC-3, E-AC-3, DTS, AAC, Opus o MP3.
 - **Subtítulos sincronizados**: SRT/ASS ajustados a la referencia.
 - **Proyecto para programas de edición**: Final Cut Pro 7 XML, FCPXML 1.9, OpenTimelineIO o AAF, con los
   medios preparados al lado (copiados sin recodificar cuando se puede).
