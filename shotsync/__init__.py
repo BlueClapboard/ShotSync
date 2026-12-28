@@ -2,7 +2,7 @@
 
 import os as _os
 
-__version__ = "2.0.0b2"
+__version__ = "2.0.0b3"
 
 
 _ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))  # (the folder of the program)
